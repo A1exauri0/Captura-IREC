@@ -244,6 +244,36 @@ class StellumBridgeService
     }
 
     /**
+     * Solicita a Stellum rotar físicamente todos los PDFs entregables que compartan el mismo hash (o IDs)
+     * y actualizar su hash en indice_archivos_pdfs.
+     */
+    public function rotarPdfPorHash(array $payload): array
+    {
+        if ($this->baseUrl === '' || !preg_match('#^https?://#i', $this->baseUrl)) {
+            return ['ok' => false, 'error' => 'STELLUM_BRIDGE_URL no configurada en .env'];
+        }
+
+        try {
+            $response = Http::withToken($this->token)
+                ->timeout(60)
+                ->post($this->baseUrl . '/indice-pdfs/rotar', $payload);
+
+            if ($response->successful()) {
+                return $response->json() ?: ['ok' => false];
+            }
+
+            return [
+                'ok'     => false,
+                'status' => $response->status(),
+                'error'  => 'HTTP ' . $response->status(),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('StellumBridgeService::rotarPdfPorHash error: ' . $e->getMessage());
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
      * Envía un chunk (500-1000 operaciones) hacia Stellum para ejecución física asíncrona en cola.
      */
     public function enviarChunkAplicacion(int $ordenId, string $tipoDocumento, ?string $delegacion, int $totalItems, array $items): array

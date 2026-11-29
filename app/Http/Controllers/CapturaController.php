@@ -475,14 +475,47 @@ class CapturaController extends Controller
         }
         $listaGruposActivos = array_values($gruposActivos);
 
-        $formatearGrupoSesion = function (array $grupoSesiones) use ($extraerEtiqueta): array {
+        $formatearGrupoSesion = function (array $grupoSesiones) use ($extraerEtiqueta, $userId): array {
             $primera = $grupoSesiones[0];
+            $hashGrupo = trim((string) ($primera->hash_pdf ?? ''));
+
+            // Si el PDF pertenece a un grupo con el mismo hash y el usuario ya capturó algunos sellos pero aún le faltan otros
+            // (por ejemplo tras recargar la página), incluir todos los hermanos del grupo marcando capturado=true en los ya completados
+            if ($hashGrupo !== '' && $userId) {
+                $ventanaInicio = $primera->tomado_en ? $primera->tomado_en->copy()->subHours(12) : now()->subHours(12);
+                $todasDelGrupo = ArchivoSesion::where('user_id', $userId)
+                    ->where(function ($q) use ($hashGrupo) {
+                        $q->where('hash_pdf', $hashGrupo)
+                          ->orWhere('hash_anterior', $hashGrupo)
+                          ->orWhere('hash_nuevo', $hashGrupo);
+                    })
+                    ->where(function ($q) use ($ventanaInicio) {
+                        $q->where('estado', 'en_captura')
+                          ->orWhere(function ($q2) use ($ventanaInicio) {
+                              $q2->where('estado', 'completado')
+                                 ->where('tomado_en', '>=', $ventanaInicio);
+                          });
+                    })
+                    ->orderBy('id')
+                    ->get();
+
+                if ($todasDelGrupo->count() > count($grupoSesiones)) {
+                    $grupoSesiones = $todasDelGrupo->all();
+                    $primera = $grupoSesiones[0];
+                }
+            }
+
             $delGrupo = $primera->delegacion_id ? Delegaciones::find($primera->delegacion_id) : null;
             if (!$delGrupo && preg_match('/^(\d{2})[_-]/', (string) $primera->archivo_nombre, $mDel)) {
                 $delGrupo = Delegaciones::where('clave', $mDel[1])->first();
             }
             $archivosGrupo = [];
+            $primeraPendiente = null;
             foreach (array_values($grupoSesiones) as $idx => $ses) {
+                $yaCapturado = ($ses->estado === 'completado');
+                if (!$yaCapturado && !$primeraPendiente) {
+                    $primeraPendiente = $ses;
+                }
                 $archivosGrupo[] = [
                     'sesion_id'      => $ses->id,
                     'indice_pdf_id'  => $ses->indice_pdf_id,
@@ -492,14 +525,18 @@ class CapturaController extends Controller
                     'etiqueta_boton' => $extraerEtiqueta((string) $ses->archivo_nombre, $idx + 1),
                     'paginas'        => (int) $ses->paginas,
                     'hash'           => $ses->hash_pdf,
+                    'hash_anterior'  => $ses->hash_anterior ?: $ses->hash_pdf,
+                    'hash_nuevo'     => $ses->hash_nuevo,
                     'tipo'           => $ses->tipo_archivo,
+                    'capturado'      => $yaCapturado,
                 ];
             }
+            $activaRef = $primeraPendiente ?: $primera;
             return [
                 'ok'         => true,
-                'fuente'     => $primera->indice_pdf_id ? 'stellum' : 'directorio_directo',
-                'lote_id'    => $primera->id,
-                'lote'       => $primera->archivo_nombre,
+                'fuente'     => $activaRef->indice_pdf_id ? 'stellum' : 'directorio_directo',
+                'lote_id'    => $activaRef->id,
+                'lote'       => $activaRef->archivo_nombre,
                 'delegacion' => $delGrupo ? [
                     'id'     => $delGrupo->id,
                     'clave'  => str_pad($delGrupo->clave ?? $delGrupo->id, 2, '0', STR_PAD_LEFT),
@@ -1270,7 +1307,9 @@ class CapturaController extends Controller
         $paginas = $request->filled('paginas') && (int) $request->input('paginas') > 0
             ? (int) $request->input('paginas')
             : (int) ($sesionActiva?->paginas ?: 1);
-        $hashPdf = trim((string) $request->input('hash', '')) ?: ($sesionActiva?->hash_pdf ?: null);
+        $hashAnteriorPdf = trim((string) $request->input('hash_anterior', '')) ?: ($sesionActiva?->hash_anterior ?: null);
+        $hashNuevoPdf    = trim((string) $request->input('hash_nuevo', '')) ?: ($sesionActiva?->hash_nuevo ?: null);
+        $hashPdf         = $hashNuevoPdf ?: (trim((string) $request->input('hash', '')) ?: ($sesionActiva?->hash_pdf ?: null));
 
         // Catálogo de inconsistencias (R01-R09)
         $codigoInconsistencia = null;
@@ -1406,10 +1445,41 @@ class CapturaController extends Controller
             $registro['delegacion_id'] = $delegacionId;
         }
         if ($tipoDocumento === 'sellos') {
-            $registro['tipo_sello'] = $tipoSello;
+            $registro['tipo_sello']    = $tipoSello;
+            $registro['hash_anterior'] = $hashAnteriorPdf ?: $hashPdf;
+            $registro['hash_nuevo']    = $hashNuevoPdf ?: $hashPdf;
         }
 
-        $auditoriaId = DB::table($tabla)->insertGetId($registro);
+        // Si el archivo ya tenía un registro previo en esta sesión (por ejemplo 'rotar_pagina' o una re-captura
+        // de un sello con palomita dentro del mismo grupo de hash), actualizarlo en sitio para evitar filas duplicadas.
+        $rowRotacionPrevia = null;
+        if ($tabla === 'auditoria_sellos' && !$esSelloAgregado) {
+            $rowRotacionPrevia = DB::table('auditoria_sellos')
+                ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
+                ->where(function ($q) use ($indicePdfId, $archivoOriginalLimpio) {
+                    if ($indicePdfId) {
+                        $q->where('indice_pdf_id', $indicePdfId);
+                    } else {
+                        $q->where('archivo_original', $archivoOriginalLimpio);
+                    }
+                })
+                ->orderByDesc('id')
+                ->first();
+        }
+
+        if ($rowRotacionPrevia) {
+            $registro['hash_anterior'] = $rowRotacionPrevia->hash_anterior ?: ($registro['hash_anterior'] ?? $hashPdf);
+            $registro['hash_nuevo']    = $rowRotacionPrevia->hash_nuevo ?: ($registro['hash_nuevo'] ?? $hashPdf);
+            $registro['hash']          = $registro['hash_nuevo'] ?: $hashPdf;
+            if (!empty($rowRotacionPrevia->detalles) && !str_contains((string) $registro['detalles'], 'rotada')) {
+                $registro['detalles'] = trim(($registro['detalles'] ? $registro['detalles'] . ' | ' : '') . $rowRotacionPrevia->detalles);
+            }
+            unset($registro['created_at']);
+            DB::table($tabla)->where('id', $rowRotacionPrevia->id)->update($registro);
+            $auditoriaId = (int) $rowRotacionPrevia->id;
+        } else {
+            $auditoriaId = DB::table($tabla)->insertGetId($registro);
+        }
 
         // Cerrar la sesión individual del archivo actual y registrar tiempo real de captura
         // (si es un sello agregado y aún quedan otros registros pendientes en el mismo PDF, mantener la sesión abierta)
@@ -1591,42 +1661,168 @@ class CapturaController extends Controller
      * (Requiere paquete setasign/fpdi instalado.)
      */
     /**
-     * Rota una página específica de un PDF usando la librería FPDI.
+     * Rota físicamente una página específica de un PDF (y de todos los PDFs que compartan su mismo hash),
+     * actualiza el caché local SSD, sincroniza con Stellum y registra hash_anterior y hash_nuevo en auditoria_sellos.
      */
     public function rotar(Request $request)
     {
-        $disco = (string) $request->input('disco', '');
-        $rutaArchivo = (string) $request->input('ruta_archivo', '');
-        $pagina = max(1, (int) $request->input('pagina', 1));
-        $grados = (int) $request->input('grados', 90);
-        $delegacionId = $request->input('delegacion_id');
-        $lote = (string) $request->input('lote', 'LOTE');
+        $usuario        = Auth::user();
+        $disco          = (string) $request->input('disco', 'irec');
+        $rutaArchivo    = trim((string) $request->input('ruta_archivo', ''));
+        $rutaOrigenReq  = trim((string) $request->input('ruta_origen', ''));
+        $pagina         = max(1, (int) $request->input('pagina', 1));
+        $grados         = (int) $request->input('grados', 90);
+        $delegacionId   = $request->input('delegacion_id');
+        $lote           = trim((string) $request->input('lote', 'LOTE')) ?: 'LOTE';
+        $sesionIdReq    = $request->input('sesion_id') ? (int) $request->input('sesion_id') : null;
+        $indicePdfIdReq = $request->input('indice_pdf_id')
+            ? (int) $request->input('indice_pdf_id')
+            : (str_starts_with($rutaArchivo, 'stellum:') ? (int) substr($rutaArchivo, 8) : null);
+        $hashReq         = trim((string) $request->input('hash', ''));
+        $hashAnteriorReq = trim((string) $request->input('hash_anterior', ''));
+        $archivosGrupo   = is_array($request->input('archivos_grupo')) ? $request->input('archivos_grupo') : [];
 
-        $rutaConfigurada = $this->obtenerRutaRaizConfigurada($disco);
-        if (!in_array($disco, ['irec', 'cats', 'rciv']) && !$rutaConfigurada) {
-            return response()->json(['ok' => false, 'mensaje' => 'Disco o ruta configurada no válida para rotar.']);
+        // 1. Localizar la sesión activa del archivo y todas las sesiones del mismo grupo de hash
+        $sesionBase = null;
+        if ($sesionIdReq) {
+            $sesionBase = ArchivoSesion::where('id', $sesionIdReq)
+                ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
+                ->first();
+        }
+        if (!$sesionBase && $indicePdfIdReq && $usuario) {
+            $sesionBase = ArchivoSesion::where('user_id', $usuario->id)
+                ->where('indice_pdf_id', $indicePdfIdReq)
+                ->latest('id')
+                ->first();
+        }
+        if (!$sesionBase && $usuario) {
+            $sesionBase = ArchivoSesion::where('user_id', $usuario->id)
+                ->where('estado', 'en_captura')
+                ->latest('id')
+                ->first();
         }
 
-        $storage = in_array($disco, ['irec', 'cats', 'rciv'])
-            ? Storage::disk($disco)
-            : Storage::build(['driver' => 'local', 'root' => $rutaConfigurada]);
-
-        $rutaNormalizada = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $rutaArchivo);
-        $rutaArchivoFisica = $storage->path($rutaNormalizada);
-
-        if (!file_exists($rutaArchivoFisica)) {
-            return response()->json(['ok' => false, 'mensaje' => 'El archivo físico no existe en el directorio configurado.']);
+        if (!$indicePdfIdReq && $sesionBase?->indice_pdf_id) {
+            $indicePdfIdReq = (int) $sesionBase->indice_pdf_id;
         }
+        if (!$delegacionId && $sesionBase?->delegacion_id) {
+            $delegacionId = $sesionBase->delegacion_id;
+        }
+
+        $hashGrupoActual = $hashReq !== ''
+            ? $hashReq
+            : trim((string) ($sesionBase?->hash_pdf ?? ''));
+
+        $sesionIdsReq = [];
+        $indiceIdsGrupo = $indicePdfIdReq ? [$indicePdfIdReq] : [];
+        foreach ($archivosGrupo as $itemG) {
+            if (!empty($itemG['sesion_id'])) {
+                $sesionIdsReq[] = (int) $itemG['sesion_id'];
+            }
+            if (!empty($itemG['indice_pdf_id'])) {
+                $indiceIdsGrupo[] = (int) $itemG['indice_pdf_id'];
+            }
+        }
+        $sesionIdsReq   = array_values(array_unique(array_filter($sesionIdsReq)));
+        $indiceIdsGrupo = array_values(array_unique(array_filter($indiceIdsGrupo)));
+
+        $sesionesGrupo = collect();
+        if ($usuario) {
+            $sesionesGrupo = ArchivoSesion::where('user_id', $usuario->id)
+                ->whereIn('estado', ['en_captura', 'completado'])
+                ->where(function ($q) use ($hashGrupoActual, $sesionIdsReq, $indiceIdsGrupo, $sesionBase) {
+                    if ($hashGrupoActual !== '') {
+                        $q->orWhere('hash_pdf', $hashGrupoActual)
+                          ->orWhere('hash_nuevo', $hashGrupoActual)
+                          ->orWhere('hash_anterior', $hashGrupoActual);
+                    }
+                    if (!empty($sesionIdsReq)) {
+                        $q->orWhereIn('id', $sesionIdsReq);
+                    }
+                    if (!empty($indiceIdsGrupo)) {
+                        $q->orWhereIn('indice_pdf_id', $indiceIdsGrupo);
+                    }
+                    if ($sesionBase) {
+                        $q->orWhere('id', $sesionBase->id);
+                    }
+                })
+                ->orderBy('id')
+                ->get();
+        }
+
+        foreach ($sesionesGrupo as $sg) {
+            if ($sg->indice_pdf_id) {
+                $indiceIdsGrupo[] = (int) $sg->indice_pdf_id;
+            }
+        }
+        $indiceIdsGrupo = array_values(array_unique(array_filter($indiceIdsGrupo)));
+
+        // 2. Resolver archivo físico fuente para leer y rotar (desde caché SSD Stellum o disco local)
+        $cache = app(PdfCacheService::class);
+        $rutaFuenteFisica = null;
+
+        $idParaCache = $indicePdfIdReq ?: ($indiceIdsGrupo[0] ?? null);
+        if ($idParaCache) {
+            $resCache = $cache->asegurarEnCache((int) $idParaCache, 95);
+            if (!empty($resCache['ok']) && !empty($resCache['path']) && is_file($resCache['path'])) {
+                $rutaFuenteFisica = $resCache['path'];
+            }
+        }
+
+        if (!$rutaFuenteFisica) {
+            // Intentar con ruta_origen directa si existe en este mismo servidor
+            $posiblesRutas = array_filter([
+                $rutaOrigenReq,
+                $sesionBase?->ruta_origen,
+                !str_starts_with($rutaArchivo, 'stellum:') ? $rutaArchivo : null,
+            ]);
+            foreach ($posiblesRutas as $pr) {
+                if ($pr && is_file($pr) && is_readable($pr)) {
+                    $rutaFuenteFisica = $pr;
+                    break;
+                }
+            }
+        }
+
+        if (!$rutaFuenteFisica) {
+            // Fallback a disco configurado legado (irec, cats, rciv)
+            $rutaConfigurada = $this->obtenerRutaRaizConfigurada($disco);
+            if (in_array($disco, ['irec', 'cats', 'rciv']) || $rutaConfigurada) {
+                $storage = in_array($disco, ['irec', 'cats', 'rciv'])
+                    ? Storage::disk($disco)
+                    : Storage::build(['driver' => 'local', 'root' => $rutaConfigurada]);
+                $rutaNormalizada = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $rutaArchivo);
+                $candidataStorage = $storage->path($rutaNormalizada);
+                if (is_file($candidataStorage)) {
+                    $rutaFuenteFisica = $candidataStorage;
+                }
+            }
+        }
+
+        if (!$rutaFuenteFisica || !is_file($rutaFuenteFisica)) {
+            return response()->json([
+                'ok'      => false,
+                'mensaje' => 'No se pudo acceder al archivo físico del PDF para rotarlo.',
+            ]);
+        }
+
+        $tempOri = null;
+        $tempDest = null;
 
         try {
-            $pdfContenido = file_get_contents($rutaArchivoFisica);
+            $hashArchivoActual = (string) @hash_file('sha256', $rutaFuenteFisica);
 
-            $tempOri = tempnam(sys_get_temp_dir(), 'pdf_ori_');
+            // Conservar el hash_anterior original si ya se había rotado antes en la misma sesión
+            $hashAnteriorOriginal = $hashAnteriorReq !== ''
+                ? $hashAnteriorReq
+                : ($sesionBase?->hash_anterior ?: ($hashGrupoActual !== '' ? $hashGrupoActual : $hashArchivoActual));
+
+            $tempOri  = tempnam(sys_get_temp_dir(), 'pdf_ori_');
             $tempDest = tempnam(sys_get_temp_dir(), 'pdf_dest_');
-            file_put_contents($tempOri, $pdfContenido);
+            @copy($rutaFuenteFisica, $tempOri);
 
             $pdf = new RotatableFpdi();
-            $cantPaginas = $pdf->setSourceFile($tempOri);
+            $cantPaginas = (int) $pdf->setSourceFile($tempOri);
 
             if ($pagina > $cantPaginas) {
                 return response()->json([
@@ -1635,15 +1831,16 @@ class CapturaController extends Controller
                 ]);
             }
 
+            $anguloRotacion = (($grados % 360) + 360) % 360;
+
             for ($i = 1; $i <= $cantPaginas; $i++) {
-                $tpl = $pdf->importPage($i);
+                $tpl  = $pdf->importPage($i);
                 $size = $pdf->getTemplateSize($tpl);
 
                 $wOrig = $size['width'];
                 $hOrig = $size['height'];
 
                 if ($i === $pagina) {
-                    $anguloRotacion = ($grados + 360) % 360;
                     if ($anguloRotacion === 90 || $anguloRotacion === 270) {
                         $wNueva = $hOrig;
                         $hNueva = $wOrig;
@@ -1667,51 +1864,220 @@ class CapturaController extends Controller
             }
 
             $pdf->Output($tempDest, 'F');
-            file_put_contents($rutaArchivoFisica, file_get_contents($tempDest));
+            $binarioRotado = (string) @file_get_contents($tempDest);
+            $hashNuevo = (string) @hash_file('sha256', $tempDest);
 
-            // Registrar en auditoría qué página se rotó físicamente
-            $usuario = Auth::user();
-            $nombreSinExt = pathinfo($rutaArchivoFisica, PATHINFO_FILENAME);
-            DB::table('auditoria_sellos')->insert([
-                'fecha_hora'       => now()->format('Y-m-d H:i:s'),
-                'turno'            => $usuario?->turnoRelacion?->nombre ?? $usuario?->turno ?? 'Matutino',
-                'user_id'          => $usuario?->id,
-                'categoria'        => 'Rotación',
-                'pc'               => $request->ip(),
-                'directorio'       => $disco,
-                'lote'             => $lote,
-                'accion'           => 'rotar_pagina',
-                'archivo_original' => $nombreSinExt,
-                'archivo_nuevo'    => $nombreSinExt,
-                'ruta'             => $rutaArchivoFisica,
-                'ruta_origen'      => $rutaArchivoFisica,
-                'ruta_propuesta'   => $rutaArchivoFisica,
-                'ruta_destino'     => $rutaArchivoFisica,
-                'delegacion_id'    => $delegacionId,
-                'paginas'          => $cantPaginas,
-                'detalles'         => "Página {$pagina} de {$cantPaginas} rotada {$grados}° físicamente en el PDF.",
-                'estado_aplicacion'=> 'aplicado',
-                'created_at'       => now(),
-                'updated_at'       => now(),
+            // 3. Propagar el PDF rotado físicamente a TODOS los archivos que comparten el mismo hash:
+            //    a) En Stellum (vía StellumBridgeService -> actualiza archivos físicos en Stellum e indice_archivos_pdfs.hash)
+            $archivosRotadosStellum = 0;
+            $bridge = app(StellumBridgeService::class);
+            $respStellum = $bridge->rotarPdfPorHash([
+                'hash_anterior'  => $hashGrupoActual ?: $hashAnteriorOriginal,
+                'indice_pdf_ids' => $indiceIdsGrupo,
+                'pagina'         => $pagina,
+                'grados'         => $grados,
+                'pdf_base64'     => base64_encode($binarioRotado),
             ]);
+
+            if (!empty($respStellum['ok'])) {
+                $archivosRotadosStellum = (int) ($respStellum['archivos_rotados'] ?? $respStellum['registros_bd'] ?? 0);
+                if (!empty($respStellum['ids']) && is_array($respStellum['ids'])) {
+                    $indiceIdsGrupo = array_values(array_unique(array_merge(
+                        $indiceIdsGrupo,
+                        array_map('intval', $respStellum['ids'])
+                    )));
+                }
+            }
+
+            //    b) En el caché local SSD de Captura-IREC para TODOS los indice_pdf_id del grupo con el mismo hash
+            foreach ($indiceIdsGrupo as $idCache) {
+                if ($idCache > 0) {
+                    $rutaCacheItem = $cache->rutaArchivo((int) $idCache);
+                    @copy($tempDest, $rutaCacheItem);
+                    @chmod($rutaCacheItem, 0664);
+                }
+            }
+
+            //    c) En cualquier ruta física local accesible (si Captura-IREC y los PDFs comparten disco local)
+            $rutasLocalesEscritas = [];
+            $candidatasLocales = [$rutaFuenteFisica, $rutaOrigenReq, $sesionBase?->ruta_origen];
+            foreach ($sesionesGrupo as $sg) {
+                if (!empty($sg->ruta_origen)) {
+                    $candidatasLocales[] = $sg->ruta_origen;
+                }
+            }
+            foreach ($archivosGrupo as $ag) {
+                if (!empty($ag['ruta_origen'])) {
+                    $candidatasLocales[] = $ag['ruta_origen'];
+                }
+            }
+            foreach (array_unique(array_filter($candidatasLocales)) as $rLoc) {
+                if (!str_starts_with((string) $rLoc, 'stellum:') && is_file($rLoc) && is_writable($rLoc) && !isset($rutasLocalesEscritas[$rLoc])) {
+                    @copy($tempDest, $rLoc);
+                    $rutasLocalesEscritas[$rLoc] = true;
+                }
+            }
+
+            // 4. Actualizar hash_anterior, hash_nuevo y hash_pdf en todas las sesiones activas del grupo
+            foreach ($sesionesGrupo as $sg) {
+                $sg->update([
+                    'hash_anterior' => $sg->hash_anterior ?: $hashAnteriorOriginal,
+                    'hash_nuevo'    => $hashNuevo,
+                    'hash_pdf'      => $hashNuevo,
+                    'paginas'       => $cantPaginas,
+                ]);
+            }
+
+            // 5. Registrar/actualizar hash_anterior y hash_nuevo en auditoria_sellos para TODOS los PDFs del grupo en sesión
+            $dirTexto = ($anguloRotacion === 270)
+                ? '-90° (izquierda)'
+                : ($anguloRotacion === 180 ? '180° (invertido)' : '+90° (derecha)');
+
+            $itemsParaAuditoria = [];
+            if ($sesionesGrupo->isNotEmpty()) {
+                foreach ($sesionesGrupo as $sg) {
+                    $key = $sg->indice_pdf_id ? ('id_' . $sg->indice_pdf_id) : ('nom_' . $sg->archivo_nombre);
+                    $itemsParaAuditoria[$key] = [
+                        'indice_pdf_id' => $sg->indice_pdf_id,
+                        'nombre'        => preg_replace('/\.pdf$/i', '', (string) $sg->archivo_nombre),
+                        'ruta_origen'   => $sg->ruta_origen ?: $rutaFuenteFisica,
+                        'delegacion_id' => $sg->delegacion_id ?: $delegacionId,
+                    ];
+                }
+            }
+            foreach ($archivosGrupo as $ag) {
+                if (!empty($ag['es_sello_agregado'])) {
+                    continue;
+                }
+                $idAg  = !empty($ag['indice_pdf_id']) ? (int) $ag['indice_pdf_id'] : null;
+                $nomAg = preg_replace('/\.pdf$/i', '', trim((string) ($ag['nombre'] ?? '')));
+                if ($nomAg === '' && !$idAg) {
+                    continue;
+                }
+                $key = $idAg ? ('id_' . $idAg) : ('nom_' . $nomAg);
+                if (!isset($itemsParaAuditoria[$key])) {
+                    $itemsParaAuditoria[$key] = [
+                        'indice_pdf_id' => $idAg,
+                        'nombre'        => $nomAg ?: pathinfo($rutaFuenteFisica, PATHINFO_FILENAME),
+                        'ruta_origen'   => $ag['ruta_origen'] ?? $rutaFuenteFisica,
+                        'delegacion_id' => $delegacionId,
+                    ];
+                }
+            }
+            if (empty($itemsParaAuditoria)) {
+                $nomDefault = preg_replace('/\.pdf$/i', '', (string) ($sesionBase?->archivo_nombre ?: pathinfo($rutaFuenteFisica, PATHINFO_FILENAME)));
+                $itemsParaAuditoria['default'] = [
+                    'indice_pdf_id' => $indicePdfIdReq,
+                    'nombre'        => $nomDefault,
+                    'ruta_origen'   => $sesionBase?->ruta_origen ?: $rutaFuenteFisica,
+                    'delegacion_id' => $delegacionId,
+                ];
+            }
+
+            $totalGrupo = count($itemsParaAuditoria);
+            $detalleRotacion = "Página {$pagina} de {$cantPaginas} rotada {$dirTexto} físicamente"
+                . ($totalGrupo > 1 ? " (aplicado a {$totalGrupo} PDFs con el mismo hash)." : ".");
+
+            $turnoNombre = $usuario?->turnoRelacion?->nombre ?? $usuario?->turno ?? 'Matutino';
+            $pcActual    = $this->obtenerPcActual($request, $usuario);
+
+            foreach ($itemsParaAuditoria as $itemAud) {
+                $idPdfItem  = $itemAud['indice_pdf_id'] ? (int) $itemAud['indice_pdf_id'] : null;
+                $nombreItem = (string) $itemAud['nombre'];
+                $rutaItem   = (string) $itemAud['ruta_origen'];
+                $delIdItem  = $itemAud['delegacion_id'] ?: $delegacionId;
+
+                $carpetaPadreItem = $rutaItem !== '' ? basename(dirname(str_replace('\\', '/', $rutaItem))) : '';
+                $loteItem = ($carpetaPadreItem !== '' && $carpetaPadreItem !== '.' && $carpetaPadreItem !== '/')
+                    ? $carpetaPadreItem
+                    : $lote;
+
+                // Verificar si este PDF del grupo ya tiene un registro en auditoria_sellos en esta sesión
+                $existente = DB::table('auditoria_sellos')
+                    ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
+                    ->where(function ($q) use ($idPdfItem, $nombreItem) {
+                        if ($idPdfItem) {
+                            $q->where('indice_pdf_id', $idPdfItem);
+                        } else {
+                            $q->where('archivo_original', $nombreItem);
+                        }
+                    })
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($existente) {
+                    $hashAntCons = $existente->hash_anterior ?: $hashAnteriorOriginal;
+                    $detPrevio   = trim((string) $existente->detalles);
+                    $nuevoDet    = $existente->accion === 'rotar_pagina'
+                        ? $detalleRotacion
+                        : trim($detPrevio . ' | ' . $detalleRotacion);
+
+                    DB::table('auditoria_sellos')
+                        ->where('id', $existente->id)
+                        ->update([
+                            'hash'          => $hashNuevo,
+                            'hash_anterior' => $hashAntCons,
+                            'hash_nuevo'    => $hashNuevo,
+                            'paginas'       => $cantPaginas,
+                            'detalles'      => $nuevoDet,
+                            'updated_at'    => now(),
+                        ]);
+                } else {
+                    DB::table('auditoria_sellos')->insert([
+                        'fecha_hora'        => now()->format('Y-m-d H:i:s'),
+                        'turno'             => $turnoNombre,
+                        'user_id'           => $usuario?->id,
+                        'categoria'         => 'Rotación',
+                        'pc'                => $pcActual,
+                        'directorio'        => $disco,
+                        'lote'              => $loteItem,
+                        'accion'            => 'rotar_pagina',
+                        'archivo_original'  => $nombreItem,
+                        'archivo_nuevo'     => $nombreItem,
+                        'ruta'              => $rutaItem,
+                        'ruta_origen'       => $rutaItem,
+                        'ruta_propuesta'    => $rutaItem,
+                        'ruta_destino'      => null,
+                        'indice_pdf_id'     => $idPdfItem,
+                        'hash'              => $hashNuevo,
+                        'hash_anterior'     => $hashAnteriorOriginal,
+                        'hash_nuevo'        => $hashNuevo,
+                        'delegacion_id'     => $delIdItem,
+                        'paginas'           => $cantPaginas,
+                        'detalles'          => $detalleRotacion,
+                        'estado_aplicacion' => 'aplicado',
+                        'created_at'        => now(),
+                        'updated_at'        => now(),
+                    ]);
+                }
+            }
 
             return response()->json([
-                'ok'           => true,
-                'pagina'       => $pagina,
-                'total_paginas'=> $cantPaginas,
-                'mensaje'      => "Página {$pagina} rotada {$grados}° físicamente y registrada en auditoría.",
+                'ok'                       => true,
+                'pagina'                   => $pagina,
+                'grados'                   => $grados,
+                'direccion'                => $dirTexto,
+                'total_paginas'            => $cantPaginas,
+                'hash_anterior'            => $hashAnteriorOriginal,
+                'hash_nuevo'               => $hashNuevo,
+                'total_grupo'              => $totalGrupo,
+                'archivos_rotados_stellum' => $archivosRotadosStellum,
+                'ids_actualizados'         => $indiceIdsGrupo,
+                'mensaje'                  => $totalGrupo > 1
+                    ? "Página {$pagina} rotada {$dirTexto} físicamente para los {$totalGrupo} PDFs con el mismo hash."
+                    : "Página {$pagina} rotada {$dirTexto} físicamente y registrada en auditoría.",
             ]);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             \Log::error("Error al rotar PDF: " . $e->getMessage(), ['exception' => $e]);
             return response()->json([
                 'ok'      => false,
                 'mensaje' => 'Error al rotar el PDF: ' . $e->getMessage(),
             ]);
         } finally {
-            if (isset($tempOri) && file_exists($tempOri)) {
+            if ($tempOri && is_file($tempOri)) {
                 @unlink($tempOri);
             }
-            if (isset($tempDest) && file_exists($tempDest)) {
+            if ($tempDest && is_file($tempDest)) {
                 @unlink($tempDest);
             }
         }

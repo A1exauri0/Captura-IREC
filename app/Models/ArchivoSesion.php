@@ -20,6 +20,8 @@ class ArchivoSesion extends Model
         'ruta_hash',
         'paginas',
         'hash_pdf',
+        'hash_anterior',
+        'hash_nuevo',
         'archivo_danado',
         'estado',
         'tomado_en',

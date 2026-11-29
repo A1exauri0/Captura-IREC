@@ -10,13 +10,16 @@ class RolesSeeder extends Seeder
 {
     public function run(): void
     {
+        // Eliminar roles obsoletos Digitalizador y Soporte si existían previamente
+        Role::whereIn('name', ['Digitalizador', 'Soporte'])->delete();
+
         $roles = [
             'superadmin',
             'administrador',
-            'Digitalizador',
+            'Supervisor - IREC',
+            'Supervisor - CIS',
             'Calidad',
             'Auditor',
-            'Soporte',
             'Captura',
         ];
 

@@ -153,10 +153,73 @@ JSON;
     $sidebarMenuJsonLimpio = preg_replace('/\/\*.*?\*\//s', '', $sidebarMenuJson);
     $menuSections = json_decode($sidebarMenuJsonLimpio, true) ?: [];
 
-    // Si el usuario no es superadmin ni administrador, ocultar Dashboard de Avance; y si es Captura, dejar solo Estación de Captura
+    // Filtrado de menú por rol:
+    // - superadmin / administrador: acceso completo a todo el menú
+    // - Supervisor - IREC / Supervisor - CIS: Dashboard, Estación, Sesiones Activas, Autorizaciones, Explorador PDF, Inconsistencias, Avance, Productividad, Bitácoras y CRUDs de Administración
+    // - Calidad: únicamente Estación (Modo Muestreo), Gestión de Muestreo e Inconsistencias
+    // - Captura: únicamente Estación de Captura
     $usrSidebar = auth()->user();
     $esAdminGlobal = $usrSidebar && $usrSidebar->hasAnyRole(['superadmin', 'administrador']);
-    if (!$esAdminGlobal) {
+    $esSupervisor  = $usrSidebar && $usrSidebar->hasAnyRole(['Supervisor - IREC', 'Supervisor - CIS']);
+    $esCalidad     = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor;
+    $esCaptura     = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esCalidad;
+
+    if ($esCaptura) {
+        $menuSections = [
+            [
+                'section' => 'Operación',
+                'items'   => [
+                    [
+                        'label'         => 'Estación de Captura',
+                        'icon'          => 'fa-solid fa-desktop',
+                        'route'         => 'admin.captura.index',
+                        'active_routes' => ['admin.captura.*'],
+                    ],
+                ],
+            ],
+        ];
+    } elseif ($esCalidad) {
+        $menuSections = [
+            [
+                'section' => 'Muestreo y Calidad',
+                'items'   => [
+                    [
+                        'label'         => 'Estación de Muestreo',
+                        'icon'          => 'fa-solid fa-desktop',
+                        'route'         => 'admin.captura.index',
+                        'active_routes' => ['admin.captura.*'],
+                    ],
+                    [
+                        'label'         => 'Gestión de Muestreo',
+                        'icon'          => 'fa-solid fa-vial-circle-check',
+                        'route'         => 'admin.muestreo.index',
+                        'active_routes' => ['admin.muestreo.*'],
+                    ],
+                    [
+                        'label'         => 'Inconsistencias',
+                        'icon'          => 'fa-solid fa-triangle-exclamation',
+                        'route'         => 'admin.inconsistencias.index',
+                        'active_routes' => ['admin.inconsistencias.*'],
+                    ],
+                ],
+            ],
+        ];
+    } elseif ($esSupervisor && !$esAdminGlobal) {
+        foreach ($menuSections as &$sec) {
+            if (($sec['section'] ?? '') === 'Tiempo Real' && !empty($sec['items'])) {
+                foreach ($sec['items'] as &$it) {
+                    if (($it['id'] ?? '') === 'submenu-supervision' && !empty($it['children'])) {
+                        $it['children'] = array_values(array_filter(
+                            $it['children'],
+                            fn ($ch) => ($ch['route'] ?? '') === 'admin.inconsistencias.index'
+                        ));
+                    }
+                }
+                unset($it);
+            }
+        }
+        unset($sec);
+    } elseif (!$esAdminGlobal) {
         foreach ($menuSections as &$sec) {
             if (!empty($sec['items'])) {
                 $sec['items'] = array_values(array_filter(
@@ -166,9 +229,6 @@ JSON;
             }
         }
         unset($sec);
-    }
-    if ($usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal) {
-        $menuSections = array_values(array_filter($menuSections, fn ($s) => ($s['section'] ?? '') === 'Operación'));
     }
 @endphp
 

@@ -209,16 +209,23 @@ const CapturaArchivos = (() => {
     }
 
     /**
-     * Rota una página específica de un PDF.
+     * Rota una página específica de un PDF (y de todos los PDFs que compartan su mismo hash).
      *
      * @param {string} disco       - Disco de red.
      * @param {string} rutaArchivo - Ruta relativa del archivo.
      * @param {number} pagina      - Número de página (1-indexed).
-     * @param {number} grados      - Grados de rotación (90 o -90).
-     * @returns {Promise<{ ok, mensaje }>}
+     * @param {number} grados      - Grados de rotación (90, -90 o 180).
+     * @param {object} extra       - Metadatos del PDF y del grupo con el mismo hash.
+     * @returns {Promise<{ ok, mensaje, hash_anterior, hash_nuevo, total_grupo }>}
      */
-    async function rotar(disco, rutaArchivo, pagina, grados) {
-        return postJSON('/captura/rotar', { disco, ruta_archivo: rutaArchivo, pagina, grados });
+    async function rotar(disco, rutaArchivo, pagina, grados, extra = {}) {
+        return postJSON('/captura/rotar', {
+            disco,
+            ruta_archivo: rutaArchivo,
+            pagina,
+            grados,
+            ...extra,
+        });
     }
 
     /**

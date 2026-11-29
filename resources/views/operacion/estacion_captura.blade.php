@@ -15,6 +15,8 @@
 
     <!-- FontAwesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- PDF.js para renderizar vista previa en vivo de la página a rotar -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <!-- TailwindCSS compilado con Vite -->
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -106,19 +108,25 @@
                     <i class="fa-solid fa-rotate-left"></i>
                 </button>
 
-                <!-- Rotación física de página integrada en la barra del visor PDF -->
-                <div class="flex items-center gap-1 bg-slate-900/80 px-2 py-0.5 rounded border border-slate-700 ml-1" title="Rotar página del PDF">
-                    <span class="text-slate-400 text-[10px] font-semibold">Rotar:</span>
-                    <button id="btnRotarIzquierda" type="button" title="Rotar página -90°"
-                        class="w-6 h-6 flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-600 text-[11px] transition">
-                        <i class="fa-solid fa-rotate-left"></i>
+                <!-- Navegación de página actual + Botón único de Rotar Página con vista previa -->
+                <div class="flex items-center gap-1.5 bg-slate-900/80 px-2 py-0.5 rounded border border-slate-700 ml-1">
+                    <span class="text-slate-400 text-[10px] font-semibold">Pág:</span>
+                    <button id="btnPagAnteriorVisor" type="button" title="Ir a página anterior"
+                        class="w-5 h-5 flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-600 text-[10px] transition">
+                        <i class="fa-solid fa-chevron-left"></i>
                     </button>
-                    <span class="text-slate-400 text-[10px] ml-0.5">Pág</span>
                     <input type="number" id="nudPagina" min="1" value="1"
-                        class="w-11 px-1 py-0.5 text-center text-[11px] font-mono font-bold bg-slate-800 text-white border border-slate-600 rounded focus:outline-none focus:border-sky-400">
-                    <button id="btnRotarDerecha" type="button" title="Rotar página +90°"
-                        class="w-6 h-6 flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-600 text-[11px] transition">
-                        <i class="fa-solid fa-rotate-right"></i>
+                        class="w-10 px-1 py-0.5 text-center text-[11px] font-mono font-bold bg-slate-800 text-white border border-slate-600 rounded focus:outline-none focus:border-sky-400">
+                    <span id="lblTotalPaginasVisor" class="text-slate-400 font-mono text-[10px]">/ 1</span>
+                    <button id="btnPagSiguienteVisor" type="button" title="Ir a página siguiente"
+                        class="w-5 h-5 flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-600 text-[10px] transition">
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+
+                    <button id="btnRotarPagina" type="button"
+                        title="Abrir vista previa para rotar físicamente la página actual (aplica a todos los PDFs con el mismo hash)"
+                        class="ml-1 px-2.5 py-0.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
+                        <i class="fa-solid fa-rotate"></i> Rotar página
                     </button>
                 </div>
 
@@ -205,7 +213,7 @@
                 </div>
             </div>
 
-            <!-- FILA 2: Barra de Sellos del PDF actual (Agregar Sello siempre visible + badges con scroll si son > 20) -->
+            <!-- FILA 2: Barra de Sellos del PDF actual (Agregar Sello siempre visible + badges con scroll si son > 20 + indicador Hash anterior/nuevo) -->
             @if(($modoOperacion ?? 'captura') !== 'muestreo')
                 <div id="barraGrupoHash" class="flex items-start gap-2 px-3 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900/70 border border-gray-300 dark:border-gray-700 text-xs">
                     <button id="btnAgregarSello" type="button"
@@ -214,10 +222,12 @@
                         <i class="fa-solid fa-plus-circle"></i> Agregar Sello
                     </button>
                     <div id="contenedorBotonesHash" class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"></div>
+                    <div id="badgeHashesRotacion" class="hidden shrink-0 self-start px-2.5 py-1 rounded-md bg-amber-100/90 dark:bg-amber-950/70 border border-amber-400 dark:border-amber-700 text-[11px] font-mono text-amber-900 dark:text-amber-200 flex items-center gap-1.5"></div>
                 </div>
             @else
                 <div id="barraGrupoHash" class="hidden flex items-start gap-2 px-3 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900/70 border border-gray-300 dark:border-gray-700 text-xs">
                     <div id="contenedorBotonesHash" class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"></div>
+                    <div id="badgeHashesRotacion" class="hidden shrink-0 self-start px-2.5 py-1 rounded-md bg-amber-100/90 dark:bg-amber-950/70 border border-amber-400 dark:border-amber-700 text-[11px] font-mono text-amber-900 dark:text-amber-200 flex items-center gap-1.5"></div>
                 </div>
             @endif
 
@@ -1061,23 +1071,323 @@
             ejecutarAccionAdminPdf("{{ route('admin.captura.adminBuscarMismoHash') }}", "Buscando grupo de PDFs con el mismo hash...");
         });
 
-        // Rotación física de página con modal de confirmación y registro en auditoría
-        async function confirmarYRotarPagina(grados) {
-            const pagInput = document.getElementById('nudPagina');
-            const pagina = Math.max(1, parseInt(pagInput?.value || '1', 10) || 1);
-            const direccion = grados > 0 ? '90° a la derecha' : '90° a la izquierda';
-            const confirmado = await ctx.solicitarConfirmacion(
-                'Confirmar rotación física',
-                `¿Deseas rotar físicamente la página ${pagina} del PDF (${direccion})? Este cambio modificará el archivo y quedará registrado en la auditoría.`,
-                'fa-rotate',
-                'text-amber-500'
-            );
-            if (!confirmado) return;
-            CapturaProcesos.rotarPagina(ctx, grados);
-        }
+        // =========================================================================
+        // ROTACIÓN FÍSICA DE PÁGINA CON DETECCIÓN DE PÁGINA, DIRECCIÓN Y VISTA PREVIA
+        // =========================================================================
+        (function initControlRotacionPagina() {
+            if (typeof window.pdfjsLib !== 'undefined' && window.pdfjsLib.GlobalWorkerOptions) {
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            }
 
-        document.getElementById('btnRotarIzquierda')?.addEventListener('click', () => confirmarYRotarPagina(-90));
-        document.getElementById('btnRotarDerecha')?.addEventListener('click', () => confirmarYRotarPagina(90));
+            let pdfDocCache = null;
+            let pdfBlobUrlCache = null;
+            let paginaSeleccionadaRotar = 1;
+            let totalPaginasDetectadas = 1;
+            let gradosSeleccionadosRotar = 90; // +90° (derecha) por defecto
+
+            const nudPagVisor = document.getElementById('nudPagina');
+            const lblTotVisor = document.getElementById('lblTotalPaginasVisor');
+            const visorIframe = document.getElementById('pdfViewer');
+
+            function obtenerTotalPaginasActual() {
+                const pdf = (ctx.listaPdfs && ctx.listaPdfs[ctx.indiceActual]) ? ctx.listaPdfs[ctx.indiceActual] : null;
+                return Math.max(1, parseInt(pdf?.paginas || totalPaginasDetectadas || 1, 10) || 1);
+            }
+
+            function navegarVisorAPagina(numPag) {
+                const total = obtenerTotalPaginasActual();
+                const pag = Math.min(total, Math.max(1, parseInt(numPag, 10) || 1));
+                if (nudPagVisor) {
+                    nudPagVisor.value = String(pag);
+                    nudPagVisor.max = String(total);
+                }
+                if (lblTotVisor) {
+                    lblTotVisor.textContent = `/ ${total}`;
+                }
+                if (visorIframe && visorIframe.dataset.blobUrl) {
+                    visorIframe.src = `${visorIframe.dataset.blobUrl}#page=${pag}`;
+                }
+                return pag;
+            }
+
+            document.getElementById('btnPagAnteriorVisor')?.addEventListener('click', () => {
+                const actual = parseInt(nudPagVisor?.value || '1', 10) || 1;
+                if (actual > 1) navegarVisorAPagina(actual - 1);
+            });
+            document.getElementById('btnPagSiguienteVisor')?.addEventListener('click', () => {
+                const actual = parseInt(nudPagVisor?.value || '1', 10) || 1;
+                const total = obtenerTotalPaginasActual();
+                if (actual < total) navegarVisorAPagina(actual + 1);
+            });
+            nudPagVisor?.addEventListener('change', () => {
+                navegarVisorAPagina(nudPagVisor.value);
+            });
+
+            // Detecta en qué página está el usuario (desde hash #page=X del visor o el control Pág)
+            function detectarPaginaActualUsuario() {
+                try {
+                    const srcActual = visorIframe?.src || '';
+                    const matchHash = srcActual.match(/[#&]page=(\d+)/i);
+                    if (matchHash && matchHash[1]) {
+                        return Math.max(1, parseInt(matchHash[1], 10));
+                    }
+                } catch (e) {}
+                return Math.max(1, parseInt(nudPagVisor?.value || '1', 10) || 1);
+            }
+
+            window.mostrarResumenHashRotacion = function () {
+                const badge = document.getElementById('badgeHashesRotacion');
+                if (badge) {
+                    badge.classList.add('hidden');
+                    badge.innerHTML = '';
+                }
+            };
+
+            function actualizarBotonesDireccionUI() {
+                const mapa = [
+                    { id: 'btnDirRotarIzq', grados: -90 },
+                    { id: 'btnDirRotarDer', grados: 90 },
+                    { id: 'btnDirRotar180', grados: 180 },
+                ];
+                mapa.forEach(item => {
+                    const btn = document.getElementById(item.id);
+                    if (!btn) return;
+                    const activo = gradosSeleccionadosRotar === item.grados;
+                    btn.className = activo
+                        ? 'flex-1 py-2 px-3 rounded-xl font-extrabold text-xs bg-amber-500 text-slate-950 border-2 border-amber-400 shadow-md flex items-center justify-center gap-1.5 transition'
+                        : 'flex-1 py-2 px-3 rounded-xl font-bold text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-600 flex items-center justify-center gap-1.5 transition';
+                });
+
+                const lblDirCentro = document.getElementById('lblIndicadorDireccionCentro');
+                if (lblDirCentro) {
+                    if (gradosSeleccionadosRotar === -90) {
+                        lblDirCentro.innerHTML = '<i class="fa-solid fa-rotate-left text-lg text-amber-500 dark:text-amber-400"></i><span>-90° Izquierda</span>';
+                    } else if (gradosSeleccionadosRotar === 180) {
+                        lblDirCentro.innerHTML = '<i class="fa-solid fa-arrows-rotate text-lg text-amber-500 dark:text-amber-400"></i><span>180° Invertir</span>';
+                    } else {
+                        lblDirCentro.innerHTML = '<i class="fa-solid fa-rotate-right text-lg text-amber-500 dark:text-amber-400"></i><span>+90° Derecha</span>';
+                    }
+                }
+            }
+
+            async function renderizarVistaPreviaCanvas() {
+                const canvasActual = document.getElementById('canvasRotarActual');
+                const canvasPreview = document.getElementById('canvasRotarPreview');
+                const fallbackActual = document.getElementById('fallbackRotarActual');
+                const fallbackPreview = document.getElementById('fallbackRotarPreview');
+                const cardFallbackPreview = document.getElementById('cardVectorFallbackPreview');
+                const lblPagModal = document.getElementById('lblPaginaModalRotar');
+
+                if (lblPagModal) {
+                    lblPagModal.textContent = `Página ${paginaSeleccionadaRotar} de ${totalPaginasDetectadas}`;
+                }
+
+                actualizarBotonesDireccionUI();
+
+                // Actualizar miniatura activa si hay tira de páginas
+                document.querySelectorAll('.btn-thumb-pag-rotar').forEach(el => {
+                    const p = parseInt(el.dataset.pagina || '1', 10);
+                    if (p === paginaSeleccionadaRotar) {
+                        el.className = 'btn-thumb-pag-rotar px-2.5 py-1 rounded-lg font-mono font-extrabold text-xs bg-sky-600 text-white ring-2 ring-sky-300 shadow transition';
+                    } else {
+                        el.className = 'btn-thumb-pag-rotar px-2.5 py-1 rounded-lg font-mono font-bold text-xs bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 dark:border-slate-600 transition';
+                    }
+                });
+
+                if (cardFallbackPreview) {
+                    cardFallbackPreview.style.transform = `rotate(${gradosSeleccionadosRotar}deg)`;
+                }
+
+                if (!pdfDocCache || !canvasActual || !canvasPreview) {
+                    if (canvasActual) canvasActual.classList.add('hidden');
+                    if (canvasPreview) canvasPreview.classList.add('hidden');
+                    if (fallbackActual) fallbackActual.classList.remove('hidden');
+                    if (fallbackPreview) fallbackPreview.classList.remove('hidden');
+                    return;
+                }
+
+                try {
+                    const page = await pdfDocCache.getPage(paginaSeleccionadaRotar);
+                    const maxDim = 230;
+
+                    // 1. Renderizar estado actual (0° adicionales sobre la orientación propia de la página)
+                    const baseRotation = page.rotate || 0;
+                    const vpActual = page.getViewport({ scale: 1, rotation: baseRotation });
+                    const scaleActual = Math.min(maxDim / vpActual.width, maxDim / vpActual.height);
+                    const vpScaledActual = page.getViewport({ scale: scaleActual, rotation: baseRotation });
+
+                    canvasActual.width = vpScaledActual.width;
+                    canvasActual.height = vpScaledActual.height;
+                    const ctxAct = canvasActual.getContext('2d');
+                    ctxAct.clearRect(0, 0, canvasActual.width, canvasActual.height);
+                    await page.render({ canvasContext: ctxAct, viewport: vpScaledActual }).promise;
+
+                    // 2. Renderizar vista previa rotada hacia el lado elegido (+90, -90 o 180)
+                    const rotDestino = (baseRotation + gradosSeleccionadosRotar + 360) % 360;
+                    const vpPrev = page.getViewport({ scale: 1, rotation: rotDestino });
+                    const scalePrev = Math.min(maxDim / vpPrev.width, maxDim / vpPrev.height);
+                    const vpScaledPrev = page.getViewport({ scale: scalePrev, rotation: rotDestino });
+
+                    canvasPreview.width = vpScaledPrev.width;
+                    canvasPreview.height = vpScaledPrev.height;
+                    const ctxPrev = canvasPreview.getContext('2d');
+                    ctxPrev.clearRect(0, 0, canvasPreview.width, canvasPreview.height);
+                    await page.render({ canvasContext: ctxPrev, viewport: vpScaledPrev }).promise;
+
+                    canvasActual.classList.remove('hidden');
+                    canvasPreview.classList.remove('hidden');
+                    if (fallbackActual) fallbackActual.classList.add('hidden');
+                    if (fallbackPreview) fallbackPreview.classList.add('hidden');
+                } catch (err) {
+                    console.warn('Vista previa vectorial activa (PDF.js fallback):', err);
+                    canvasActual.classList.add('hidden');
+                    canvasPreview.classList.add('hidden');
+                    if (fallbackActual) fallbackActual.classList.remove('hidden');
+                    if (fallbackPreview) fallbackPreview.classList.remove('hidden');
+                }
+            }
+
+            function renderizarTiraPaginasModal() {
+                const contTira = document.getElementById('contenedorTiraPaginasRotar');
+                if (!contTira) return;
+                contTira.innerHTML = '';
+
+                if (totalPaginasDetectadas <= 1) {
+                    contTira.classList.add('hidden');
+                    return;
+                }
+                contTira.classList.remove('hidden');
+
+                const maxBotones = Math.min(totalPaginasDetectadas, 30);
+                for (let p = 1; p <= maxBotones; p++) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.pagina = String(p);
+                    btn.textContent = `Pág ${p}`;
+                    btn.addEventListener('click', () => {
+                        paginaSeleccionadaRotar = p;
+                        navegarVisorAPagina(p);
+                        renderizarVistaPreviaCanvas();
+                    });
+                    contTira.appendChild(btn);
+                }
+            }
+
+            async function abrirModalRotarPagina() {
+                if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
+                const pdf = ctx.listaPdfs[ctx.indiceActual];
+                const modal = document.getElementById('modalRotarPagina');
+                if (!modal) return;
+
+                totalPaginasDetectadas = obtenerTotalPaginasActual();
+                paginaSeleccionadaRotar = Math.min(totalPaginasDetectadas, detectarPaginaActualUsuario());
+                gradosSeleccionadosRotar = 90;
+
+                modal.classList.remove('hidden');
+
+                // Cargar documento en PDF.js desde el Blob en memoria para detectar páginas reales y dibujar vista previa
+                const blobUrl = visorIframe?.dataset?.blobUrl || null;
+                if (blobUrl && typeof window.pdfjsLib !== 'undefined') {
+                    try {
+                        if (pdfBlobUrlCache !== blobUrl || !pdfDocCache) {
+                            pdfDocCache = await window.pdfjsLib.getDocument(blobUrl).promise;
+                            pdfBlobUrlCache = blobUrl;
+                        }
+                        if (pdfDocCache && pdfDocCache.numPages) {
+                            totalPaginasDetectadas = pdfDocCache.numPages;
+                            pdf.paginas = totalPaginasDetectadas;
+                            if (lblTotVisor) lblTotVisor.textContent = `/ ${totalPaginasDetectadas}`;
+                            if (nudPagVisor) nudPagVisor.max = String(totalPaginasDetectadas);
+                            if (paginaSeleccionadaRotar > totalPaginasDetectadas) {
+                                paginaSeleccionadaRotar = 1;
+                            }
+                        }
+                    } catch (ePdf) {
+                        console.warn('No se pudo inicializar PDF.js sobre el Blob actual:', ePdf);
+                        pdfDocCache = null;
+                    }
+                } else {
+                    pdfDocCache = null;
+                }
+
+                renderizarTiraPaginasModal();
+                await renderizarVistaPreviaCanvas();
+            }
+
+            document.getElementById('btnRotarPagina')?.addEventListener('click', abrirModalRotarPagina);
+
+            // Vincular los botones del modal una vez que el DOM completo esté cargado (el modal está al final del <body>)
+            window.addEventListener('DOMContentLoaded', () => {
+                const cerrarModalRotar = () => {
+                    document.getElementById('modalRotarPagina')?.classList.add('hidden');
+                };
+
+                document.getElementById('btnModalPagAnt')?.addEventListener('click', () => {
+                    if (paginaSeleccionadaRotar > 1) {
+                        paginaSeleccionadaRotar--;
+                        navegarVisorAPagina(paginaSeleccionadaRotar);
+                        renderizarVistaPreviaCanvas();
+                    }
+                });
+                document.getElementById('btnModalPagSig')?.addEventListener('click', () => {
+                    if (paginaSeleccionadaRotar < totalPaginasDetectadas) {
+                        paginaSeleccionadaRotar++;
+                        navegarVisorAPagina(paginaSeleccionadaRotar);
+                        renderizarVistaPreviaCanvas();
+                    }
+                });
+
+                document.getElementById('btnDirRotarIzq')?.addEventListener('click', () => {
+                    gradosSeleccionadosRotar = -90;
+                    renderizarVistaPreviaCanvas();
+                });
+                document.getElementById('btnDirRotarDer')?.addEventListener('click', () => {
+                    gradosSeleccionadosRotar = 90;
+                    renderizarVistaPreviaCanvas();
+                });
+                document.getElementById('btnDirRotar180')?.addEventListener('click', () => {
+                    gradosSeleccionadosRotar = 180;
+                    renderizarVistaPreviaCanvas();
+                });
+
+                document.getElementById('btnCerrarModalRotar')?.addEventListener('click', cerrarModalRotar);
+                document.getElementById('btnCancelarModalRotar')?.addEventListener('click', cerrarModalRotar);
+                document.getElementById('modalRotarPagina')?.addEventListener('click', (e) => {
+                    if (e.target && e.target.id === 'modalRotarPagina') {
+                        cerrarModalRotar();
+                    }
+                });
+                document.addEventListener('keydown', (e) => {
+                    const modalEl = document.getElementById('modalRotarPagina');
+                    if (e.key === 'Escape' && modalEl && !modalEl.classList.contains('hidden')) {
+                        cerrarModalRotar();
+                    }
+                });
+
+                document.getElementById('btnConfirmarModalRotar')?.addEventListener('click', async () => {
+                    const btnConf = document.getElementById('btnConfirmarModalRotar');
+                    const htmlOriginal = btnConf ? btnConf.innerHTML : '';
+                    if (btnConf) {
+                        btnConf.disabled = true;
+                        btnConf.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Rotando...';
+                    }
+
+                    try {
+                        const resp = await CapturaProcesos.rotarPagina(ctx, gradosSeleccionadosRotar, paginaSeleccionadaRotar);
+                        if (resp && resp.ok) {
+                            pdfDocCache = null;
+                            pdfBlobUrlCache = null;
+                            cerrarModalRotar();
+                        }
+                    } finally {
+                        if (btnConf) {
+                            btnConf.disabled = false;
+                            btnConf.innerHTML = htmlOriginal;
+                        }
+                    }
+                });
+            });
+        })();
 
         // Replicación exacta del comportamiento de Form1.vb para los 9 campos de la Regla de Sellos
         (function initSegmentosSellos() {
@@ -1918,7 +2228,7 @@
             const lblMsg = document.getElementById('lblMensajeBloqueoHorario');
             const visor = document.getElementById('pdfViewer');
             if (visor) visor.src = 'about:blank';
-            document.querySelectorAll('.sello-seg, #btnRenombrar, #btnAgregarSello, #btnMoverLibros, #btnPosponerPdf, #btnInconsistencia, #btnLimpiar, #btnRotarIzquierda, #btnRotarDerecha, #btnCambiarDelegacion').forEach(el => {
+            document.querySelectorAll('.sello-seg, #btnRenombrar, #btnAgregarSello, #btnMoverLibros, #btnPosponerPdf, #btnInconsistencia, #btnLimpiar, #btnRotarPagina, #btnPagAnteriorVisor, #btnPagSiguienteVisor, #btnCambiarDelegacion').forEach(el => {
                 el.disabled = true;
             });
             if (lblMsg && mensaje) lblMsg.textContent = mensaje;
@@ -2045,6 +2355,116 @@
             CapturaProcesos.cargarLoteDesdeServidor(ctx);
         });
     </script>
+
+    <!-- Modal de Vista Previa y Rotación de Página (Adaptable a Modo Claro y Oscuro) -->
+    <div id="modalRotarPagina" class="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[85] hidden p-4">
+        <div class="bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 rounded-2xl shadow-2xl w-full max-w-2xl border border-gray-200 dark:border-slate-700 overflow-hidden transition-colors">
+            <!-- Encabezado -->
+            <div class="flex items-center justify-between px-5 py-3.5 bg-gray-50 dark:bg-slate-800/90 border-b border-gray-200 dark:border-slate-700">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center text-lg">
+                        <i class="fa-solid fa-rotate"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-extrabold text-sm sm:text-base text-gray-900 dark:text-white leading-tight">Rotar Página del PDF</h3>
+                        <p class="text-[11px] text-gray-500 dark:text-slate-400">Selecciona la página y hacia qué lado deseas girarla.</p>
+                    </div>
+                </div>
+                <button type="button" id="btnCerrarModalRotar" class="w-8 h-8 rounded-lg bg-gray-200/80 hover:bg-gray-300 text-gray-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 flex items-center justify-center transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+                <!-- 1. Selección / detección de página -->
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-gray-50 dark:bg-slate-800/70 px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-gray-700 dark:text-slate-300"><i class="fa-regular fa-file-lines text-sky-600 dark:text-sky-400 mr-1"></i>Página:</span>
+                        <div class="inline-flex items-center gap-1.5">
+                            <button type="button" id="btnModalPagAnt" class="w-7 h-7 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-white dark:border-slate-600 text-xs flex items-center justify-center transition">
+                                <i class="fa-solid fa-chevron-left"></i>
+                            </button>
+                            <span id="lblPaginaModalRotar" class="px-3 py-1 rounded-lg bg-sky-50 dark:bg-slate-950 border border-sky-300 dark:border-sky-500/40 font-mono font-extrabold text-xs text-sky-700 dark:text-sky-300">Página 1 de 1</span>
+                            <button type="button" id="btnModalPagSig" class="w-7 h-7 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-white dark:border-slate-600 text-xs flex items-center justify-center transition">
+                                <i class="fa-solid fa-chevron-right"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="contenedorTiraPaginasRotar" class="hidden flex items-center gap-1.5 flex-wrap max-h-16 overflow-y-auto"></div>
+                </div>
+
+                <!-- 2. Selección de dirección hacia donde se va a rotar -->
+                <div>
+                    <label class="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-slate-400 mb-1.5">¿Hacia qué lado deseas rotar esta página?</label>
+                    <div class="flex items-center gap-2">
+                        <button type="button" id="btnDirRotarIzq">
+                            <i class="fa-solid fa-rotate-left"></i> 90° Izquierda (-90°)
+                        </button>
+                        <button type="button" id="btnDirRotarDer">
+                            <i class="fa-solid fa-rotate-right"></i> 90° Derecha (+90°)
+                        </button>
+                        <button type="button" id="btnDirRotar180">
+                            <i class="fa-solid fa-arrows-rotate"></i> 180° (Invertir)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 3. Vista Previa Visual (Antes vs Después de rotar) -->
+                <div class="grid grid-cols-1 sm:grid-cols-11 gap-3 items-center bg-gray-100/80 dark:bg-slate-950/80 p-3.5 rounded-xl border border-gray-200 dark:border-slate-800">
+                    <!-- Posición actual -->
+                    <div class="sm:col-span-5 flex flex-col items-center">
+                        <span class="text-[11px] font-bold text-gray-600 dark:text-slate-400 mb-2">Posición Actual (0°)</span>
+                        <div class="w-full h-[235px] rounded-xl bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 flex items-center justify-center p-2 overflow-hidden shadow-inner">
+                            <canvas id="canvasRotarActual" class="max-w-full max-h-full rounded shadow bg-white"></canvas>
+                            <div id="fallbackRotarActual" class="hidden flex flex-col items-center justify-center text-gray-600 dark:text-slate-300">
+                                <div class="w-28 h-36 rounded-lg bg-white text-slate-900 border-2 border-slate-400 shadow flex flex-col items-center justify-between p-2.5">
+                                    <span class="text-[10px] font-extrabold text-sky-700 border-b border-slate-300 w-full text-center pb-1">ARRIBA ▲</span>
+                                    <i class="fa-regular fa-file-pdf text-3xl text-rose-600"></i>
+                                    <span class="text-[9px] font-mono text-slate-500">ACTUAL 0°</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Flecha indicadora de dirección -->
+                    <div class="sm:col-span-1 flex flex-col items-center justify-center gap-1 py-1 text-center">
+                        <div id="lblIndicadorDireccionCentro" class="flex flex-col items-center gap-1 text-[11px] font-extrabold text-amber-600 dark:text-amber-300">
+                            <i class="fa-solid fa-rotate-right text-lg text-amber-500 dark:text-amber-400"></i>
+                            <span>+90° Derecha</span>
+                        </div>
+                        <i class="fa-solid fa-arrow-right text-gray-400 dark:text-slate-500 hidden sm:block mt-1"></i>
+                    </div>
+
+                    <!-- Vista previa rotada -->
+                    <div class="sm:col-span-5 flex flex-col items-center">
+                        <span class="text-[11px] font-bold text-amber-600 dark:text-amber-400 mb-2">Vista Previa del Resultado</span>
+                        <div class="w-full h-[235px] rounded-xl bg-white dark:bg-slate-900 border-2 border-amber-400 dark:border-amber-500/60 flex items-center justify-center p-2 overflow-hidden shadow-inner">
+                            <canvas id="canvasRotarPreview" class="max-w-full max-h-full rounded shadow bg-white"></canvas>
+                            <div id="fallbackRotarPreview" class="hidden flex flex-col items-center justify-center text-gray-600 dark:text-slate-300">
+                                <div id="cardVectorFallbackPreview" class="w-28 h-36 rounded-lg bg-white text-slate-900 border-2 border-amber-500 shadow flex flex-col items-center justify-between p-2.5 transition-transform duration-300">
+                                    <span class="text-[10px] font-extrabold text-amber-600 border-b border-slate-300 w-full text-center pb-1">ARRIBA ▲</span>
+                                    <i class="fa-regular fa-file-pdf text-3xl text-rose-600"></i>
+                                    <span class="text-[9px] font-mono text-slate-500">ROTADO</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pie de acciones -->
+            <div class="flex items-center justify-end gap-2.5 px-5 py-3.5 bg-gray-50 dark:bg-slate-800/90 border-t border-gray-200 dark:border-slate-700">
+                <button type="button" id="btnCancelarModalRotar"
+                    class="px-4 py-2 rounded-xl bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-200 font-bold text-xs transition">
+                    Cancelar
+                </button>
+                <button type="button" id="btnConfirmarModalRotar"
+                    class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-md flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-rotate"></i> Rotar Página
+                </button>
+            </div>
+        </div>
+    </div>
 
     <!-- Modal Catálogo de Inconsistencias (R01-R09) -->
     <div id="modalInconsistenciaCatalogo" class="fixed inset-0 bg-black/65 flex items-center justify-center z-[80] hidden">

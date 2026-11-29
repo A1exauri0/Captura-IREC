@@ -27,11 +27,14 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/', function () {
         $user = auth()->user();
-        if ($user && $user->hasRole(['Captura', 'Digitalizador']) && !$user->hasRole(['superadmin', 'administrador'])) {
+        if ($user && $user->hasRole(['Captura']) && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
             return redirect()->route('admin.captura.index');
         }
-        if ($user && $user->hasRole(['superadmin', 'administrador'])) {
+        if ($user && $user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
             return redirect()->route('admin.dashboard.avance');
+        }
+        if ($user && $user->hasRole('Calidad')) {
+            return redirect()->route('admin.muestreo.index');
         }
         return redirect()->route('admin.analytics_sellos.reportes.lotes_trabajando');
     })->name('admin.index');

@@ -258,6 +258,8 @@ const CapturaProcesos = (() => {
             nuevo_nombre: item.nombre || '',
             paginas: item.paginas || 1,
             hash: item.hash || null,
+            hash_anterior: item.hash_anterior || item.hash || null,
+            hash_nuevo: item.hash_nuevo || item.hash || null,
             mismo_hash: true,
             tipo_documento: item.tipo || 'sellos',
             delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,
@@ -513,6 +515,30 @@ const CapturaProcesos = (() => {
 
         const pdf = ctx.listaPdfs[ctx.indiceActual];
         const url = CapturaArchivos.urlVerPdf(ctx.dirSeleccionado.id, pdf.ruta);
+
+        // Sincronizar página inicial e indicador de hash si este PDF ya fue rotado
+        if (ctx.nudPagina) {
+            ctx.nudPagina.value = "1";
+            ctx.nudPagina.max = String(Math.max(1, parseInt(pdf.paginas || 1, 10)));
+        }
+        const lblTotPag = document.getElementById("lblTotalPaginasVisor");
+        if (lblTotPag) {
+            lblTotPag.textContent = `/ ${Math.max(1, parseInt(pdf.paginas || 1, 10))}`;
+        }
+        if (typeof window.mostrarResumenHashRotacion === 'function') {
+            if (pdf.hash_nuevo && pdf.hash_anterior && pdf.hash_nuevo !== pdf.hash_anterior) {
+                window.mostrarResumenHashRotacion({
+                    pagina: 1,
+                    grados: 90,
+                    direccion: 'rotado en sesión',
+                    hash_anterior: pdf.hash_anterior,
+                    hash_nuevo: pdf.hash_nuevo,
+                    total_grupo: ctx.listaPdfs.length || 1,
+                });
+            } else {
+                window.mostrarResumenHashRotacion(null);
+            }
+        }
 
         console.log(' Nombre del PDF:', pdf.nombre || null);
         if (ctx.listaPdfs.length > 1) {
@@ -859,11 +885,16 @@ const CapturaProcesos = (() => {
                 localStorage.setItem('val_delegacion_clave', resp.delegacion.clave);
             }
 
-            ctx.loteActualId = resp.lote_id;
-            ctx.loteActualNombre = resp.lote;
             ctx.loteRutaRelativa = resp.ruta_relativa;
-            ctx.listaPdfs = resp.archivos;
-            ctx.indiceActual = 0;
+            ctx.listaPdfs = resp.archivos || [];
+
+            // Si algunos registros del grupo con mismo hash ya fueron capturados antes de recargar,
+            // posicionar automáticamente en el primer registro pendiente (!capturado) conservando los demás con palomita
+            const idxPendiente = ctx.listaPdfs.findIndex(p => !p.capturado);
+            ctx.indiceActual = idxPendiente !== -1 ? idxPendiente : 0;
+            const itemActivo = ctx.listaPdfs[ctx.indiceActual] || null;
+            ctx.loteActualId = (itemActivo && itemActivo.sesion_id) ? itemActivo.sesion_id : resp.lote_id;
+            ctx.loteActualNombre = (itemActivo && itemActivo.nombre) ? itemActivo.nombre : resp.lote;
 
             const nombreDelFinal = ctx.delSeleccionada ? ctx.delSeleccionada.nombre : 'Delegación';
             if (resp.modo === 'muestreo' && resp.muestreo_info) {
@@ -928,6 +959,8 @@ const CapturaProcesos = (() => {
             archivo_original: pdf.nombre || '',
             paginas: pdf.paginas || 1,
             hash: pdf.hash || null,
+            hash_anterior: pdf.hash_anterior || pdf.hash || null,
+            hash_nuevo: pdf.hash_nuevo || pdf.hash || null,
             mismo_hash: !!(ctx.listaPdfs && ctx.listaPdfs.length > 1),
             tipo_documento: pdf.tipo || 'sellos',
             delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,
@@ -1335,84 +1368,101 @@ const CapturaProcesos = (() => {
     }
 
     /**
-     * Rota la primera página del PDF en el servidor o aplica rotación visual en CSS.
-     * @param {object} ctx    - Contexto de ejecución.
-     * @param {number} grados - Grados de rotación (-90 o 90).
+     * Rota físicamente la página indicada del PDF (y de todos los PDFs en sesión que compartan el mismo hash),
+     * actualizando hash_anterior y hash_nuevo en memoria, visor y base de datos.
+     * @param {object}      ctx            - Contexto de ejecución.
+     * @param {number}      grados         - Grados de rotación (-90, 90 o 180).
+     * @param {number|null} paginaOpcional - Página seleccionada (1-indexed).
      */
-    async function rotarPagina(ctx, grados) {
-        if (ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
+    async function rotarPagina(ctx, grados, paginaOpcional = null) {
+        if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return null;
         const pdf = ctx.listaPdfs[ctx.indiceActual];
-        const pagina = parseInt(ctx.nudPagina.value) || 1;
-
-        if (pagina !== 1) {
-            await ctx.solicitarConfirmacion(
-                "Rotar Página",
-                "En el modo Captura solo se permite rotar la primera página.",
-                "fa-triangle-exclamation",
-                "text-amber-500",
-                false,
-            );
-            return;
-        }
+        const pagina = Math.max(1, parseInt(paginaOpcional || ctx.nudPagina?.value || '1', 10) || 1);
 
         if (!ctx.dirSeleccionado) {
             ctx.lblEstado.innerHTML =
                 '<span class="text-red-500 font-bold">Error: Sesión no iniciada</span>';
-            return;
+            return null;
         }
 
         try {
-            mostrarCargando("Rotando página...");
-            ctx.lblEstado.innerHTML = '<span class="text-blue-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Rotando página...</span>';
+            mostrarCargando(`Rotando físicamente la página ${pagina}...`);
+            ctx.lblEstado.innerHTML = `<span class="text-blue-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Rotando página ${pagina} (${grados > 0 ? '+' + grados : grados}°)...</span>`;
+
+            const extraMeta = {
+                sesion_id: pdf.sesion_id || ctx.loteActualId || null,
+                indice_pdf_id: pdf.indice_pdf_id || null,
+                ruta_origen: pdf.ruta_origen || pdf.ruta || '',
+                hash: pdf.hash || null,
+                hash_anterior: pdf.hash_anterior || pdf.hash || null,
+                delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,
+                lote: ctx.loteActualNombre || pdf.nombre || 'LOTE',
+                archivos_grupo: ctx.listaPdfs.map(item => ({
+                    sesion_id: item.sesion_id || null,
+                    indice_pdf_id: item.indice_pdf_id || null,
+                    nombre: item.nombre || '',
+                    ruta: item.ruta || '',
+                    ruta_origen: item.ruta_origen || '',
+                    hash: item.hash || null,
+                    es_sello_agregado: !!item.es_sello_agregado,
+                })),
+            };
+
             const resp = await CapturaArchivos.rotar(
                 ctx.dirSeleccionado.id,
                 pdf.ruta,
                 pagina,
                 grados,
+                extraMeta,
             );
-            if (resp.ok) {
-                ctx.lblEstado.innerHTML = `<span class="text-green-600 dark:text-green-400 font-bold">Página ${pagina} rotada ${grados}° ✅</span>`;
+
+            if (resp && resp.ok) {
+                const hashAnt = resp.hash_anterior || pdf.hash_anterior || pdf.hash || '';
+                const hashNue = resp.hash_nuevo || pdf.hash || '';
+                const totalGrupo = resp.total_grupo || ctx.listaPdfs.length || 1;
+
+                // Actualizar hash_anterior, hash_nuevo y hash en TODOS los PDFs del grupo con el mismo hash
+                ctx.listaPdfs.forEach(item => {
+                    item.hash_anterior = item.hash_anterior || hashAnt || item.hash || null;
+                    item.hash_nuevo = hashNue || item.hash || null;
+                    item.hash = hashNue || item.hash || null;
+                    if (resp.total_paginas) {
+                        item.paginas = resp.total_paginas;
+                    }
+                });
+
+                if (ctx.nudPagina) {
+                    ctx.nudPagina.value = String(pagina);
+                }
+
+                ctx.lblEstado.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 font-bold">Página ${pagina} rotada correctamente ✅</span>`;
+
+                // Recargar el Blob del PDF rotado y posicionar el visor en la página que se acaba de rotar
                 const visor = document.getElementById("pdfViewer");
                 if (visor) {
-                    const urlString = visor.src;
-                    visor.src = "about:blank";
-                    visor.style.transform = "none";
-                    visor.dataset.rotation = "0";
-
-                    // Mostrar cargando mientras se recarga el PDF rotado
-                    mostrarCargando("Cargando PDF...");
-                    visor.onload = function () {
-                        if (visor.src !== "about:blank" && visor.src !== "") {
-                            ocultarCargando();
-                            visor.onload = null;
+                    const urlFresca = CapturaArchivos.urlVerPdf(ctx.dirSeleccionado.id, pdf.ruta) + `&_t=${Date.now()}`;
+                    mostrarCargando("Actualizando visor con PDF rotado...");
+                    const rBlob = await fetch(urlFresca, { credentials: 'same-origin', cache: 'no-store' });
+                    if (rBlob.ok) {
+                        const nuevoBlob = await rBlob.blob();
+                        if (visor.dataset.blobUrl) {
+                            URL.revokeObjectURL(visor.dataset.blobUrl);
                         }
-                    };
-
-                    setTimeout(() => {
-                        try {
-                            const url = new URL(urlString, window.location.origin);
-                            url.searchParams.set('t', Date.now());
-                            visor.src = url.toString();
-                        } catch (e) {
-                            const base = urlString.split('?')[0];
-                            const query = urlString.split('?')[1] || "";
-                            const params = new URLSearchParams(query);
-                            params.set('t', Date.now());
-                            visor.src = base + "?" + params.toString();
-                        }
-                    }, 50);
+                        const nuevoBlobUrl = URL.createObjectURL(nuevoBlob);
+                        visor.dataset.blobUrl = nuevoBlobUrl;
+                        visor.style.transform = "none";
+                        visor.dataset.rotation = "0";
+                        visor.src = pagina > 1 ? `${nuevoBlobUrl}#page=${pagina}` : nuevoBlobUrl;
+                    }
                 }
+
+                return resp;
             } else {
-                // Fallback visual con CSS
-                ctx.lblEstado.innerHTML = `<span class="text-amber-500 font-bold">Rotación visual aplicada</span>`;
-                const iframe = document.getElementById("pdfViewer");
-                let rotActual =
-                    parseInt(iframe.dataset.rotation || "0") + grados;
-                iframe.style.transform = `rotate(${rotActual}deg)`;
-                iframe.dataset.rotation = rotActual;
+                throw new Error((resp && resp.mensaje) || 'No se pudo rotar la página físicamente.');
             }
         } catch (err) {
             ctx.lblEstado.innerHTML = `<span class="text-red-500 font-bold">Error: ${err.message}</span>`;
+            return null;
         } finally {
             ocultarCargando();
         }
@@ -1497,6 +1547,8 @@ const CapturaProcesos = (() => {
             archivo_original: pdf.nombre || '',
             paginas: pdf.paginas || 1,
             hash: pdf.hash || null,
+            hash_anterior: pdf.hash_anterior || pdf.hash || null,
+            hash_nuevo: pdf.hash_nuevo || pdf.hash || null,
             mismo_hash: !!(ctx.listaPdfs && ctx.listaPdfs.length > 1),
             tipo_documento: pdf.tipo || 'sellos',
             delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,

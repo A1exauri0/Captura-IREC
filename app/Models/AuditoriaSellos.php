@@ -37,6 +37,8 @@ class AuditoriaSellos extends Model
         'estado_aplicacion',
         'orden_aplicacion_id',
         'hash',
+        'hash_anterior',
+        'hash_nuevo',
         'archivo_danado',
         'detalles',
         'paginas',
