@@ -2357,10 +2357,10 @@
     </script>
 
     <!-- Modal de Vista Previa y Rotación de Página (Adaptable a Modo Claro y Oscuro) -->
-    <div id="modalRotarPagina" class="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[85] hidden p-4">
-        <div class="bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 rounded-2xl shadow-2xl w-full max-w-2xl border border-gray-200 dark:border-slate-700 overflow-hidden transition-colors">
+    <div id="modalRotarPagina" class="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[95] hidden p-3 sm:p-4 overflow-y-auto">
+        <div class="bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-slate-700 overflow-hidden transition-colors my-auto">
             <!-- Encabezado -->
-            <div class="flex items-center justify-between px-5 py-3.5 bg-gray-50 dark:bg-slate-800/90 border-b border-gray-200 dark:border-slate-700">
+            <div class="shrink-0 flex items-center justify-between px-5 py-3 bg-gray-50 dark:bg-slate-800/90 border-b border-gray-200 dark:border-slate-700">
                 <div class="flex items-center gap-2.5">
                     <div class="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center text-lg">
                         <i class="fa-solid fa-rotate"></i>
@@ -2375,7 +2375,7 @@
                 </button>
             </div>
 
-            <div class="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+            <div class="p-4 sm:p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto">
                 <!-- 1. Selección / detección de página -->
                 <div class="flex flex-wrap items-center justify-between gap-2 bg-gray-50 dark:bg-slate-800/70 px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700">
                     <div class="flex items-center gap-2">
@@ -2396,7 +2396,7 @@
                 <!-- 2. Selección de dirección hacia donde se va a rotar -->
                 <div>
                     <label class="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-slate-400 mb-1.5">¿Hacia qué lado deseas rotar esta página?</label>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                         <button type="button" id="btnDirRotarIzq">
                             <i class="fa-solid fa-rotate-left"></i> 90° Izquierda (-90°)
                         </button>
@@ -2410,11 +2410,11 @@
                 </div>
 
                 <!-- 3. Vista Previa Visual (Antes vs Después de rotar) -->
-                <div class="grid grid-cols-1 sm:grid-cols-11 gap-3 items-center bg-gray-100/80 dark:bg-slate-950/80 p-3.5 rounded-xl border border-gray-200 dark:border-slate-800">
+                <div class="grid grid-cols-1 sm:grid-cols-11 gap-3 items-center bg-gray-100/80 dark:bg-slate-950/80 p-3 rounded-xl border border-gray-200 dark:border-slate-800">
                     <!-- Posición actual -->
                     <div class="sm:col-span-5 flex flex-col items-center">
-                        <span class="text-[11px] font-bold text-gray-600 dark:text-slate-400 mb-2">Posición Actual (0°)</span>
-                        <div class="w-full h-[235px] rounded-xl bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 flex items-center justify-center p-2 overflow-hidden shadow-inner">
+                        <span class="text-[11px] font-bold text-gray-600 dark:text-slate-400 mb-1.5">Posición Actual (0°)</span>
+                        <div class="w-full h-[185px] sm:h-[205px] rounded-xl bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 flex items-center justify-center p-2 overflow-hidden shadow-inner">
                             <canvas id="canvasRotarActual" class="max-w-full max-h-full rounded shadow bg-white"></canvas>
                             <div id="fallbackRotarActual" class="hidden flex flex-col items-center justify-center text-gray-600 dark:text-slate-300">
                                 <div class="w-28 h-36 rounded-lg bg-white text-slate-900 border-2 border-slate-400 shadow flex flex-col items-center justify-between p-2.5">
@@ -2437,8 +2437,8 @@
 
                     <!-- Vista previa rotada -->
                     <div class="sm:col-span-5 flex flex-col items-center">
-                        <span class="text-[11px] font-bold text-amber-600 dark:text-amber-400 mb-2">Vista Previa del Resultado</span>
-                        <div class="w-full h-[235px] rounded-xl bg-white dark:bg-slate-900 border-2 border-amber-400 dark:border-amber-500/60 flex items-center justify-center p-2 overflow-hidden shadow-inner">
+                        <span class="text-[11px] font-bold text-amber-600 dark:text-amber-400 mb-1.5">Vista Previa del Resultado</span>
+                        <div class="w-full h-[185px] sm:h-[205px] rounded-xl bg-white dark:bg-slate-900 border-2 border-amber-400 dark:border-amber-500/60 flex items-center justify-center p-2 overflow-hidden shadow-inner">
                             <canvas id="canvasRotarPreview" class="max-w-full max-h-full rounded shadow bg-white"></canvas>
                             <div id="fallbackRotarPreview" class="hidden flex flex-col items-center justify-center text-gray-600 dark:text-slate-300">
                                 <div id="cardVectorFallbackPreview" class="w-28 h-36 rounded-lg bg-white text-slate-900 border-2 border-amber-500 shadow flex flex-col items-center justify-between p-2.5 transition-transform duration-300">
@@ -2453,7 +2453,7 @@
             </div>
 
             <!-- Pie de acciones -->
-            <div class="flex items-center justify-end gap-2.5 px-5 py-3.5 bg-gray-50 dark:bg-slate-800/90 border-t border-gray-200 dark:border-slate-700">
+            <div class="shrink-0 flex items-center justify-end gap-2.5 px-5 py-3 bg-gray-50 dark:bg-slate-800/90 border-t border-gray-200 dark:border-slate-700">
                 <button type="button" id="btnCancelarModalRotar"
                     class="px-4 py-2 rounded-xl bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-200 font-bold text-xs transition">
                     Cancelar
