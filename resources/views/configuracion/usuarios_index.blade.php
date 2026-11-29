@@ -121,10 +121,7 @@
                             <div class="col-md-6 form-group">
                                 <label class="text-xs font-weight-bold">Usuario (Login)</label>
                                 <input type="text" name="user" class="form-control" value="{{ $u->user }}" required>
-                            </div>
-                            <div class="col-md-6 form-group">
-                                <label class="text-xs font-weight-bold">Correo Electrónico</label>
-                                <input type="email" name="email" class="form-control" value="{{ $u->email }}" required>
+                                <small class="form-text text-muted">El correo se genera automáticamente como <code>usuario@gmail.com</code>.</small>
                             </div>
                             <div class="col-md-6 form-group">
                                 <label class="text-xs font-weight-bold">Nueva Contraseña (opcional)</label>
@@ -141,7 +138,7 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-6 form-group">
+                            <div class="col-md-12 form-group">
                                 <label class="text-xs font-weight-bold">Estado</label>
                                 <select name="estatus" class="form-control">
                                     <option value="1" {{ $u->estatus ? 'selected' : '' }}>Activo</option>
@@ -188,16 +185,13 @@
                         <div class="col-md-6 form-group">
                             <label class="text-xs font-weight-bold">Usuario (Login)</label>
                             <input type="text" name="user" class="form-control" required>
-                        </div>
-                        <div class="col-md-6 form-group">
-                            <label class="text-xs font-weight-bold">Correo Electrónico</label>
-                            <input type="email" name="email" class="form-control" required>
+                            <small class="form-text text-muted">El correo se generará automáticamente como <code>usuario@gmail.com</code>.</small>
                         </div>
                         <div class="col-md-6 form-group">
                             <label class="text-xs font-weight-bold">Contraseña</label>
                             <input type="password" name="password" class="form-control" minlength="6" required>
                         </div>
-                        <div class="col-md-12 form-group">
+                        <div class="col-md-6 form-group">
                             <label class="text-xs font-weight-bold">Turno Adaptativo</label>
                             <select name="turno_id" class="form-control">
                                 <option value="">-- Seleccionar turno --</option>

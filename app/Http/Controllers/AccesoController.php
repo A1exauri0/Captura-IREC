@@ -45,6 +45,14 @@ class AccesoController extends Controller
 
     public function storeUser(Request $request)
     {
+        $userLogin = trim((string) $request->input('user'));
+        $emailGenerado = $userLogin !== '' ? User::generarEmailDesdeUsuario($userLogin) : '';
+
+        $request->merge([
+            'user'  => $userLogin,
+            'email' => $emailGenerado,
+        ]);
+
         $data = $request->validate([
             'name'     => 'required|string|max:150',
             'user'     => 'required|string|max:80|unique:users,user',
@@ -64,8 +72,8 @@ class AccesoController extends Controller
 
         $usuario = User::create([
             'name'     => trim($data['name']),
-            'user'     => trim($data['user']),
-            'email'    => trim($data['email']),
+            'user'     => $data['user'],
+            'email'    => $data['email'],
             'password' => Hash::make($data['password']),
             'turno_id' => $data['turno_id'] ?? null,
             'turno'    => $turnoNombre,
@@ -83,6 +91,18 @@ class AccesoController extends Controller
     public function updateUser(Request $request, $id)
     {
         $usuario = User::findOrFail($id);
+
+        $userLogin = trim((string) $request->input('user'));
+        $emailFinal = $request->filled('email')
+            ? trim((string) $request->input('email'))
+            : ($userLogin === $usuario->user && !empty($usuario->email)
+                ? $usuario->email
+                : User::generarEmailDesdeUsuario($userLogin));
+
+        $request->merge([
+            'user'  => $userLogin,
+            'email' => $emailFinal,
+        ]);
 
         $data = $request->validate([
             'name'     => 'required|string|max:150',
@@ -104,8 +124,8 @@ class AccesoController extends Controller
 
         $campos = [
             'name'     => trim($data['name']),
-            'user'     => trim($data['user']),
-            'email'    => trim($data['email']),
+            'user'     => $data['user'],
+            'email'    => $data['email'],
             'turno_id' => $data['turno_id'] ?? null,
             'turno'    => $turnoNombre,
             'estatus'  => $request->has('estatus') ? (bool) $request->estatus : $usuario->estatus,

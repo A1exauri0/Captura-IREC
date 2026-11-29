@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
@@ -31,6 +32,23 @@ class User extends Authenticatable
         'password',
         'remember_token',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (User $user) {
+            if (empty($user->email) && !empty($user->user)) {
+                $user->email = self::generarEmailDesdeUsuario($user->user);
+            }
+        });
+    }
+
+    public static function generarEmailDesdeUsuario(string $username): string
+    {
+        $limpio = Str::ascii(strtolower(trim($username)));
+        $limpio = preg_replace('/\s+/', '', $limpio);
+
+        return $limpio . '@gmail.com';
+    }
 
     protected function casts(): array
     {
