@@ -1329,10 +1329,14 @@ class CapturaController extends Controller
                 ];
 
                 // 0. Si este servidor tiene acceso directo por VPN/red (UNC Windows o montaje Linux VPN_PDF_ROOT) a ruta_origen, servirlo directo
-                $rutaOrigenLocal = ArchivoSesion::where('indice_pdf_id', $indiceId)
-                    ->whereNotNull('ruta_origen')
-                    ->latest('id')
-                    ->value('ruta_origen');
+                // (salvo que el usuario haya elegido explícitamente volver a Stellum con ?forzar_stellum=1)
+                $forzarStellum = $request->boolean('forzar_stellum');
+                $rutaOrigenLocal = !$forzarStellum
+                    ? ArchivoSesion::where('indice_pdf_id', $indiceId)
+                        ->whereNotNull('ruta_origen')
+                        ->latest('id')
+                        ->value('ruta_origen')
+                    : null;
 
                 $rutaDirectaEncontrada = null;
                 if ($rutaOrigenLocal && !str_starts_with((string) $rutaOrigenLocal, 'stellum:')) {

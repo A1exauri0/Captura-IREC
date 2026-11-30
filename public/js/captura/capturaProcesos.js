@@ -648,6 +648,12 @@ const CapturaProcesos = (() => {
 
         // Si el usuario activó Conexión Directa (VPN), leerlo directo desde su carpeta compartida
         // creando un Blob anónimo (sin exponer nunca el nombre del PDF); si falla o no está activo, usar Stellum.
+        if (ctx.abortPdfFetch) {
+            try { ctx.abortPdfFetch.abort(); } catch (_) {}
+        }
+        const abortCtrl = new AbortController();
+        ctx.abortPdfFetch = abortCtrl;
+
         const obtenerBlobPdf = async () => {
             if ((vpnDirHandle || vpnArchivosMapa) && pdf.ruta_origen) {
                 const blobVpn = await leerPdfDesdeCarpetaVpn(pdf.ruta_origen);
@@ -656,7 +662,8 @@ const CapturaProcesos = (() => {
                     return blobVpn;
                 }
             }
-            const response = await fetch(url, { credentials: 'same-origin' });
+            const urlFinal = vpnForzarStellum ? `${url}&forzar_stellum=1` : url;
+            const response = await fetch(urlFinal, { credentials: 'same-origin', signal: abortCtrl.signal });
             if (!response.ok) {
                 const txt = await response.text().catch(() => '');
                 throw new Error(`HTTP ${response.status}: ${txt || 'El archivo no se encuentra o no es accesible.'}`);
@@ -702,6 +709,9 @@ const CapturaProcesos = (() => {
                 precargarSiguientePdfEnSegundoPlano(ctx, pfPendiente);
             })
             .catch(async err => {
+                if (err && err.name === 'AbortError') {
+                    return; // Cancelado intencionalmente al cambiar a VPN Directo o cambiar de PDF
+                }
                 ocultarCargando();
                 console.error(" No se pudo cargar el PDF:", err);
 
@@ -1777,6 +1787,7 @@ const CapturaProcesos = (() => {
     let vpnDirHandle = null;
     let vpnArchivosMapa = null; // Fallback universal (<input webkitdirectory>) para navegadores sin showDirectoryPicker
     let vpnServidorDirecto = false;
+    let vpnForzarStellum = false;
     let vpnInputFallbackVinculado = false;
     let vpnCtxActivo = null;
 
@@ -1941,12 +1952,21 @@ const CapturaProcesos = (() => {
             vpnDirHandle = null;
             vpnArchivosMapa = null;
             vpnServidorDirecto = false;
+            vpnForzarStellum = true;
             actualizarUiEstadoVpn();
             console.log('🔌 [Conexión PDF] Conectado a: Stellum (Conexión directa VPN desactivada)');
             if (ctx.lblEstado) {
                 ctx.lblEstado.innerHTML = '<span class="text-sky-600 dark:text-sky-400 font-bold">Usando Stellum (estándar).</span>';
             }
             return;
+        }
+
+        // Cancelar de inmediato cualquier descarga lenta de Stellum que esté en curso para no tener que esperar
+        vpnForzarStellum = false;
+        if (ctx.abortPdfFetch) {
+            try { ctx.abortPdfFetch.abort(); } catch (_) {}
+            ctx.abortPdfFetch = null;
+            ocultarCargando();
         }
 
         // 1. Verificar primero si el propio servidor ya tiene acceso directo a la ruta VPN (sin abrir nada al usuario)
