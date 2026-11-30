@@ -3084,8 +3084,11 @@ class AuditoriaSellosController extends Controller
 
     public function descargar_excel_dias(Request $request)
     {
-        $inicio = $request->inicio;
-        $fin = $request->fin;
+        $inicio = trim((string) ($request->inicio ?? '')) ?: null;
+        $fin = trim((string) ($request->fin ?? '')) ?: null;
+        if ($inicio && $fin && $inicio > $fin) {
+            [$inicio, $fin] = [$fin, $inicio];
+        }
         $tipoSello = $request->tipo_sello;
         $turnoFiltro = trim((string) ($request->turno ?? ''));
 
@@ -3110,13 +3113,13 @@ class AuditoriaSellosController extends Controller
             ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%libros%']);
 
         // Filtrado por fecha preliminar (SQL)
-        $fechaMinima = null;
-        $fechaMaxima = null;
-        if ($inicio && $fin) {
-            $fechaMinima = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($inicio)));
-            $fechaMaxima = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fin)));
-            $query->where('ac.fecha_hora', '>=', $fechaMinima)
-                ->where('ac.fecha_hora', '<=', $fechaMaxima);
+        $fechaMinima = $inicio ? date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($inicio))) : null;
+        $fechaMaxima = $fin ? date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fin))) : null;
+        if ($fechaMinima) {
+            $query->where('ac.fecha_hora', '>=', $fechaMinima);
+        }
+        if ($fechaMaxima) {
+            $query->where('ac.fecha_hora', '<=', $fechaMaxima);
         }
 
         // Filtrado por tipo de sello
@@ -3275,7 +3278,7 @@ class AuditoriaSellosController extends Controller
                 $fechaLaboral = date('Y-m-d', strtotime((string) $row->FechaHora)) ?: '1900-01-01';
             }
 
-            if ($inicio && $fin && ($fechaLaboral < $inicio || $fechaLaboral > $fin)) {
+            if (($inicio && $fechaLaboral < $inicio) || ($fin && $fechaLaboral > $fin)) {
                 continue;
             }
 
@@ -3314,9 +3317,11 @@ class AuditoriaSellosController extends Controller
                     'sr.archivo_original as ArchivoOriginal'
                 );
 
-            if ($fechaMinima && $fechaMaxima) {
-                $queryRot->where('sr.created_at', '>=', $fechaMinima)
-                    ->where('sr.created_at', '<=', $fechaMaxima);
+            if ($fechaMinima) {
+                $queryRot->where('sr.created_at', '>=', $fechaMinima);
+            }
+            if ($fechaMaxima) {
+                $queryRot->where('sr.created_at', '<=', $fechaMaxima);
             }
 
             $solicitudesDeduplicadas = [];
@@ -3331,7 +3336,7 @@ class AuditoriaSellosController extends Controller
                     $fechaRot = date('Y-m-d', strtotime((string) $rowRot->FechaHora)) ?: '1900-01-01';
                 }
 
-                if ($inicio && $fin && ($fechaRot < $inicio || $fechaRot > $fin)) {
+                if (($inicio && $fechaRot < $inicio) || ($fin && $fechaRot > $fin)) {
                     continue;
                 }
 
@@ -3390,11 +3395,39 @@ class AuditoriaSellosController extends Controller
             ],
         ];
 
+        $fechaBaseLote = new \DateTimeImmutable('2026-11-30');
+        $generarCodigoLote = function (string $fechaYmd, string $turnoUpper) use ($fechaBaseLote): string {
+            $t = mb_strtolower(trim($turnoUpper), 'UTF-8');
+            if (str_contains($t, 'matutino')) {
+                $prefijoTurno = 'M';
+            } elseif (str_contains($t, 'vespertino')) {
+                $prefijoTurno = 'V';
+            } elseif (str_contains($t, 'mixto')) {
+                $prefijoTurno = 'MX';
+            } elseif (str_contains($t, 'nocturno')) {
+                $prefijoTurno = 'N';
+            } elseif (str_contains($t, 'calidad')) {
+                $prefijoTurno = 'C';
+            } else {
+                $prefijoTurno = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $t) ?: 'M', 0, 1));
+            }
+
+            try {
+                $fechaObj = new \DateTimeImmutable($fechaYmd);
+                $diffDias = (int) $fechaBaseLote->diff($fechaObj)->format('%r%a');
+                $numero = max(1, $diffDias + 1);
+            } catch (\Throwable $e) {
+                $numero = 1;
+            }
+
+            return sprintf('IREC_%s_%03d', $prefijoTurno, $numero);
+        };
+
         $aplicarEstiloEncabezados = function ($sheet, string $tituloSuperior, string $etiquetaIzqSuperior, string $subtituloIzq, string $colCHeader) use ($borderThinBlack) {
             // Fila 2: Título general
-            $sheet->mergeCells('B2:L2');
+            $sheet->mergeCells('B2:M2');
             $sheet->setCellValue('B2', $tituloSuperior);
-            $sheet->getStyle('B2:L2')->applyFromArray([
+            $sheet->getStyle('B2:M2')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 12, 'color' => ['rgb' => '000000']],
                 'alignment' => [
                     'horizontal' => Alignment::HORIZONTAL_CENTER,
@@ -3404,19 +3437,19 @@ class AuditoriaSellosController extends Controller
             $sheet->getRowDimension(2)->setRowHeight(24);
             $sheet->getRowDimension(3)->setRowHeight(10);
 
-            // Fila 4: Banda superior (azul claro C4:D4 + amarillo finanzas E4:L4)
-            $sheet->mergeCells('C4:D4');
+            // Fila 4: Banda superior (azul claro C4:E4 + amarillo finanzas F4:M4)
+            $sheet->mergeCells('C4:E4');
             $sheet->setCellValue('C4', $etiquetaIzqSuperior);
-            $sheet->mergeCells('E4:L4');
-            $sheet->setCellValue('E4', 'finanzas');
+            $sheet->mergeCells('F4:M4');
+            $sheet->setCellValue('F4', 'finanzas');
 
-            $sheet->getStyle('C4:D4')->applyFromArray([
+            $sheet->getStyle('C4:E4')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle('E4:L4')->applyFromArray([
+            $sheet->getStyle('F4:M4')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFF00']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
@@ -3425,28 +3458,28 @@ class AuditoriaSellosController extends Controller
             $sheet->getRowDimension(4)->setRowHeight(22);
 
             // Fila 5: Grupos de columnas
-            $sheet->mergeCells('C5:D5');
+            $sheet->mergeCells('C5:E5');
             $sheet->setCellValue('C5', $subtituloIzq);
-            $sheet->mergeCells('E5:F5');
-            $sheet->setCellValue('E5', 'REVISADO GENERAL');
-            $sheet->mergeCells('G5:I5');
-            $sheet->setCellValue('G5', 'EN PRODUCCIÓN');
-            $sheet->mergeCells('J5:L5');
-            $sheet->setCellValue('J5', 'EN REVISIÓN');
+            $sheet->mergeCells('F5:G5');
+            $sheet->setCellValue('F5', 'REVISADO GENERAL');
+            $sheet->mergeCells('H5:J5');
+            $sheet->setCellValue('H5', 'EN PRODUCCIÓN');
+            $sheet->mergeCells('K5:M5');
+            $sheet->setCellValue('K5', 'EN REVISIÓN');
 
-            $sheet->getStyle('C5:F5')->applyFromArray([
+            $sheet->getStyle('C5:G5')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle('G5:I5')->applyFromArray([
+            $sheet->getStyle('H5:J5')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D3F1DB']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle('J5:L5')->applyFromArray([
+            $sheet->getStyle('K5:M5')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FBD9D7']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
@@ -3457,28 +3490,29 @@ class AuditoriaSellosController extends Controller
             // Fila 6: Cabeceras de columnas
             $sheet->setCellValue('C6', $colCHeader);
             $sheet->setCellValue('D6', 'TURNO');
-            $sheet->setCellValue('E6', 'PDF');
-            $sheet->setCellValue('F6', 'IMÁGENES');
-            $sheet->setCellValue('G6', 'PDF');
-            $sheet->setCellValue('H6', 'IMÁGENES');
-            $sheet->setCellValue('I6', '%');
-            $sheet->setCellValue('J6', 'PDF');
-            $sheet->setCellValue('K6', 'IMÁGENES');
-            $sheet->setCellValue('L6', '%');
+            $sheet->setCellValue('E6', 'LOTE');
+            $sheet->setCellValue('F6', 'PDF');
+            $sheet->setCellValue('G6', 'IMÁGENES');
+            $sheet->setCellValue('H6', 'PDF');
+            $sheet->setCellValue('I6', 'IMÁGENES');
+            $sheet->setCellValue('J6', '%');
+            $sheet->setCellValue('K6', 'PDF');
+            $sheet->setCellValue('L6', 'IMÁGENES');
+            $sheet->setCellValue('M6', '%');
 
-            $sheet->getStyle('C6:F6')->applyFromArray([
+            $sheet->getStyle('C6:G6')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle('G6:I6')->applyFromArray([
+            $sheet->getStyle('H6:J6')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D3F1DB']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle('J6:L6')->applyFromArray([
+            $sheet->getStyle('K6:M6')->applyFromArray([
                 'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FBD9D7']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
@@ -3493,14 +3527,14 @@ class AuditoriaSellosController extends Controller
 
             $totalRow = $lastDataRow + 2;
             $sheet->setCellValue("B{$totalRow}", 'TOTAL GENERAL');
-            $sheet->setCellValue("E{$totalRow}", "=SUM(E{$firstDataRow}:E{$lastDataRow})");
             $sheet->setCellValue("F{$totalRow}", "=SUM(F{$firstDataRow}:F{$lastDataRow})");
             $sheet->setCellValue("G{$totalRow}", "=SUM(G{$firstDataRow}:G{$lastDataRow})");
             $sheet->setCellValue("H{$totalRow}", "=SUM(H{$firstDataRow}:H{$lastDataRow})");
-            $sheet->setCellValue("I{$totalRow}", "=IF(E{$totalRow}>0,G{$totalRow}/E{$totalRow},0)");
-            $sheet->setCellValue("J{$totalRow}", "=SUM(J{$firstDataRow}:J{$lastDataRow})");
+            $sheet->setCellValue("I{$totalRow}", "=SUM(I{$firstDataRow}:I{$lastDataRow})");
+            $sheet->setCellValue("J{$totalRow}", "=IF(F{$totalRow}>0,H{$totalRow}/F{$totalRow},0)");
             $sheet->setCellValue("K{$totalRow}", "=SUM(K{$firstDataRow}:K{$lastDataRow})");
-            $sheet->setCellValue("L{$totalRow}", "=IF(E{$totalRow}>0,J{$totalRow}/E{$totalRow},0)");
+            $sheet->setCellValue("L{$totalRow}", "=SUM(L{$firstDataRow}:L{$lastDataRow})");
+            $sheet->setCellValue("M{$totalRow}", "=IF(F{$totalRow}>0,K{$totalRow}/F{$totalRow},0)");
 
             $sheet->getStyle("B{$totalRow}")->applyFromArray([
                 'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
@@ -3508,30 +3542,30 @@ class AuditoriaSellosController extends Controller
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle("C{$totalRow}:F{$totalRow}")->applyFromArray([
+            $sheet->getStyle("C{$totalRow}:G{$totalRow}")->applyFromArray([
                 'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle("G{$totalRow}:I{$totalRow}")->applyFromArray([
+            $sheet->getStyle("H{$totalRow}:J{$totalRow}")->applyFromArray([
                 'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D3F1DB']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
-            $sheet->getStyle("J{$totalRow}:L{$totalRow}")->applyFromArray([
+            $sheet->getStyle("K{$totalRow}:M{$totalRow}")->applyFromArray([
                 'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
                 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FBD9D7']],
                 'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
                 'borders' => $borderThinBlack,
             ]);
 
-            foreach (['E', 'F', 'G', 'H', 'J', 'K'] as $colNum) {
+            foreach (['F', 'G', 'H', 'I', 'K', 'L'] as $colNum) {
                 $sheet->getStyle("{$colNum}{$totalRow}")->getNumberFormat()->setFormatCode('#,##0');
             }
-            $sheet->getStyle("I{$totalRow}")->getNumberFormat()->setFormatCode('0.00%');
-            $sheet->getStyle("L{$totalRow}")->getNumberFormat()->setFormatCode('0.00%');
+            $sheet->getStyle("J{$totalRow}")->getNumberFormat()->setFormatCode('0.00%');
+            $sheet->getStyle("M{$totalRow}")->getNumberFormat()->setFormatCode('0.00%');
             $sheet->getRowDimension($totalRow)->setRowHeight(24);
         };
 
@@ -3540,14 +3574,15 @@ class AuditoriaSellosController extends Controller
             $sheet->getColumnDimension('B')->setWidth(18);
             $sheet->getColumnDimension('C')->setWidth($colCWidth);
             $sheet->getColumnDimension('D')->setWidth(16);
-            $sheet->getColumnDimension('E')->setWidth(13);
-            $sheet->getColumnDimension('F')->setWidth(14);
-            $sheet->getColumnDimension('G')->setWidth(13);
-            $sheet->getColumnDimension('H')->setWidth(14);
-            $sheet->getColumnDimension('I')->setWidth(11);
-            $sheet->getColumnDimension('J')->setWidth(13);
-            $sheet->getColumnDimension('K')->setWidth(14);
-            $sheet->getColumnDimension('L')->setWidth(11);
+            $sheet->getColumnDimension('E')->setWidth(15);
+            $sheet->getColumnDimension('F')->setWidth(13);
+            $sheet->getColumnDimension('G')->setWidth(14);
+            $sheet->getColumnDimension('H')->setWidth(13);
+            $sheet->getColumnDimension('I')->setWidth(14);
+            $sheet->getColumnDimension('J')->setWidth(11);
+            $sheet->getColumnDimension('K')->setWidth(13);
+            $sheet->getColumnDimension('L')->setWidth(14);
+            $sheet->getColumnDimension('M')->setWidth(11);
         };
 
         $sheetIndex = 0;
@@ -3586,19 +3621,21 @@ class AuditoriaSellosController extends Controller
 
             foreach ($filas as $fila) {
                 $maxNameLen = max($maxNameLen, mb_strlen($fila['persona'], 'UTF-8'));
+                $loteDia = $generarCodigoLote($fecha, $fila['turno']);
 
                 $sheet->setCellValue("C{$rowIdx}", $fila['persona']);
                 $sheet->setCellValue("D{$rowIdx}", $fila['turno']);
-                $sheet->setCellValue("E{$rowIdx}", "=G{$rowIdx}+J{$rowIdx}");
+                $sheet->setCellValue("E{$rowIdx}", $loteDia);
                 $sheet->setCellValue("F{$rowIdx}", "=H{$rowIdx}+K{$rowIdx}");
-                $sheet->setCellValue("G{$rowIdx}", (int) $fila['prod_pdfs']);
-                $sheet->setCellValue("H{$rowIdx}", (int) $fila['prod_paginas']);
-                $sheet->setCellValue("I{$rowIdx}", "=IF(E{$rowIdx}>0,G{$rowIdx}/E{$rowIdx},0)");
-                $sheet->setCellValue("J{$rowIdx}", (int) $fila['rev_pdfs']);
-                $sheet->setCellValue("K{$rowIdx}", (int) $fila['rev_paginas']);
-                $sheet->setCellValue("L{$rowIdx}", "=IF(E{$rowIdx}>0,J{$rowIdx}/E{$rowIdx},0)");
+                $sheet->setCellValue("G{$rowIdx}", "=I{$rowIdx}+L{$rowIdx}");
+                $sheet->setCellValue("H{$rowIdx}", (int) $fila['prod_pdfs']);
+                $sheet->setCellValue("I{$rowIdx}", (int) $fila['prod_paginas']);
+                $sheet->setCellValue("J{$rowIdx}", "=IF(F{$rowIdx}>0,H{$rowIdx}/F{$rowIdx},0)");
+                $sheet->setCellValue("K{$rowIdx}", (int) $fila['rev_pdfs']);
+                $sheet->setCellValue("L{$rowIdx}", (int) $fila['rev_paginas']);
+                $sheet->setCellValue("M{$rowIdx}", "=IF(F{$rowIdx}>0,K{$rowIdx}/F{$rowIdx},0)");
 
-                $sheet->getStyle("C{$rowIdx}:L{$rowIdx}")->applyFromArray([
+                $sheet->getStyle("C{$rowIdx}:M{$rowIdx}")->applyFromArray([
                     'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
                     'alignment' => [
                         'horizontal' => Alignment::HORIZONTAL_CENTER,
@@ -3607,18 +3644,19 @@ class AuditoriaSellosController extends Controller
                     'borders' => $borderThinBlack,
                 ]);
                 $sheet->getStyle("C{$rowIdx}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+                $sheet->getStyle("E{$rowIdx}")->getFont()->setBold(true);
 
-                foreach (['E', 'F', 'G', 'H', 'J', 'K'] as $colNum) {
+                foreach (['F', 'G', 'H', 'I', 'K', 'L'] as $colNum) {
                     $sheet->getStyle("{$colNum}{$rowIdx}")->getNumberFormat()->setFormatCode('#,##0');
                 }
-                $sheet->getStyle("I{$rowIdx}")->applyFromArray([
+                $sheet->getStyle("J{$rowIdx}")->applyFromArray([
                     'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 ]);
-                $sheet->getStyle("I{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
-                $sheet->getStyle("L{$rowIdx}")->applyFromArray([
+                $sheet->getStyle("J{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                $sheet->getStyle("M{$rowIdx}")->applyFromArray([
                     'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                 ]);
-                $sheet->getStyle("L{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                $sheet->getStyle("M{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
                 $sheet->getRowDimension($rowIdx)->setRowHeight(20);
 
                 // Acumular para la hoja resumen POR FECHA (cuando hay más de un día)
@@ -3694,18 +3732,21 @@ class AuditoriaSellosController extends Controller
                 $fechaDisplay = strtotime($fecha) ? date('d/m/Y', strtotime($fecha)) : $fecha;
 
                 foreach ($turnosMap as $turnoNombre => $totales) {
+                    $loteResumen = $generarCodigoLote($fecha, $turnoNombre);
+
                     $summarySheet->setCellValue("C{$rowIdx}", $fechaDisplay);
                     $summarySheet->setCellValue("D{$rowIdx}", $turnoNombre);
-                    $summarySheet->setCellValue("E{$rowIdx}", "=G{$rowIdx}+J{$rowIdx}");
+                    $summarySheet->setCellValue("E{$rowIdx}", $loteResumen);
                     $summarySheet->setCellValue("F{$rowIdx}", "=H{$rowIdx}+K{$rowIdx}");
-                    $summarySheet->setCellValue("G{$rowIdx}", (int) $totales['prod_pdfs']);
-                    $summarySheet->setCellValue("H{$rowIdx}", (int) $totales['prod_paginas']);
-                    $summarySheet->setCellValue("I{$rowIdx}", "=IF(E{$rowIdx}>0,G{$rowIdx}/E{$rowIdx},0)");
-                    $summarySheet->setCellValue("J{$rowIdx}", (int) $totales['rev_pdfs']);
-                    $summarySheet->setCellValue("K{$rowIdx}", (int) $totales['rev_paginas']);
-                    $summarySheet->setCellValue("L{$rowIdx}", "=IF(E{$rowIdx}>0,J{$rowIdx}/E{$rowIdx},0)");
+                    $summarySheet->setCellValue("G{$rowIdx}", "=I{$rowIdx}+L{$rowIdx}");
+                    $summarySheet->setCellValue("H{$rowIdx}", (int) $totales['prod_pdfs']);
+                    $summarySheet->setCellValue("I{$rowIdx}", (int) $totales['prod_paginas']);
+                    $summarySheet->setCellValue("J{$rowIdx}", "=IF(F{$rowIdx}>0,H{$rowIdx}/F{$rowIdx},0)");
+                    $summarySheet->setCellValue("K{$rowIdx}", (int) $totales['rev_pdfs']);
+                    $summarySheet->setCellValue("L{$rowIdx}", (int) $totales['rev_paginas']);
+                    $summarySheet->setCellValue("M{$rowIdx}", "=IF(F{$rowIdx}>0,K{$rowIdx}/F{$rowIdx},0)");
 
-                    $summarySheet->getStyle("C{$rowIdx}:L{$rowIdx}")->applyFromArray([
+                    $summarySheet->getStyle("C{$rowIdx}:M{$rowIdx}")->applyFromArray([
                         'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
                         'alignment' => [
                             'horizontal' => Alignment::HORIZONTAL_CENTER,
@@ -3713,17 +3754,18 @@ class AuditoriaSellosController extends Controller
                         ],
                         'borders' => $borderThinBlack,
                     ]);
-                    foreach (['E', 'F', 'G', 'H', 'J', 'K'] as $colNum) {
+                    $summarySheet->getStyle("E{$rowIdx}")->getFont()->setBold(true);
+                    foreach (['F', 'G', 'H', 'I', 'K', 'L'] as $colNum) {
                         $summarySheet->getStyle("{$colNum}{$rowIdx}")->getNumberFormat()->setFormatCode('#,##0');
                     }
-                    $summarySheet->getStyle("I{$rowIdx}")->applyFromArray([
+                    $summarySheet->getStyle("J{$rowIdx}")->applyFromArray([
                         'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                     ]);
-                    $summarySheet->getStyle("I{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
-                    $summarySheet->getStyle("L{$rowIdx}")->applyFromArray([
+                    $summarySheet->getStyle("J{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                    $summarySheet->getStyle("M{$rowIdx}")->applyFromArray([
                         'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
                     ]);
-                    $summarySheet->getStyle("L{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                    $summarySheet->getStyle("M{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
                     $summarySheet->getRowDimension($rowIdx)->setRowHeight(20);
 
                     $rowIdx++;
