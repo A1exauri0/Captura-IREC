@@ -628,7 +628,9 @@ const CapturaProcesos = (() => {
             ocultarCargando();
             reiniciarCaptura(ctx);
             precargarNumeroRegistroSiGrupoHash(ctx);
-            precargarSiguientePdfEnSegundoPlano(ctx);
+            const pfPend = ctx.pendingPrefetchData || null;
+            ctx.pendingPrefetchData = null;
+            precargarSiguientePdfEnSegundoPlano(ctx, pfPend);
             return;
         }
 
@@ -666,7 +668,9 @@ const CapturaProcesos = (() => {
 
                 reiniciarCaptura(ctx);
                 precargarNumeroRegistroSiGrupoHash(ctx);
-                precargarSiguientePdfEnSegundoPlano(ctx);
+                const pfPendiente = ctx.pendingPrefetchData || null;
+                ctx.pendingPrefetchData = null;
+                precargarSiguientePdfEnSegundoPlano(ctx, pfPendiente);
             })
             .catch(async err => {
                 ocultarCargando();
@@ -960,9 +964,9 @@ const CapturaProcesos = (() => {
             } else {
                 ctx.lblTotalPdf.innerText = `${nombreDelFinal}`;
             }
-            if (resp.prefetch_data && (!ctx.colaPrefetch || !ctx.colaPrefetch.resp)) {
-                precargarSiguientePdfEnSegundoPlano(ctx, resp.prefetch_data);
-            }
+            // Guardar prefetch_data para descargarlo DESPUÉS de que termine de cargar el PDF #1 actual
+            // (evita descargar 2 PDFs pesados al mismo tiempo y saturar el enlace con Stellum)
+            ctx.pendingPrefetchData = resp.prefetch_data || null;
 
             reiniciarCaptura(ctx);
             cargarPdfActual(ctx);

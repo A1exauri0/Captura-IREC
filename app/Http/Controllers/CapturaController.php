@@ -714,18 +714,11 @@ class CapturaController extends Controller
             $fasesBusqueda = [];
             if ($delFiltro) {
                 $claveDel = str_pad((string) ($delFiltro->clave ?? $delFiltro->id), 2, '0', STR_PAD_LEFT);
-                // Priorizar secciones CON datos (01..05) mediante el índice idx_clasif_nombre (nombre LIKE 'CC_SS_%')
-                // para evitar timeouts por escaneo de PRIMARY KEY en delegaciones como Huixtla, dejando 'CC_00_' al final.
-                foreach (['01', '02', '03', '04', '05'] as $secPref) {
-                    $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_{$secPref}_"];
-                }
+                // 1 sola consulta por prefijo de delegación sobre el covering index idx_clasif_nombre (ya ordena con datos primero y año DESC)
                 $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_"];
                 $fasesBusqueda[] = ['delegacion' => $delFiltro->nombre, 'q' => null];
             } else {
-                // Fase 1: Prioridad Tuxtla (01_) con datos primero (01_01_, 01_02_, ...), luego 01_ completo, luego resto
-                foreach (['01', '02', '03', '04', '05'] as $secPref) {
-                    $fasesBusqueda[] = ['delegacion' => null, 'q' => "01_{$secPref}_"];
-                }
+                // Fase 1: Prioridad Tuxtla (01_) completo en una sola consulta, luego resto
                 $fasesBusqueda[] = ['delegacion' => null, 'q' => '01_'];
                 $fasesBusqueda[] = ['delegacion' => null, 'q' => null];
             }
@@ -796,15 +789,59 @@ class CapturaController extends Controller
                         return ((int) ($a['id'] ?? 0)) <=> ((int) ($b['id'] ?? 0));
                     });
 
+                    // Pre-filtrar en bloque (3 consultas indexadas en lugar de 500 consultas N+1 dentro del foreach)
+                    $batchIds = [];
+                    $batchHashes = [];
+                    foreach ($items as $itPre) {
+                        if (!empty($itPre['id'])) {
+                            $batchIds[] = (int) $itPre['id'];
+                        }
+                        $hPre = trim((string) ($itPre['hash'] ?? ''));
+                        if ($hPre !== '') {
+                            $batchHashes[] = $hPre;
+                        }
+                    }
+                    $idsOcupadosSesion = !empty($batchIds)
+                        ? ArchivoSesion::whereIn('indice_pdf_id', $batchIds)
+                            ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
+                            ->pluck('indice_pdf_id')
+                            ->flip()
+                            ->all()
+                        : [];
+                    $hashesOcupadosSesion = !empty($batchHashes)
+                        ? ArchivoSesion::whereIn('hash_pdf', array_unique($batchHashes))
+                            ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
+                            ->pluck('hash_pdf')
+                            ->flip()
+                            ->all()
+                        : [];
+                    $idsOcupadosAuditoria = !empty($batchIds)
+                        ? DB::table('auditoria_sellos')
+                            ->whereIn('indice_pdf_id', $batchIds)
+                            ->where('accion', '!=', 'rotar_pagina')
+                            ->pluck('indice_pdf_id')
+                            ->flip()
+                            ->all()
+                        : [];
+
                     foreach ($items as $item) {
                         $indiceId = isset($item['id']) ? (int) $item['id'] : null;
                         if (!$indiceId) {
                             continue;
                         }
+                        $hashItem = trim((string) ($item['hash'] ?? ''));
+
+                        // Descarte instantáneo en memoria O(1) antes de tocar la BD individualmente
+                        if (
+                            isset($idsOcupadosSesion[$indiceId]) ||
+                            isset($idsOcupadosAuditoria[$indiceId]) ||
+                            ($hashItem !== '' && isset($hashesOcupadosSesion[$hashItem]))
+                        ) {
+                            continue;
+                        }
 
                         $rutaOrigen = (string) ($item['ruta'] ?? ('stellum:' . $indiceId));
                         $rutaHash = hash('sha256', $rutaOrigen);
-                        $hashItem = trim((string) ($item['hash'] ?? ''));
                         $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) ($item['nombre'] ?? 'archivo'));
 
                         $verificarOcupado = function () use ($rutaHash, $indiceId, $hashItem, $nombreSinExt): bool {
@@ -1273,6 +1310,12 @@ class CapturaController extends Controller
      */
     public function verPdf(Request $request)
     {
+        // Liberar bloqueo de sesión inmediatamente para no bloquear otras peticiones del mismo usuario mientras descarga el PDF
+        if ($request->hasSession()) {
+            $request->session()->save();
+        }
+        @set_time_limit(180);
+
         $ruta = (string) $request->query('ruta', '');
 
         if (str_starts_with($ruta, 'stellum:')) {
