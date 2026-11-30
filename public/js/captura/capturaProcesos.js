@@ -1030,6 +1030,7 @@ const CapturaProcesos = (() => {
             // (evita descargar 2 PDFs pesados al mismo tiempo y saturar el enlace con Stellum)
             ctx.pendingPrefetchData = resp.prefetch_data || null;
 
+            await restaurarConexionVpnGuardada(ctx);
             reiniciarCaptura(ctx);
             cargarPdfActual(ctx);
         } catch (err) {
@@ -1794,11 +1795,100 @@ const CapturaProcesos = (() => {
     // modales con la dirección del servidor ni los nombres de los PDFs.
     // =========================================================================
     let vpnDirHandle = null;
+    let vpnHandlePendientePermiso = null;
     let vpnArchivosMapa = null; // Fallback universal (<input webkitdirectory>) para navegadores sin showDirectoryPicker
     let vpnServidorDirecto = false;
     let vpnForzarStellum = false;
     let vpnInputFallbackVinculado = false;
     let vpnCtxActivo = null;
+    let vpnRestauracionIntentada = false;
+
+    const VPN_IDB_NAME = 'captura_irec_vpn_db';
+    const VPN_IDB_STORE = 'handles';
+    const VPN_IDB_KEY = 'vpn_dir_handle';
+
+    function abrirVpnIdb() {
+        return new Promise((resolve, reject) => {
+            if (typeof indexedDB === 'undefined') return resolve(null);
+            const req = indexedDB.open(VPN_IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(VPN_IDB_STORE)) {
+                    db.createObjectStore(VPN_IDB_STORE);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+        });
+    }
+
+    async function guardarHandleVpnDb(handle) {
+        try {
+            const db = await abrirVpnIdb();
+            if (!db) return;
+            await new Promise((resolve) => {
+                const tx = db.transaction(VPN_IDB_STORE, 'readwrite');
+                tx.objectStore(VPN_IDB_STORE).put(handle, VPN_IDB_KEY);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            });
+            db.close();
+        } catch (_) {}
+    }
+
+    async function leerHandleVpnDb() {
+        try {
+            const db = await abrirVpnIdb();
+            if (!db) return null;
+            const handle = await new Promise((resolve) => {
+                const tx = db.transaction(VPN_IDB_STORE, 'readonly');
+                const req = tx.objectStore(VPN_IDB_STORE).get(VPN_IDB_KEY);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            });
+            db.close();
+            return handle;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async function eliminarHandleVpnDb() {
+        try {
+            const db = await abrirVpnIdb();
+            if (!db) return;
+            await new Promise((resolve) => {
+                const tx = db.transaction(VPN_IDB_STORE, 'readwrite');
+                tx.objectStore(VPN_IDB_STORE).delete(VPN_IDB_KEY);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            });
+            db.close();
+        } catch (_) {}
+    }
+
+    async function restaurarConexionVpnGuardada(ctx) {
+        if (vpnRestauracionIntentada || vpnDirHandle || vpnForzarStellum) return;
+        vpnRestauracionIntentada = true;
+        vpnCtxActivo = ctx;
+
+        const savedHandle = await leerHandleVpnDb();
+        if (!savedHandle || typeof savedHandle.queryPermission !== 'function') return;
+
+        try {
+            const perm = await savedHandle.queryPermission({ mode: 'read' });
+            if (perm === 'granted') {
+                vpnDirHandle = savedHandle;
+                vpnHandlePendientePermiso = null;
+                actualizarUiEstadoVpn();
+                console.log('🔌 [Conexión PDF] Reconectado automáticamente tras recargar a: VPN Directo (Carpeta guardada)');
+            } else if (perm === 'prompt') {
+                vpnHandlePendientePermiso = savedHandle;
+                actualizarUiEstadoVpn();
+                console.log('🔌 [Conexión PDF] Carpeta VPN guardada lista para reconectar con 1 clic.');
+            }
+        } catch (_) {}
+    }
 
     function actualizarUiEstadoVpn() {
         const btnTop = document.getElementById('btnConexionVpn');
@@ -1810,6 +1900,11 @@ const CapturaProcesos = (() => {
                 btnTop.className = 'ml-1 px-2.5 py-0.5 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400 font-extrabold rounded text-[11px] shadow-sm flex items-center gap-1 transition';
             }
             if (lblTop) lblTop.textContent = 'VPN Directo ✓';
+        } else if (vpnHandlePendientePermiso) {
+            if (btnTop) {
+                btnTop.className = 'ml-1 px-2.5 py-0.5 bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 font-extrabold rounded text-[11px] shadow-sm flex items-center gap-1 transition';
+            }
+            if (lblTop) lblTop.textContent = 'Reconectar VPN';
         } else {
             if (btnTop) {
                 btnTop.className = 'ml-1 px-2.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/40 font-bold rounded text-[11px] shadow-sm flex items-center gap-1 transition';
@@ -1959,9 +2054,11 @@ const CapturaProcesos = (() => {
         // Si ya está conectado y el usuario hizo clic manual en el botón, desconectar y volver a Stellum
         if (!forzarConectar && (vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto)) {
             vpnDirHandle = null;
+            vpnHandlePendientePermiso = null;
             vpnArchivosMapa = null;
             vpnServidorDirecto = false;
             vpnForzarStellum = true;
+            await eliminarHandleVpnDb();
             actualizarUiEstadoVpn();
             console.log('🔌 [Conexión PDF] Conectado a: Stellum (Conexión directa VPN desactivada)');
             if (ctx.lblEstado) {
@@ -1976,6 +2073,28 @@ const CapturaProcesos = (() => {
             try { ctx.abortPdfFetch.abort(); } catch (_) {}
             ctx.abortPdfFetch = null;
             ocultarCargando();
+        }
+
+        // 0. Si ya teníamos la carpeta guardada en IndexedDB (tras un F5), solo reactivar el permiso con 1 clic SIN abrir el selector
+        if (vpnHandlePendientePermiso && typeof vpnHandlePendientePermiso.requestPermission === 'function') {
+            try {
+                const perm = await vpnHandlePendientePermiso.requestPermission({ mode: 'read' });
+                if (perm === 'granted') {
+                    vpnDirHandle = vpnHandlePendientePermiso;
+                    vpnHandlePendientePermiso = null;
+                    actualizarUiEstadoVpn();
+                    console.log('🔌 [Conexión PDF] Reconectado a: VPN Directo (Carpeta guardada)');
+                    if (ctx.lblEstado) {
+                        ctx.lblEstado.innerHTML = '<span class="text-emerald-600 dark:text-emerald-400 font-bold">Conexión directa (VPN) reconectada ✓</span>';
+                    }
+                    if (ctx.listaPdfs && ctx.listaPdfs.length > 0) {
+                        cargarPdfActual(ctx);
+                    }
+                    return;
+                }
+            } catch (_) {
+                vpnHandlePendientePermiso = null;
+            }
         }
 
         // 1. Verificar primero si el propio servidor ya tiene acceso directo a la ruta VPN (sin abrir nada al usuario)
@@ -2008,7 +2127,9 @@ const CapturaProcesos = (() => {
                 const handle = await window.showDirectoryPicker({ mode: 'read' });
                 if (!handle) return;
                 vpnDirHandle = handle;
+                vpnHandlePendientePermiso = null;
                 vpnArchivosMapa = null;
+                await guardarHandleVpnDb(handle);
                 actualizarUiEstadoVpn();
                 console.log('🔌 [Conexión PDF] Conectado a: VPN Directo (Carpeta de red / PC)');
                 if (ctx.lblEstado) {
