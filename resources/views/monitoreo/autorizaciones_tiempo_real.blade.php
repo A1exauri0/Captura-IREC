@@ -274,9 +274,9 @@ $(document).ready(function() {
                 html: `
                     <p class="text-sm text-muted mb-3">Capturista: <strong>${capturista}</strong></p>
                     <div class="text-left mb-3">
-                        <label for="swalAutorizoIrec" class="small font-weight-bold d-block mb-1">Personal del IREC que autorizó:</label>
+                        <label for="swalAutorizoIrec" class="small font-weight-bold d-block mb-1">Personal del IREC que autorizó (opcional):</label>
                         <select id="swalAutorizoIrec" class="form-control form-control-sm">
-                            <option value="">-- Seleccione quién autorizó --</option>
+                            <option value="">-- Ninguno / Dejar vacío --</option>
                             ${opcionesHtml}
                         </select>
                     </div>
@@ -293,11 +293,10 @@ $(document).ready(function() {
                 preConfirm: () => {
                     const autorizo = (document.getElementById('swalAutorizoIrec')?.value || '').trim();
                     const nota = (document.getElementById('swalComentarioAuth')?.value || '').trim();
-                    if (!autorizo) {
-                        Swal.showValidationMessage('Seleccione el personal del IREC que autorizó.');
-                        return false;
+                    if (autorizo) {
+                        return nota ? `Autorizó: ${autorizo} | ${nota}` : `Autorizó: ${autorizo}`;
                     }
-                    return nota ? `Autorizó: ${autorizo} | ${nota}` : `Autorizó: ${autorizo}`;
+                    return nota;
                 }
             }
             : {
