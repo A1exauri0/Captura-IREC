@@ -487,11 +487,43 @@ class CapturaController extends Controller
             ]);
         }
 
-        // 0. Liberar sesiones expiradas (> 15 min inactivas)
+        // 0. Liberar sesiones expiradas (> 45 min inactivas)
         ArchivoSesion::where('estado', 'en_captura')
             ->whereNotNull('expira_en')
             ->where('expira_en', '<', now())
             ->delete();
+
+        // 0.2. Garantizar que ningún PDF o hash esté asignado a dos capturistas al mismo tiempo:
+        // Si este usuario tiene una sesión en_captura que colisiona por indice_pdf_id o hash_pdf con una sesión previa
+        // de otro usuario (o ya completada por otro usuario), liberar la duplicada de este usuario.
+        if ($userId) {
+            $misActivas = ArchivoSesion::where('user_id', $userId)->where('estado', 'en_captura')->get();
+            foreach ($misActivas as $miSes) {
+                $hMi = trim((string) $miSes->hash_pdf);
+                $idMi = $miSes->indice_pdf_id ? (int) $miSes->indice_pdf_id : null;
+                $colisionOtro = ArchivoSesion::where('user_id', '!=', $userId)
+                    ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
+                    ->where(function ($q) use ($miSes, $idMi, $hMi) {
+                        $q->where('ruta_hash', $miSes->ruta_hash);
+                        if ($idMi) {
+                            $q->orWhere('indice_pdf_id', $idMi);
+                        }
+                        if ($hMi !== '') {
+                            $q->orWhere('hash_pdf', $hMi)
+                              ->orWhere('hash_anterior', $hMi)
+                              ->orWhere('hash_nuevo', $hMi);
+                        }
+                    })
+                    ->where(function ($q) use ($miSes) {
+                        $q->where('estado', 'completado')
+                          ->orWhere('id', '<', $miSes->id);
+                    })
+                    ->exists();
+                if ($colisionOtro) {
+                    $miSes->delete();
+                }
+            }
+        }
 
         // 0.5. Si el usuario tiene PDFs pospuestos ("skipeados") cuyo horario de liberación (siguiente turno) ya llegó,
         // reactivarlos exclusivamente para este mismo usuario
@@ -645,7 +677,7 @@ class CapturaController extends Controller
 
         if ($sesionesActivas->isNotEmpty()) {
             ArchivoSesion::whereIn('id', $sesionesActivas->pluck('id'))
-                ->update(['expira_en' => now()->addMinutes(15)]);
+                ->update(['expira_en' => now()->addMinutes(45)]);
 
             // Si es petición de precarga en segundo plano (prefetch=1):
             // - Si ya tiene un 2.º PDF en sesión, devolver ese 2.º PDF sin abrir un 3.º.
@@ -773,26 +805,35 @@ class CapturaController extends Controller
                         $rutaOrigen = (string) ($item['ruta'] ?? ('stellum:' . $indiceId));
                         $rutaHash = hash('sha256', $rutaOrigen);
                         $hashItem = trim((string) ($item['hash'] ?? ''));
+                        $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) ($item['nombre'] ?? 'archivo'));
 
-                        $yaTomado = ArchivoSesion::where(function ($q) use ($rutaHash, $indiceId, $hashItem) {
-                                $q->where('ruta_hash', $rutaHash)
-                                  ->orWhere('indice_pdf_id', $indiceId);
-                                // Si otro usuario ya tiene en_captura o pospuesto cualquier PDF con este mismo hash, bloquear todo el grupo
-                                if ($hashItem !== '') {
-                                    $q->orWhere(function ($qH) use ($hashItem) {
-                                        $qH->where('hash_pdf', $hashItem)
-                                           ->whereIn('estado', ['en_captura', 'pospuesto']);
-                                    });
-                                }
-                            })
-                            ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
-                            ->exists();
+                        $verificarOcupado = function () use ($rutaHash, $indiceId, $hashItem, $nombreSinExt): bool {
+                            $enSesion = ArchivoSesion::where(function ($q) use ($rutaHash, $indiceId, $hashItem) {
+                                    $q->where('ruta_hash', $rutaHash)
+                                      ->orWhere('indice_pdf_id', $indiceId);
+                                    if ($hashItem !== '') {
+                                        $q->orWhere('hash_pdf', $hashItem)
+                                          ->orWhere('hash_anterior', $hashItem)
+                                          ->orWhere('hash_nuevo', $hashItem);
+                                    }
+                                })
+                                ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
+                                ->exists();
+                            if ($enSesion) {
+                                return true;
+                            }
+                            return DB::table('auditoria_sellos')
+                                ->where(function ($q) use ($indiceId, $nombreSinExt) {
+                                    $q->where('indice_pdf_id', $indiceId)
+                                      ->orWhere('archivo_original', $nombreSinExt);
+                                })
+                                ->where('accion', '!=', 'rotar_pagina')
+                                ->exists();
+                        };
 
-                        if ($yaTomado) {
+                        if ($verificarOcupado()) {
                             continue;
                         }
-
-                        $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) ($item['nombre'] ?? 'archivo'));
 
                         // Resolver delegación desde el prefijo del archivo (ej. 01_...) o el campo delegacion de Stellum
                         $delItem = $delFiltro;
@@ -803,66 +844,87 @@ class CapturaController extends Controller
                             $delItem = Delegaciones::whereRaw('LOWER(nombre) = ?', [strtolower(trim((string) $item['delegacion']))])->first();
                         }
 
-                        try {
-                            $nuevaSesion = ArchivoSesion::create([
-                                'user_id'        => $userId,
-                                'indice_pdf_id'  => $indiceId,
-                                'disco'          => 'indice_archivos_pdfs',
-                                'tipo_archivo'   => $tipoDoc,
-                                'delegacion_id'  => $delItem?->id,
-                                'pc'             => $this->obtenerPcActual($request, $usuario),
-                                'archivo_nombre' => $nombreSinExt,
-                                'ruta_origen'    => $rutaOrigen,
-                                'ruta_hash'      => $rutaHash,
-                                'paginas'        => (int) ($item['paginas'] ?? 1),
-                                'hash_pdf'       => $item['hash'] ?? null,
-                                'estado'         => 'en_captura',
-                                'tomado_en'      => now(),
-                                'expira_en'      => now()->addMinutes(15),
+                        // Consultar hermanos con el mismo hash antes del bloqueo atómico para reservar todo el grupo de una sola vez
+                        $hashPdf = $hashItem;
+                        $candidatosMismoHash = [];
+                        if ($hashPdf !== '') {
+                            foreach ($items as $itLocal) {
+                                if (strtolower((string) ($itLocal['clasificacion'] ?? 'entregable')) !== 'entregable') {
+                                    continue;
+                                }
+                                $hLocal = trim((string) ($itLocal['hash'] ?? ''));
+                                if ($hLocal !== '' && strcasecmp($hLocal, $hashPdf) === 0) {
+                                    $candidatosMismoHash[$itLocal['id'] ?? uniqid()] = $itLocal;
+                                }
+                            }
+                            $respHash = $bridge->listarIndice([
+                                'tipo'          => $tipoDoc,
+                                'clasificacion' => 'entregable',
+                                'hash'          => $hashPdf,
+                                'limit'         => 100,
                             ]);
-
-                            $archivosAsignados = [[
-                                'sesion_id'      => $nuevaSesion->id,
-                                'indice_pdf_id'  => $indiceId,
-                                'ruta'           => 'stellum:' . $indiceId,
-                                'ruta_origen'    => $rutaOrigen,
-                                'nombre'         => $nombreSinExt,
-                                'etiqueta_boton' => $extraerEtiqueta($nombreSinExt, 1),
-                                'paginas'        => (int) ($item['paginas'] ?? 1),
-                                'hash'           => $item['hash'] ?? null,
-                                'tipo'           => $item['tipo'] ?? $tipoDoc,
-                                'clasificacion'  => $item['clasificacion'] ?? null,
-                            ]];
-
-                            // Consultar si existen otros PDFs entregables con el MISMO hash (tanto en el lote actual como en Stellum)
-                            $hashPdf = trim((string) ($item['hash'] ?? ''));
-                            if ($hashPdf !== '') {
-                                $candidatosMismoHash = [];
-                                // 1) Revisar primero dentro del bloque actual ya descargado ($items)
-                                foreach ($items as $itLocal) {
-                                    if (strtolower((string) ($itLocal['clasificacion'] ?? 'entregable')) !== 'entregable') {
-                                        continue;
-                                    }
-                                    $hLocal = trim((string) ($itLocal['hash'] ?? ''));
-                                    if ($hLocal !== '' && strcasecmp($hLocal, $hashPdf) === 0) {
-                                        $candidatosMismoHash[$itLocal['id'] ?? uniqid()] = $itLocal;
+                            if (!empty($respHash['ok']) && !empty($respHash['items'])) {
+                                foreach ($respHash['items'] as $itRemoto) {
+                                    $hRem = trim((string) ($itRemoto['hash'] ?? ''));
+                                    if ($hRem !== '' && strcasecmp($hRem, $hashPdf) === 0) {
+                                        $candidatosMismoHash[$itRemoto['id'] ?? uniqid()] = $itRemoto;
                                     }
                                 }
-                                // 2) Consultar también por parámetro hash en Stellum (hasta 100 coincidencias exactas para bloquear todo el grupo)
-                                $respHash = $bridge->listarIndice([
-                                    'tipo'          => $tipoDoc,
-                                    'clasificacion' => 'entregable',
-                                    'hash'          => $hashPdf,
-                                    'limit'         => 100,
+                            }
+                        }
+
+                        try {
+                            // Bloqueo atómico para que dos capturistas NUNCA puedan tomar el mismo PDF o el mismo grupo de hash simultáneamente
+                            $lock = \Illuminate\Support\Facades\Cache::lock('captura_asignar_pdf_lock', 10);
+                            $asignacionExitosa = $lock->block(8, function () use (
+                                $verificarOcupado,
+                                $userId,
+                                $indiceId,
+                                $tipoDoc,
+                                $delItem,
+                                $request,
+                                $usuario,
+                                $nombreSinExt,
+                                $rutaOrigen,
+                                $rutaHash,
+                                $item,
+                                $hashPdf,
+                                $candidatosMismoHash,
+                                $extraerEtiqueta
+                            ) {
+                                if ($verificarOcupado()) {
+                                    return null;
+                                }
+
+                                $nuevaSesion = ArchivoSesion::create([
+                                    'user_id'        => $userId,
+                                    'indice_pdf_id'  => $indiceId,
+                                    'disco'          => 'indice_archivos_pdfs',
+                                    'tipo_archivo'   => $tipoDoc,
+                                    'delegacion_id'  => $delItem?->id,
+                                    'pc'             => $this->obtenerPcActual($request, $usuario),
+                                    'archivo_nombre' => $nombreSinExt,
+                                    'ruta_origen'    => $rutaOrigen,
+                                    'ruta_hash'      => $rutaHash,
+                                    'paginas'        => (int) ($item['paginas'] ?? 1),
+                                    'hash_pdf'       => $item['hash'] ?? null,
+                                    'estado'         => 'en_captura',
+                                    'tomado_en'      => now(),
+                                    'expira_en'      => now()->addMinutes(45),
                                 ]);
-                                if (!empty($respHash['ok']) && !empty($respHash['items'])) {
-                                    foreach ($respHash['items'] as $itRemoto) {
-                                        $hRem = trim((string) ($itRemoto['hash'] ?? ''));
-                                        if ($hRem !== '' && strcasecmp($hRem, $hashPdf) === 0) {
-                                            $candidatosMismoHash[$itRemoto['id'] ?? uniqid()] = $itRemoto;
-                                        }
-                                    }
-                                }
+
+                                $archivosAsignados = [[
+                                    'sesion_id'      => $nuevaSesion->id,
+                                    'indice_pdf_id'  => $indiceId,
+                                    'ruta'           => 'stellum:' . $indiceId,
+                                    'ruta_origen'    => $rutaOrigen,
+                                    'nombre'         => $nombreSinExt,
+                                    'etiqueta_boton' => $extraerEtiqueta($nombreSinExt, 1),
+                                    'paginas'        => (int) ($item['paginas'] ?? 1),
+                                    'hash'           => $item['hash'] ?? null,
+                                    'tipo'           => $item['tipo'] ?? $tipoDoc,
+                                    'clasificacion'  => $item['clasificacion'] ?? null,
+                                ]];
 
                                 if (!empty($candidatosMismoHash)) {
                                     foreach ($candidatosMismoHash as $itDup) {
@@ -870,7 +932,6 @@ class CapturaController extends Controller
                                         if (!$dupId || $dupId === $indiceId) {
                                             continue;
                                         }
-                                        // Validación estricta: solo agrupar si el hash coincide EXACTAMENTE con el PDF actual
                                         $dupHash = trim((string) ($itDup['hash'] ?? ''));
                                         if ($dupHash === '' || strcasecmp($dupHash, $hashPdf) !== 0) {
                                             continue;
@@ -902,7 +963,7 @@ class CapturaController extends Controller
                                                 'hash_pdf'       => $itDup['hash'] ?? $hashPdf,
                                                 'estado'         => 'en_captura',
                                                 'tomado_en'      => now(),
-                                                'expira_en'      => now()->addMinutes(15),
+                                                'expira_en'      => now()->addMinutes(45),
                                             ]);
                                             $archivosAsignados[] = [
                                                 'sesion_id'      => $sesDup->id,
@@ -921,7 +982,19 @@ class CapturaController extends Controller
                                         }
                                     }
                                 }
+
+                                return [
+                                    'nuevaSesion'       => $nuevaSesion,
+                                    'archivosAsignados' => $archivosAsignados,
+                                ];
+                            });
+
+                            if (!$asignacionExitosa) {
+                                continue;
                             }
+
+                            $nuevaSesion = $asignacionExitosa['nuevaSesion'];
+                            $archivosAsignados = $asignacionExitosa['archivosAsignados'];
 
                             return response()->json([
                                 'ok'         => true,
@@ -1678,6 +1751,13 @@ class CapturaController extends Controller
             ]);
         }
 
+        // Renovar la vigencia de las demás sesiones en_captura del usuario (incluyendo el 2.º PDF precargado)
+        if ($usuario) {
+            ArchivoSesion::where('user_id', $usuario->id)
+                ->where('estado', 'en_captura')
+                ->update(['expira_en' => now()->addMinutes(45)]);
+        }
+
         // Si es inconsistencia, notificar en tiempo real a la campana del navbar del administrador
         if ($accion === 'inconsistencia') {
             try {
@@ -2019,6 +2099,11 @@ class CapturaController extends Controller
             }
 
             $anguloRotacion = (($grados % 360) + 360) % 360;
+            // En el sistema de coordenadas de FPDF/PDF (origen abajo-izquierda, eje Y hacia arriba),
+            // la matriz [cos(a) sin(a) -sin(a) cos(a)] rota en sentido ANTIHORARIO (izquierda).
+            // Para que +90° rote a la DERECHA (sentido horario) y -90° (270°) rote a la IZQUIERDA (antihorario),
+            // convertimos el ángulo horario de la interfaz al ángulo antihorario de FPDF:
+            $anguloFpdf = (360 - $anguloRotacion) % 360;
 
             for ($i = 1; $i <= $cantPaginas; $i++) {
                 $tpl  = $pdf->importPage($i);
@@ -2032,7 +2117,7 @@ class CapturaController extends Controller
                         $wNueva = $hOrig;
                         $hNueva = $wOrig;
                         $pdf->AddPage($wNueva > $hNueva ? 'L' : 'P', [$wNueva, $hNueva]);
-                        $pdf->Rotate($anguloRotacion, $wNueva / 2, $hNueva / 2);
+                        $pdf->Rotate($anguloFpdf, $wNueva / 2, $hNueva / 2);
                         $pdf->useTemplate($tpl, ($wNueva - $wOrig) / 2, ($hNueva - $hOrig) / 2, $wOrig, $hOrig);
                         $pdf->Rotate(0);
                     } elseif ($anguloRotacion === 180) {
@@ -2112,6 +2197,7 @@ class CapturaController extends Controller
                     'hash_nuevo'    => $hashNuevo,
                     'hash_pdf'      => $hashNuevo,
                     'paginas'       => $cantPaginas,
+                    'expira_en'     => now()->addMinutes(45),
                 ]);
             }
 

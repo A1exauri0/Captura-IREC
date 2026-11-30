@@ -200,8 +200,11 @@ const CapturaProcesos = (() => {
             let valorCampo = '';
             if (segsActual && segsActual[idx] !== undefined) {
                 valorCampo = segsActual[idx];
-            } else if (idx === 7 && actual.etiqueta_boton) {
-                valorCampo = String(actual.etiqueta_boton).slice(0, 4);
+            } else if (idx === 7 && actual.etiqueta_boton && !actual.es_sello_agregado) {
+                const etqLimpia = String(actual.etiqueta_boton).trim();
+                if (/^\d{1,4}$/.test(etqLimpia)) {
+                    valorCampo = etqLimpia;
+                }
             }
             if ((idx === 1 || idx === 2) && /^0\d{2,}$/.test(valorCampo)) {
                 valorCampo = String(parseInt(valorCampo, 10)).padStart(2, '0');
@@ -222,7 +225,7 @@ const CapturaProcesos = (() => {
      * dentro de la barra de Mismo PDF.
      */
     async function eliminarPdfDeGrupoHash(ctx, idxEliminar) {
-        if (!ctx.listaPdfs || idxEliminar < 0 || idxEliminar >= ctx.listaPdfs.length) return;
+        if (!ctx.listaPdfs || ctx.listaPdfs.length <= 1 || idxEliminar < 0 || idxEliminar >= ctx.listaPdfs.length) return;
         const item = ctx.listaPdfs[idxEliminar];
 
         // Si es un sello agregado temporal que aún no se ha guardado en BD, quitarlo directamente sin pedir autorización
@@ -325,7 +328,7 @@ const CapturaProcesos = (() => {
         // Mantener #barraGrupoHash siempre visible cuando existe #btnAgregarSello (incluso si solo hay 1 PDF)
         const tieneBtnAgregarSello = !!document.getElementById("btnAgregarSello");
 
-        if (!ctx.listaPdfs || ctx.listaPdfs.length <= 1) {
+        if (!ctx.listaPdfs || ctx.listaPdfs.length === 0) {
             if (!tieneBtnAgregarSello) {
                 barra.classList.add("hidden");
             } else {
@@ -436,20 +439,22 @@ const CapturaProcesos = (() => {
                 wrapper.appendChild(btnRecapturar);
             }
 
-            const btnEliminar = document.createElement("button");
-            btnEliminar.type = "button";
-            btnEliminar.className = activo
-                ? "px-1.5 py-1 font-extrabold text-xs bg-sky-700 hover:bg-red-600 text-white border-l border-sky-400/50 transition"
-                : "px-1.5 py-1 font-extrabold text-xs hover:bg-red-600 hover:text-white text-red-500 border-l border-indigo-200 dark:border-indigo-700 transition";
-            btnEliminar.innerHTML = "&times;";
-            btnEliminar.title = `Marcar ${item.nombre} como Eliminar (requiere autorización)`;
-            btnEliminar.addEventListener("click", (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                eliminarPdfDeGrupoHash(ctx, idx);
-            });
+            if (ctx.listaPdfs.length > 1) {
+                const btnEliminar = document.createElement("button");
+                btnEliminar.type = "button";
+                btnEliminar.className = activo
+                    ? "px-1.5 py-1 font-extrabold text-xs bg-sky-700 hover:bg-red-600 text-white border-l border-sky-400/50 transition"
+                    : "px-1.5 py-1 font-extrabold text-xs hover:bg-red-600 hover:text-white text-red-500 border-l border-indigo-200 dark:border-indigo-700 transition";
+                btnEliminar.innerHTML = "&times;";
+                btnEliminar.title = `Marcar ${item.nombre} como Eliminar (requiere autorización)`;
+                btnEliminar.addEventListener("click", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    eliminarPdfDeGrupoHash(ctx, idx);
+                });
 
-            wrapper.appendChild(btnEliminar);
+                wrapper.appendChild(btnEliminar);
+            }
             cont.appendChild(wrapper);
         });
     }
@@ -602,6 +607,9 @@ const CapturaProcesos = (() => {
             visor.style.transform = "none";
             visor.dataset.rotation = "0";
             visor.src = blobUrlListo;
+            if (typeof window.sincronizarPaginasDesdeBlob === 'function') {
+                window.sincronizarPaginasDesdeBlob(blobUrlListo);
+            }
             ocultarCargando();
             reiniciarCaptura(ctx);
             precargarNumeroRegistroSiGrupoHash(ctx);
@@ -635,6 +643,9 @@ const CapturaProcesos = (() => {
                     visor.onload = null;
                 };
                 visor.src = blobUrl;
+                if (typeof window.sincronizarPaginasDesdeBlob === 'function') {
+                    window.sincronizarPaginasDesdeBlob(blobUrl);
+                }
                 // Fallback por si el visor PDF del navegador no dispara onload en blob:
                 setTimeout(() => ocultarCargando(), 800);
 
@@ -1172,15 +1183,6 @@ const CapturaProcesos = (() => {
                             pdf.nombre_capturado = (respRen && respRen.archivo_nuevo) ? respRen.archivo_nuevo : nuevoNombre;
                             if (respRen && respRen.auditoria_id) {
                                 pdf.auditoria_id = respRen.auditoria_id;
-                            }
-                            if (respRen.revisar && (esAgregado || respRen.motivo_revision)) {
-                                await ctx.solicitarConfirmacion(
-                                    "Enviado a Revisión",
-                                    respRen.motivo_revision || respRen.mensaje || "El registro fue enviado a revisión porque ya existe un PDF con ese nombre en indice_archivos_pdfs.",
-                                    "fa-triangle-exclamation",
-                                    "text-amber-500",
-                                    false,
-                                );
                             }
                             reiniciarCaptura(ctx);
                             if (respRen.fuera_horario_despues_de_guardar) {

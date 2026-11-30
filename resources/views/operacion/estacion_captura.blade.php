@@ -1274,42 +1274,48 @@
                 }
             }
 
+            async function sincronizarPaginasDesdeBlob(blobUrl) {
+                if (!blobUrl || typeof window.pdfjsLib === 'undefined') return;
+                try {
+                    if (pdfBlobUrlCache !== blobUrl || !pdfDocCache) {
+                        pdfDocCache = await window.pdfjsLib.getDocument(blobUrl).promise;
+                        pdfBlobUrlCache = blobUrl;
+                    }
+                    if (pdfDocCache && pdfDocCache.numPages) {
+                        totalPaginasDetectadas = pdfDocCache.numPages;
+                        const pdf = (ctx.listaPdfs && ctx.listaPdfs[ctx.indiceActual]) ? ctx.listaPdfs[ctx.indiceActual] : null;
+                        if (pdf) pdf.paginas = totalPaginasDetectadas;
+                        if (lblTotVisor) lblTotVisor.textContent = `/ ${totalPaginasDetectadas}`;
+                        if (nudPagVisor) nudPagVisor.max = String(totalPaginasDetectadas);
+                    }
+                } catch (e) {
+                    console.warn('No se pudo leer total de páginas con PDF.js:', e);
+                }
+            }
+            window.sincronizarPaginasDesdeBlob = sincronizarPaginasDesdeBlob;
+
             async function abrirModalRotarPagina() {
                 if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
                 const pdf = ctx.listaPdfs[ctx.indiceActual];
                 const modal = document.getElementById('modalRotarPagina');
                 if (!modal) return;
 
-                totalPaginasDetectadas = obtenerTotalPaginasActual();
-                paginaSeleccionadaRotar = Math.min(totalPaginasDetectadas, detectarPaginaActualUsuario());
+                const paginaDeseada = detectarPaginaActualUsuario();
                 gradosSeleccionadosRotar = 90;
 
                 modal.classList.remove('hidden');
 
-                // Cargar documento en PDF.js desde el Blob en memoria para detectar páginas reales y dibujar vista previa
+                // Cargar documento en PDF.js desde el Blob en memoria ANTES de recortar paginaSeleccionadaRotar
                 const blobUrl = visorIframe?.dataset?.blobUrl || null;
                 if (blobUrl && typeof window.pdfjsLib !== 'undefined') {
-                    try {
-                        if (pdfBlobUrlCache !== blobUrl || !pdfDocCache) {
-                            pdfDocCache = await window.pdfjsLib.getDocument(blobUrl).promise;
-                            pdfBlobUrlCache = blobUrl;
-                        }
-                        if (pdfDocCache && pdfDocCache.numPages) {
-                            totalPaginasDetectadas = pdfDocCache.numPages;
-                            pdf.paginas = totalPaginasDetectadas;
-                            if (lblTotVisor) lblTotVisor.textContent = `/ ${totalPaginasDetectadas}`;
-                            if (nudPagVisor) nudPagVisor.max = String(totalPaginasDetectadas);
-                            if (paginaSeleccionadaRotar > totalPaginasDetectadas) {
-                                paginaSeleccionadaRotar = 1;
-                            }
-                        }
-                    } catch (ePdf) {
-                        console.warn('No se pudo inicializar PDF.js sobre el Blob actual:', ePdf);
-                        pdfDocCache = null;
-                    }
+                    await sincronizarPaginasDesdeBlob(blobUrl);
                 } else {
                     pdfDocCache = null;
+                    totalPaginasDetectadas = obtenerTotalPaginasActual();
                 }
+
+                totalPaginasDetectadas = Math.max(1, totalPaginasDetectadas || obtenerTotalPaginasActual());
+                paginaSeleccionadaRotar = Math.min(totalPaginasDetectadas, Math.max(1, paginaDeseada));
 
                 renderizarTiraPaginasModal();
                 await renderizarVistaPreviaCanvas();
@@ -2450,7 +2456,7 @@
     </script>
 
     <!-- Modal de Vista Previa y Rotación de Página (Adaptable a Modo Claro y Oscuro) -->
-    <div id="modalRotarPagina" class="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[95] hidden p-3 sm:p-4 overflow-y-auto">
+    <div id="modalRotarPagina" style="z-index: 9999;" class="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 hidden p-3 sm:p-4 overflow-y-auto">
         <div class="bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col border border-gray-200 dark:border-slate-700 overflow-hidden transition-colors my-auto">
             <!-- Encabezado -->
             <div class="shrink-0 flex items-center justify-between px-5 py-3 bg-gray-50 dark:bg-slate-800/90 border-b border-gray-200 dark:border-slate-700">
