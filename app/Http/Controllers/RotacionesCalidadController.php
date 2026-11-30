@@ -39,6 +39,54 @@ class RotacionesCalidadController extends Controller
 
         $solicitudes = $query->paginate(30)->withQueryString();
 
+        // Enriquecer cada solicitud con el nombre ya capturado/renombrado (archivo_nuevo) desde auditoria_sellos
+        $idsAudBuscar = [];
+        $hashesAudBuscar = [];
+        foreach ($solicitudes as $solItem) {
+            if ($solItem->indice_pdf_id) {
+                $idsAudBuscar[] = (int) $solItem->indice_pdf_id;
+            }
+            if (!empty($solItem->hash_anterior)) {
+                $hashesAudBuscar[] = (string) $solItem->hash_anterior;
+            }
+            if (is_array($solItem->archivos_grupo)) {
+                foreach ($solItem->archivos_grupo as $ag) {
+                    if (!empty($ag['indice_pdf_id'])) {
+                        $idsAudBuscar[] = (int) $ag['indice_pdf_id'];
+                    }
+                }
+            }
+        }
+        $audPorId = [];
+        $audPorHash = [];
+        if (!empty($idsAudBuscar) || !empty($hashesAudBuscar)) {
+            $rowsAud = DB::table('auditoria_sellos')
+                ->where(function ($qAud) use ($idsAudBuscar, $hashesAudBuscar) {
+                    if (!empty($idsAudBuscar)) {
+                        $qAud->whereIn('indice_pdf_id', array_unique($idsAudBuscar));
+                    }
+                    if (!empty($hashesAudBuscar)) {
+                        $qAud->orWhereIn('hash', array_unique($hashesAudBuscar))
+                             ->orWhereIn('hash_anterior', array_unique($hashesAudBuscar));
+                    }
+                })
+                ->where('accion', '!=', 'rotar_pagina')
+                ->orderBy('id')
+                ->get(['indice_pdf_id', 'archivo_original', 'archivo_nuevo', 'accion', 'hash', 'hash_anterior']);
+
+            foreach ($rowsAud as $ra) {
+                if ($ra->indice_pdf_id) {
+                    $audPorId[(int) $ra->indice_pdf_id] = $ra;
+                }
+                if (!empty($ra->hash)) {
+                    $audPorHash[$ra->hash][] = $ra;
+                }
+                if (!empty($ra->hash_anterior) && $ra->hash_anterior !== $ra->hash) {
+                    $audPorHash[$ra->hash_anterior][] = $ra;
+                }
+            }
+        }
+
         // Agrupar páginas pendientes por hash_anterior para mostrar cuántas páginas tiene pendientes el mismo PDF físico
         $pendientesPorHash = SolicitudRotacion::where('estado', 'pendiente')
             ->whereNotNull('hash_anterior')
@@ -63,6 +111,8 @@ class RotacionesCalidadController extends Controller
         return view('calidad.rotaciones_pendientes', compact(
             'solicitudes',
             'pendientesPorHash',
+            'audPorId',
+            'audPorHash',
             'contadores',
             'delegaciones',
             'estado',

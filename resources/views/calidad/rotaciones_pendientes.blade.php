@@ -86,9 +86,15 @@
                                 ? $pendientesPorHash[$sol->hash_anterior]
                                 : [['id' => $sol->id, 'pagina' => (int)$sol->pagina, 'grados' => (int)$sol->grados]];
                             $grupoLista = is_array($sol->archivos_grupo) ? $sol->archivos_grupo : [];
+                            $audPrincipal = ($sol->indice_pdf_id && isset($audPorId[(int)$sol->indice_pdf_id]))
+                                ? $audPorId[(int)$sol->indice_pdf_id]
+                                : (($sol->hash_anterior && !empty($audPorHash[$sol->hash_anterior])) ? $audPorHash[$sol->hash_anterior][0] : null);
+                            $nombreMostrado = ($audPrincipal && !empty($audPrincipal->archivo_nuevo))
+                                ? $audPrincipal->archivo_nuevo
+                                : $sol->archivo_original;
                             $solPayload = [
                                 'id'               => $sol->id,
-                                'archivo_original' => $sol->archivo_original,
+                                'archivo_original' => $nombreMostrado,
                                 'ruta_origen'      => $sol->ruta_origen,
                                 'pagina'           => (int) $sol->pagina,
                                 'grados'           => (int) $sol->grados,
@@ -105,9 +111,17 @@
                             <td class="font-weight-bold text-muted">#{{ $sol->id }}</td>
                             <td class="text-nowrap">{{ $sol->delegacion?->nombre ?? '—' }}</td>
                             <td>
-                                <div class="font-weight-bold font-monospace" style="font-size: 12px;">{{ $sol->archivo_original }}</div>
+                                <div class="font-weight-bold font-monospace text-dark" style="font-size: 12px;">
+                                    {{ $nombreMostrado }}
+                                    @if($audPrincipal && !empty($audPrincipal->archivo_nuevo))
+                                        <span class="badge badge-success ml-1" style="font-size: 10px;">Capturado</span>
+                                    @endif
+                                </div>
+                                @if($nombreMostrado !== $sol->archivo_original)
+                                    <div class="text-xs text-muted font-monospace">Original: {{ $sol->archivo_original }}</div>
+                                @endif
                                 @if($sol->total_pdfs_grupo > 1)
-                                    <span class="badge badge-info" title="Todos los PDFs con el mismo hash se reemplazarán con el archivo rotado">
+                                    <span class="badge badge-info mt-1" title="Todos los PDFs con el mismo hash se reemplazarán con el archivo rotado">
                                         <i class="fa-solid fa-layer-group mr-1"></i>{{ $sol->total_pdfs_grupo }} PDFs con mismo hash
                                     </span>
                                     @if(count($grupoLista) > 1)
@@ -115,7 +129,17 @@
                                             <summary class="text-xs text-primary" style="cursor:pointer;">Ver los {{ count($grupoLista) }} archivos del grupo</summary>
                                             <ul class="mb-0 pl-3 text-xs font-monospace text-muted">
                                                 @foreach($grupoLista as $gItem)
-                                                    <li>{{ $gItem['nombre'] ?? '' }}</li>
+                                                    @php
+                                                        $gId = !empty($gItem['indice_pdf_id']) ? (int)$gItem['indice_pdf_id'] : null;
+                                                        $gAud = ($gId && isset($audPorId[$gId])) ? $audPorId[$gId] : null;
+                                                        $gNom = ($gAud && !empty($gAud->archivo_nuevo)) ? $gAud->archivo_nuevo : ($gItem['nombre'] ?? '');
+                                                    @endphp
+                                                    <li>
+                                                        {{ $gNom }}
+                                                        @if($gAud && !empty($gAud->archivo_nuevo))
+                                                            <span class="text-success font-weight-bold">✓</span>
+                                                        @endif
+                                                    </li>
                                                 @endforeach
                                             </ul>
                                         </details>
