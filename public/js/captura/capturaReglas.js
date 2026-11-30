@@ -17,8 +17,6 @@ const CapturaReglas = (() => {
     ];
 
     const CATALOGO_FRACCIONAMIENTO = [
-        'FRACCIONAMIENTO',
-        'FRACCIONAMIENTOS_Y_COLONIAS',
         'CORETT',
         'RAN',
         'INFONAVIT',
@@ -141,10 +139,16 @@ const CapturaReglas = (() => {
             if (!reSecc.test(partes[1])) {
                 return { valido: false, mensaje: `Bloque 2 (Sección) debe ser de ${rSecc.min === rSecc.max ? rSecc.min : (rSecc.min + ' a ' + rSecc.max)} dígitos` };
             }
+            if (/^0\d{2,}$/.test(partes[1])) {
+                return { valido: false, mensaje: 'Bloque 2 (Sección) no puede tener ceros extra a la izquierda (ej. use 01 en lugar de 001)' };
+            }
 
             // Bloque 3 (Libro)
             if (!reLibro.test(partes[2])) {
                 return { valido: false, mensaje: `Bloque 3 (Libro) debe ser de ${rLibro.min === rLibro.max ? rLibro.min : (rLibro.min + ' a ' + rLibro.max)} dígitos` };
+            }
+            if (/^0\d{2,}$/.test(partes[2])) {
+                return { valido: false, mensaje: 'Bloque 3 (Libro) no puede tener ceros extra a la izquierda (ej. use 01 en lugar de 001)' };
             }
 
             // Bloque 9 (BIS, último)

@@ -20,8 +20,6 @@ const CapturaMuestreoApp = (function () {
     ];
 
     const CATALOGO_FRACC = [
-        'FRACCIONAMIENTOS_Y_COLONIAS',
-        'FRACCIONAMIENTO',
         'CORETT',
         'RAN',
         'INFONAVIT'

@@ -590,19 +590,40 @@ class CapturaController extends Controller
                 if (!$yaCapturado && !$primeraPendiente) {
                     $primeraPendiente = $ses;
                 }
+                $nombreCapturado = null;
+                $auditoriaIdSes = null;
+                if ($yaCapturado) {
+                    $audPrev = DB::table('auditoria_sellos')
+                        ->when($userId, fn ($q) => $q->where('user_id', $userId))
+                        ->where(function ($q) use ($ses) {
+                            if ($ses->indice_pdf_id) {
+                                $q->where('indice_pdf_id', $ses->indice_pdf_id);
+                            } else {
+                                $q->where('archivo_original', preg_replace('/\.pdf$/i', '', (string) $ses->archivo_nombre));
+                            }
+                        })
+                        ->orderByDesc('id')
+                        ->first(['id', 'archivo_nuevo']);
+                    if ($audPrev) {
+                        $auditoriaIdSes = (int) $audPrev->id;
+                        $nombreCapturado = $audPrev->archivo_nuevo ?: null;
+                    }
+                }
                 $archivosGrupo[] = [
-                    'sesion_id'      => $ses->id,
-                    'indice_pdf_id'  => $ses->indice_pdf_id,
-                    'ruta'           => $ses->indice_pdf_id ? ('stellum:' . $ses->indice_pdf_id) : $ses->ruta_origen,
-                    'ruta_origen'    => $ses->ruta_origen,
-                    'nombre'         => $ses->archivo_nombre,
-                    'etiqueta_boton' => $extraerEtiqueta((string) $ses->archivo_nombre, $idx + 1),
-                    'paginas'        => (int) $ses->paginas,
-                    'hash'           => $ses->hash_pdf,
-                    'hash_anterior'  => $ses->hash_anterior ?: $ses->hash_pdf,
-                    'hash_nuevo'     => $ses->hash_nuevo,
-                    'tipo'           => $ses->tipo_archivo,
-                    'capturado'      => $yaCapturado,
+                    'sesion_id'        => $ses->id,
+                    'auditoria_id'     => $auditoriaIdSes,
+                    'indice_pdf_id'    => $ses->indice_pdf_id,
+                    'ruta'             => $ses->indice_pdf_id ? ('stellum:' . $ses->indice_pdf_id) : $ses->ruta_origen,
+                    'ruta_origen'      => $ses->ruta_origen,
+                    'nombre'           => $ses->archivo_nombre,
+                    'nombre_capturado' => $nombreCapturado,
+                    'etiqueta_boton'   => $extraerEtiqueta((string) $ses->archivo_nombre, $idx + 1),
+                    'paginas'          => (int) $ses->paginas,
+                    'hash'             => $ses->hash_pdf,
+                    'hash_anterior'    => $ses->hash_anterior ?: $ses->hash_pdf,
+                    'hash_nuevo'       => $ses->hash_nuevo,
+                    'tipo'             => $ses->tipo_archivo,
+                    'capturado'        => $yaCapturado,
                 ];
             }
             $activaRef = $primeraPendiente ?: $primera;
@@ -1609,9 +1630,16 @@ class CapturaController extends Controller
         }
 
         // Si el archivo ya tenía un registro previo en esta sesión (por ejemplo 'rotar_pagina' o una re-captura
-        // de un sello con palomita dentro del mismo grupo de hash), actualizarlo en sitio para evitar filas duplicadas.
+        // de un sello con palomita dentro del mismo grupo de hash o un sello agregado re-capturado), actualizarlo en sitio.
         $rowRotacionPrevia = null;
-        if ($tabla === 'auditoria_sellos' && !$esSelloAgregado) {
+        $auditoriaIdReq = $request->input('auditoria_id') ? (int) $request->input('auditoria_id') : null;
+        if ($tabla === 'auditoria_sellos' && $auditoriaIdReq) {
+            $rowRotacionPrevia = DB::table('auditoria_sellos')
+                ->where('id', $auditoriaIdReq)
+                ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
+                ->first();
+        }
+        if (!$rowRotacionPrevia && $tabla === 'auditoria_sellos' && !$esSelloAgregado) {
             $rowRotacionPrevia = DB::table('auditoria_sellos')
                 ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
                 ->where(function ($q) use ($indicePdfId, $archivoOriginalLimpio) {
@@ -1671,6 +1699,7 @@ class CapturaController extends Controller
             'ok'                               => true,
             'solo_bd'                          => true,
             'auditoria_id'                     => $auditoriaId,
+            'archivo_nuevo'                    => $archivoNuevoLimpio,
             'accion'                           => $accion,
             'es_sello_agregado'                => $esSelloAgregado,
             'revisar'                          => $revisar,

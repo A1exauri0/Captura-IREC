@@ -1603,6 +1603,17 @@
                         // Bloques numéricos estándar (Del, Secc, Libro, Vol, Año, Inscr)
                         if (!/^\d+$/.test(ch)) {
                             e.preventDefault();
+                            return;
+                        }
+                        // Bloquear ceros extra a la izquierda en 2. Secc. (idx 1) y 3. Libro (idx 2): ej. 001, 004, 000, 010
+                        if (idx === 1 || idx === 2) {
+                            const start = campo.selectionStart ?? campo.value.length;
+                            const end = campo.selectionEnd ?? campo.value.length;
+                            const proyectado = campo.value.slice(0, start) + ch + campo.value.slice(end);
+                            if (/^0\d{2,}$/.test(proyectado)) {
+                                e.preventDefault();
+                                return;
+                            }
                         }
                     }
                 });
@@ -1613,6 +1624,9 @@
 
                 campo.addEventListener('input', (e) => {
                     let limpio = CapturaReglas.sanitizarTexto(campo.value);
+                    if ((idx === 1 || idx === 2) && /^0\d{2,}$/.test(limpio)) {
+                        limpio = String(parseInt(limpio, 10)).padStart(2, '0');
+                    }
                     if (idx === 3 || idx === 5) {
                         limpio = limpio.replace(/\s+/g, '_');
                         // Solo abrir el menú desplegable cuando el usuario escribe manualmente,

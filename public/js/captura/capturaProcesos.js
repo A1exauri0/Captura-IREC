@@ -203,6 +203,9 @@ const CapturaProcesos = (() => {
             } else if (idx === 7 && actual.etiqueta_boton) {
                 valorCampo = String(actual.etiqueta_boton).slice(0, 4);
             }
+            if ((idx === 1 || idx === 2) && /^0\d{2,}$/.test(valorCampo)) {
+                valorCampo = String(parseInt(valorCampo, 10)).padStart(2, '0');
+            }
             if (valorCampo !== '') {
                 inputEl.value = valorCampo;
                 if (indicesDif.includes(idx)) {
@@ -338,8 +341,9 @@ const CapturaProcesos = (() => {
         barra.classList.remove("hidden");
         cont.innerHTML = "";
 
-        // Si hay más de 20 PDFs en el grupo, activar scroll vertical compacto para no tapar la pantalla
-        if (ctx.listaPdfs.length > 20) {
+        // Activar scroll vertical compacto cuando hay varios sellos o sellos capturados con nombre completo
+        const hayCapturados = ctx.listaPdfs.some(p => !!p.capturado);
+        if (ctx.listaPdfs.length > 4 || (hayCapturados && ctx.listaPdfs.length > 2)) {
             cont.classList.add("max-h-24", "overflow-y-auto", "pr-1");
             cont.style.maxHeight = "6rem";
             cont.style.overflowY = "auto";
@@ -350,6 +354,31 @@ const CapturaProcesos = (() => {
         }
 
         const indicesDif = detectarIndicesDiferentesGrupoHash(ctx.listaPdfs);
+
+        const seleccionarSello = (itemSel, idxSel, esRecaptura = false) => {
+            console.log(" Nombre del PDF seleccionado:", itemSel.nombre || null);
+            console.log(
+                " PDFs del grupo (mismo hash):",
+                ctx.listaPdfs.map((p, i) => ({
+                    orden: i + 1,
+                    etiqueta: p.etiqueta_boton || String(i + 1).padStart(4, "0"),
+                    nombre: p.nombre || null,
+                    nombre_capturado: p.nombre_capturado || null,
+                    indice_pdf_id: p.indice_pdf_id || null,
+                    seleccionado: i === idxSel,
+                }))
+            );
+            ctx.indiceActual = idxSel;
+            ctx.loteActualId = itemSel.sesion_id || ctx.loteActualId;
+            ctx.loteActualNombre = itemSel.nombre || ctx.loteActualNombre;
+            renderizarBarraGrupoHash(ctx);
+            reiniciarCaptura(ctx);
+            precargarNumeroRegistroSiGrupoHash(ctx);
+            if (esRecaptura && ctx.lblEstado) {
+                const nomCap = itemSel.nombre_capturado || normalizarNombreBase(itemSel.nombre) || '';
+                ctx.lblEstado.innerHTML = `<span class="text-amber-600 dark:text-amber-400 font-bold"><i class="fa-solid fa-rotate-left mr-1"></i>Re-capturando sello: ${nomCap}</span>`;
+            }
+        };
 
         ctx.listaPdfs.forEach((item, idx) => {
             const activo = idx === ctx.indiceActual;
@@ -366,6 +395,8 @@ const CapturaProcesos = (() => {
 
             const wrapper = document.createElement("div");
             const yaCapturado = !!item.capturado;
+            const nombreCapturadoCompleto = item.nombre_capturado || normalizarNombreBase(item.nombre) || etiqueta;
+
             if (activo) {
                 wrapper.className = yaCapturado
                     ? "inline-flex items-center rounded-md font-mono text-xs bg-emerald-600 text-white shadow ring-2 ring-emerald-400 overflow-hidden"
@@ -378,32 +409,32 @@ const CapturaProcesos = (() => {
 
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "px-2.5 py-1 font-extrabold hover:opacity-90 transition flex items-center gap-1";
+            btn.className = "px-2.5 py-1 font-extrabold hover:opacity-90 transition flex items-center gap-1.5";
             btn.innerHTML = yaCapturado
-                ? `<i class="fa-solid fa-circle-check ${activo ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}"></i><span>${etiqueta}</span>`
+                ? `<i class="fa-solid fa-circle-check ${activo ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}"></i><span>${nombreCapturadoCompleto}</span>`
                 : `<span>${etiqueta}</span>`;
             btn.title = yaCapturado
-                ? `${item.nombre || etiqueta} (Capturado ✓ — clic para volver a capturar)`
+                ? `Capturado como: ${nombreCapturadoCompleto} (clic para re-capturar)`
                 : `Seleccionar ${item.nombre || etiqueta}`;
-            btn.addEventListener("click", () => {
-                console.log(" Nombre del PDF seleccionado:", item.nombre || null);
-                console.log(
-                    " PDFs del grupo (mismo hash):",
-                    ctx.listaPdfs.map((p, i) => ({
-                        orden: i + 1,
-                        etiqueta: p.etiqueta_boton || String(i + 1).padStart(4, "0"),
-                        nombre: p.nombre || null,
-                        indice_pdf_id: p.indice_pdf_id || null,
-                        seleccionado: i === idx,
-                    }))
-                );
-                ctx.indiceActual = idx;
-                ctx.loteActualId = item.sesion_id || ctx.loteActualId;
-                ctx.loteActualNombre = item.nombre || ctx.loteActualNombre;
-                renderizarBarraGrupoHash(ctx);
-                reiniciarCaptura(ctx);
-                precargarNumeroRegistroSiGrupoHash(ctx);
-            });
+            btn.addEventListener("click", () => seleccionarSello(item, idx, yaCapturado));
+
+            wrapper.appendChild(btn);
+
+            if (yaCapturado) {
+                const btnRecapturar = document.createElement("button");
+                btnRecapturar.type = "button";
+                btnRecapturar.className = activo
+                    ? "px-2 py-1 font-sans font-bold text-[11px] bg-emerald-700 hover:bg-amber-500 text-white border-l border-emerald-400/50 transition flex items-center gap-1"
+                    : "px-2 py-1 font-sans font-bold text-[11px] bg-amber-100 hover:bg-amber-500 text-amber-800 hover:text-white dark:bg-amber-900/50 dark:text-amber-200 dark:hover:bg-amber-600 dark:hover:text-white border-l border-emerald-300 dark:border-emerald-700 transition flex items-center gap-1";
+                btnRecapturar.innerHTML = '<i class="fa-solid fa-rotate-left text-[10px]"></i><span>Re-capturar</span>';
+                btnRecapturar.title = `Volver a capturar ${nombreCapturadoCompleto}`;
+                btnRecapturar.addEventListener("click", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    seleccionarSello(item, idx, true);
+                });
+                wrapper.appendChild(btnRecapturar);
+            }
 
             const btnEliminar = document.createElement("button");
             btnEliminar.type = "button";
@@ -418,7 +449,6 @@ const CapturaProcesos = (() => {
                 eliminarPdfDeGrupoHash(ctx, idx);
             });
 
-            wrapper.appendChild(btn);
             wrapper.appendChild(btnEliminar);
             cont.appendChild(wrapper);
         });
@@ -953,6 +983,7 @@ const CapturaProcesos = (() => {
         // Metadatos reales del registro de Stellum (indice_archivos_pdfs) para guardar en auditoria_sellos o archivos_muestreos
         const metaPdf = {
             sesion_id: pdf.sesion_id || ctx.loteActualId || null,
+            auditoria_id: pdf.auditoria_id || null,
             muestreo_item_id: pdf.muestreo_item_id || null,
             modo_operacion: (typeof window !== 'undefined' && window.MODO_OPERACION_CAPTURA) ? window.MODO_OPERACION_CAPTURA : 'captura',
             indice_pdf_id: pdf.indice_pdf_id || null,
@@ -1036,6 +1067,10 @@ const CapturaProcesos = (() => {
                     { ...metaPdf, nuevo_nombre: capturado, detalles: detalleValidacion },
                 );
                 ocultarCargando();
+                pdf.nombre_capturado = (respVal && respVal.archivo_nuevo) ? respVal.archivo_nuevo : capturado;
+                if (respVal && respVal.auditoria_id) {
+                    pdf.auditoria_id = respVal.auditoria_id;
+                }
                 reiniciarCaptura(ctx);
 
                 if (respVal && respVal.fuera_horario_despues_de_guardar) {
@@ -1134,6 +1169,10 @@ const CapturaProcesos = (() => {
                     .then(async (respRen) => {
                         if (respRen.ok) {
                             ocultarCargando();
+                            pdf.nombre_capturado = (respRen && respRen.archivo_nuevo) ? respRen.archivo_nuevo : nuevoNombre;
+                            if (respRen && respRen.auditoria_id) {
+                                pdf.auditoria_id = respRen.auditoria_id;
+                            }
                             if (respRen.revisar && (esAgregado || respRen.motivo_revision)) {
                                 await ctx.solicitarConfirmacion(
                                     "Enviado a Revisión",
