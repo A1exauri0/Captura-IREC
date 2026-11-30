@@ -13,7 +13,6 @@ const CapturaMuestreoApp = (function () {
         'DOCUMENTOS_PRIVADOS',
         'ACTOS_Y_CONTRATOS',
         'ADQUISICIONES_DE_GOBIERNO',
-        'AUXILIAR',
         'AUXILIAR_ACTOS_Y_CONTRATOS',
         'AUXILIAR_CREDITO_AGRICOLA',
         'AUXILIAR_DOCUMENTOS_PRIVADOS',

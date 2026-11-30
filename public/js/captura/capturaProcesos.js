@@ -196,6 +196,7 @@ const CapturaProcesos = (() => {
         indicesALlenar.forEach(idx => {
             const inputEl = document.getElementById(IDS_INPUTS_SELLOS[idx]);
             if (!inputEl) return;
+            if (idx === 5 && inputEl.readOnly) return;
             let valorCampo = '';
             if (segsActual && segsActual[idx] !== undefined) {
                 valorCampo = segsActual[idx];
@@ -966,31 +967,58 @@ const CapturaProcesos = (() => {
             delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,
         };
 
-        // Verificar si coincide exactamente con el nombre original o si solo varía por los ceros a la izquierda en el campo 3 (Libro)
+        // Verificar si coincide exactamente con el nombre original o es equivalente válido por:
+        // 1) Diferencia de ceros a la izquierda en Libro (bloque 3)
+        // 2) Tomo original 'AUXILIAR' capturado como '00' (bloque 4)
+        // 3) Fraccionamiento original 'FRACCIONAMIENTOS_Y_COLONIAS' asignado desde catálogo según Libro (bloque 6)
         let coincideConOriginal = (capturado.toLowerCase() === nombreOriginal.toLowerCase());
-        let notaCerosLibro = null;
+        const notasEquivalencia = [];
         if (!coincideConOriginal && nombreOriginal !== '') {
             const pOrig = extraerSegmentosNombreSellos(nombreOriginal);
             const pCap  = extraerSegmentosNombreSellos(capturado);
-            if (
-                pOrig && pCap &&
-                /^\d+$/.test(pOrig[2]) &&
-                /^\d+$/.test(pCap[2]) &&
-                parseInt(pOrig[2], 10) === parseInt(pCap[2], 10)
-            ) {
-                const restoIguales = pOrig.every((seg, i) => i === 2 || seg.toLowerCase() === (pCap[i] || '').toLowerCase());
-                if (restoIguales) {
+            if (pOrig && pCap && pOrig.length === 9 && pCap.length === 9) {
+                let todosEquivalentes = true;
+                for (let i = 0; i < 9; i++) {
+                    const segO = (pOrig[i] || '').trim();
+                    const segC = (pCap[i] || '').trim();
+                    if (segO.toLowerCase() === segC.toLowerCase()) {
+                        continue;
+                    }
+                    // Bloque 3 (Libro): ceros a la izquierda
+                    if (i === 2 && /^\d+$/.test(segO) && /^\d+$/.test(segC) && parseInt(segO, 10) === parseInt(segC, 10)) {
+                        notasEquivalencia.push(`Validado por diferencia de ceros (0) en el campo Libro (${segO} -> ${segC}).`);
+                        continue;
+                    }
+                    // Bloque 4 (Tomo): AUXILIAR -> 00
+                    if (i === 3 && segO.toUpperCase() === 'AUXILIAR' && segC === '00') {
+                        notasEquivalencia.push(`Validado por equivalencia en Tomo (AUXILIAR -> 00).`);
+                        continue;
+                    }
+                    // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS -> catálogo por número de Libro
+                    if (i === 5 && segO.toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS' && /^\d+$/.test(pCap[2] || '')) {
+                        const fraccEsperado = (typeof CapturaReglas !== 'undefined' && typeof CapturaReglas.detectarFraccionamientoPorLibro === 'function')
+                            ? CapturaReglas.detectarFraccionamientoPorLibro(pCap[2], pCap[0], pCap[1])
+                            : null;
+                        if (fraccEsperado && segC.toUpperCase() === fraccEsperado.toUpperCase()) {
+                            notasEquivalencia.push(`Validado por asignación automática de Fraccionamiento según Libro (${segO} -> ${segC}).`);
+                            continue;
+                        }
+                    }
+                    todosEquivalentes = false;
+                    break;
+                }
+                if (todosEquivalentes) {
                     coincideConOriginal = true;
-                    notaCerosLibro = `Validado por diferencia de ceros (0) en el campo Libro (${pOrig[2]} -> ${pCap[2]}).`;
                 }
             }
         }
+        const notaEquivalencia = notasEquivalencia.length > 0 ? notasEquivalencia.join(' ') : null;
 
-        // Caso A: Coincide con el nombre original (o solo varía por relleno de 0 en Libro)
+        // Caso A: Coincide con el nombre original (o equivale por reglas de validación automática)
         if (coincideConOriginal) {
             const rutaArchivoOriginal = pdf.ruta_origen || pdf.ruta;
-            const detalleValidacion = notaCerosLibro
-                ? notaCerosLibro
+            const detalleValidacion = notaEquivalencia
+                ? notaEquivalencia
                 : (ctx.accionEnEspera === "Renombrar"
                     ? 'Validado en segunda captura (coincide con nombre original)'
                     : 'Validado en primera captura');

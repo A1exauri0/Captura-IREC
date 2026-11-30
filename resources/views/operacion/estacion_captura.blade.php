@@ -25,6 +25,7 @@
         window.MODO_OPERACION_CAPTURA = @json($modoOperacion ?? 'captura');
         window.ES_ADMIN_CAPTURA = @json(auth()->user()?->hasAnyRole(['superadmin', 'administrador']) ?? false);
         window.REGLAS_DIGITOS_SELLOS = @json($reglasDigitosSellos ?? []);
+        window.CATALOGO_FRACCIONAMIENTOS_POR_ID = @json($catalogoFraccionamientosPorId ?? []);
     </script>
     <script src="{{ asset('js/captura/capturaReglas.js') }}?v={{ filemtime(public_path('js/captura/capturaReglas.js')) }}"></script>
     <script src="{{ asset('js/captura/capturaArchivos.js') }}?v={{ filemtime(public_path('js/captura/capturaArchivos.js')) }}"></script>
@@ -1543,6 +1544,7 @@
             });
             document.getElementById('btnToggleMenuFracc')?.addEventListener('mousedown', (e) => {
                 e.preventDefault();
+                if (campos[5]?.readOnly) return;
                 if (estadoMenu[5].abierto) {
                     cerrarMenuCatalogo(5);
                 } else {
@@ -1566,6 +1568,7 @@
 
                 // Filtrado interactivo de teclas idéntico a Form1.vb (TextBoxDinamico_KeyPress)
                 campo.addEventListener('beforeinput', (e) => {
+                    if (campo.readOnly) { e.preventDefault(); return; }
                     if (!e.data || e.inputType.startsWith('delete')) return;
                     let ch = CapturaReglas.sanitizarTexto(e.data);
                     if (ch === '') { e.preventDefault(); return; }
@@ -1623,19 +1626,19 @@
                     if (campo.value !== limpio) campo.value = limpio;
 
                     /*
-                     * TODO [DETECCIÓN AUTOMÁTICA DE FRACCIONAMIENTOS Y COLONIAS POR LIBRO]:
-                     * Cuando se llene CATALOGO_FRACCIONAMIENTO_POR_LIBRO en capturaReglas.js,
-                     * al escribir en 3. Libro (idx === 2) se detectará y autoseleccionará
-                     * automáticamente el Fraccionamiento o Colonia correspondiente en 6. Fracc. (campos[5]).
+                     * DETECCIÓN AUTOMÁTICA DE FRACCIONAMIENTOS Y COLONIAS POR LIBRO:
+                     * Cuando el nombre original del PDF trae FRACCIONAMIENTOS_Y_COLONIAS en el bloque 6,
+                     * al capturar el número de Libro (idx === 2) se asigna automáticamente el nombre del
+                     * catálogo fraccionamientos_y_colonias y el campo 6. Fracc. permanece bloqueado.
                      */
-                    if (idx === 2 && typeof CapturaReglas.detectarFraccionamientoPorLibro === 'function') {
+                    if (idx === 2 && window._fraccBloqueadoPorCatalogo && typeof CapturaReglas.detectarFraccionamientoPorLibro === 'function') {
                         const fraccAuto = CapturaReglas.detectarFraccionamientoPorLibro(
                             campo.value,
                             campos[0]?.value || '',
                             campos[1]?.value || ''
                         );
-                        if (fraccAuto && campos[5]) {
-                            campos[5].value = fraccAuto;
+                        if (campos[5]) {
+                            campos[5].value = fraccAuto || '';
                             ajustarAnchoInputDinamico(campos[5]);
                         }
                     }
@@ -1653,8 +1656,12 @@
 
                     if (((maxLen > 0 && val.length >= maxLen) || esSaltoDosDigitos) && idx < campos.length - 1) {
                         if (idx === 3 || idx === 5) cerrarMenuCatalogo(idx);
-                        campos[idx + 1].focus();
-                        campos[idx + 1].select();
+                        let siguienteIdx = idx + 1;
+                        if (siguienteIdx === 5 && campos[5]?.readOnly && campos[5].value !== '' && campos[6]) {
+                            siguienteIdx = 6;
+                        }
+                        campos[siguienteIdx].focus();
+                        campos[siguienteIdx].select();
                     }
                 });
 
@@ -1662,7 +1669,7 @@
                     isDeleting = (e.key === 'Backspace' || e.key === 'Delete');
 
                     // Manejo interactivo del menú desplegable de catálogo en Tomo (idx 3) y Fraccionamiento (idx 5)
-                    if (idx === 3 || idx === 5) {
+                    if ((idx === 3 || idx === 5) && !campo.readOnly) {
                         const est = estadoMenu[idx];
 
                         if (e.key === 'F2' || e.key === 'F4') {
@@ -1885,7 +1892,79 @@
                 }
 
                 establecerBloqueoDelegacion(mantenerDesbloqueo);
+                if (typeof window.aplicarReglaFraccionamientoOriginal === 'function') {
+                    window.aplicarReglaFraccionamientoOriginal(ctxRef);
+                }
                 construirNombreSellos();
+            };
+
+            const inputFracc = campos[5];
+            const btnToggleMenuFracc = document.getElementById('btnToggleMenuFracc');
+
+            function extraerSegmentosNombreSellosLocal(nombre) {
+                const limpio = String(nombre || '').replace(/\.pdf$/i, '').trim().replace(/-/g, '_');
+                if (!limpio) return null;
+                const partes = limpio.split('_');
+                if (partes.length === 9) return partes;
+                if (partes.length > 9) {
+                    const del = partes[0];
+                    const secc = partes[1];
+                    const libro = partes[2];
+                    const bis = partes[partes.length - 1];
+                    const inscr = partes[partes.length - 2];
+                    const anio = partes[partes.length - 3];
+                    let idxVol = 4;
+                    for (let i = 4; i <= partes.length - 5; i++) {
+                        if (/^\d{2,3}$/.test(partes[i])) {
+                            idxVol = i;
+                            break;
+                        }
+                    }
+                    const tomo = partes.slice(3, idxVol).join('_');
+                    const vol = partes[idxVol] || '00';
+                    const fracc = partes.slice(idxVol + 1, partes.length - 3).join('_');
+                    return [del, secc, libro, tomo, vol, fracc, anio, inscr, bis];
+                }
+                return null;
+            }
+
+            function establecerBloqueoFraccionamiento(bloqueado) {
+                window._fraccBloqueadoPorCatalogo = !!bloqueado;
+                if (!inputFracc) return;
+                inputFracc.readOnly = !!bloqueado;
+                if (bloqueado) {
+                    cerrarMenuCatalogo(5);
+                    inputFracc.classList.remove('bg-gray-50', 'dark:bg-gray-800', 'border-gray-300', 'dark:border-gray-600', 'focus:bg-white', 'dark:focus:bg-gray-700');
+                    inputFracc.classList.add('bg-sky-50/80', 'dark:bg-sky-950/40', 'border-sky-300', 'dark:border-sky-700', 'cursor-not-allowed');
+                    inputFracc.title = 'Fraccionamiento asignado automáticamente según el número de Libro (no modificable)';
+                    btnToggleMenuFracc?.classList.add('hidden');
+                } else {
+                    inputFracc.classList.remove('bg-sky-50/80', 'dark:bg-sky-950/40', 'border-sky-300', 'dark:border-sky-700', 'cursor-not-allowed');
+                    inputFracc.classList.add('bg-gray-50', 'dark:bg-gray-800', 'border-gray-300', 'dark:border-gray-600', 'focus:bg-white', 'dark:focus:bg-gray-700');
+                    inputFracc.title = '';
+                    btnToggleMenuFracc?.classList.remove('hidden');
+                }
+            }
+
+            window.aplicarReglaFraccionamientoOriginal = function(ctxRef) {
+                const pdf = (ctxRef && ctxRef.listaPdfs && ctxRef.indiceActual >= 0) ? ctxRef.listaPdfs[ctxRef.indiceActual] : null;
+                const nombreOrig = pdf ? (pdf.nombre || pdf.nombre_base_pdf || '') : '';
+                const segs = extraerSegmentosNombreSellosLocal(nombreOrig);
+                const esFraccYColonias = !!(segs && String(segs[5] || '').toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS');
+
+                if (ctxRef) {
+                    ctxRef.fraccionamientoBloqueadoPorCatalogo = esFraccYColonias;
+                }
+                establecerBloqueoFraccionamiento(esFraccYColonias);
+
+                if (esFraccYColonias && inputFracc) {
+                    const libroActual = (campos[2]?.value || '').trim();
+                    const fraccAuto = libroActual
+                        ? CapturaReglas.detectarFraccionamientoPorLibro(libroActual, campos[0]?.value || '', campos[1]?.value || '')
+                        : null;
+                    inputFracc.value = fraccAuto || '';
+                    ajustarAnchoInputDinamico(inputFracc);
+                }
             };
 
             inputDel?.addEventListener('input', () => {

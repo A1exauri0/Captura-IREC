@@ -17,6 +17,7 @@ use App\Models\Municipios;
 use App\Models\Localidades;
 use App\Models\AsignacionCapturaUsuario;
 use App\Models\CatalogoInconsistencia;
+use App\Models\FraccionamientoColonia;
 use App\Services\PdfCacheService;
 use App\Services\PdfService;
 use App\Services\RutaPropuestaService;
@@ -26,6 +27,67 @@ use App\Events\InconsistenciaReportadaEvent;
 
 class CapturaController extends Controller
 {
+    /**
+     * Normaliza un nombre del catálogo fraccionamientos_y_colonias para uso en nombres de archivo de Sellos:
+     * mayúsculas sin acentos (conservando Ñ), espacios y caracteres especiales convertidos a guion bajo único.
+     */
+    private function normalizarNombreFraccionamiento(string $nombre): string
+    {
+        $s = mb_strtoupper(trim($nombre), 'UTF-8');
+        $s = str_replace(
+            ['Á', 'À', 'Ä', 'Â', 'É', 'È', 'Ë', 'Ê', 'Í', 'Ì', 'Ï', 'Î', 'Ó', 'Ò', 'Ö', 'Ô', 'Ú', 'Ù', 'Ü', 'Û'],
+            ['A', 'A', 'A', 'A', 'E', 'E', 'E', 'E', 'I', 'I', 'I', 'I', 'O', 'O', 'O', 'O', 'U', 'U', 'U', 'U'],
+            $s
+        );
+        // Eliminar caracteres no permitidos en nombre de archivo (comillas, asteriscos, etc.) y convertir espacios/separadores en _
+        $s = preg_replace('/[^A-Z0-9Ñ]+/u', '_', $s);
+        $s = trim((string) $s, '_');
+        return $s;
+    }
+
+    /**
+     * Descompone un nombre de archivo de Sellos en sus 9 segmentos lógicos:
+     * [0:Del, 1:Secc, 2:Libro, 3:Tomo, 4:Vol, 5:Fracc, 6:Anio, 7:Inscr, 8:Bis]
+     * soportando guiones bajos internos en Tomo y Fraccionamiento.
+     */
+    private function extraerSegmentosNombreSellos(string $nombre): ?array
+    {
+        $limpio = preg_replace('/\.pdf$/i', '', trim($nombre));
+        $limpio = str_replace('-', '_', (string) $limpio);
+        if ($limpio === '') {
+            return null;
+        }
+        $partes = explode('_', $limpio);
+        $total = count($partes);
+        if ($total === 9) {
+            return $partes;
+        }
+        if ($total > 9) {
+            $del   = $partes[0];
+            $secc  = $partes[1];
+            $libro = $partes[2];
+            $bis   = $partes[$total - 1];
+            $inscr = $partes[$total - 2];
+            $anio  = $partes[$total - 3];
+
+            $idxVol = 4;
+            for ($i = 4; $i <= $total - 5; $i++) {
+                if (preg_match('/^\d{2,3}$/', $partes[$i])) {
+                    $idxVol = $i;
+                    break;
+                }
+            }
+
+            $tomo  = implode('_', array_slice($partes, 3, $idxVol - 3));
+            $vol   = $partes[$idxVol] ?? '00';
+            $fracc = implode('_', array_slice($partes, $idxVol + 1, ($total - 3) - ($idxVol + 1)));
+
+            return [$del, $secc, $libro, $tomo, $vol, $fracc, $anio, $inscr, $bis];
+        }
+
+        return null;
+    }
+
     private function esDispositivoMovil(Request $request): bool
     {
         $ua = (string) $request->userAgent();
@@ -224,6 +286,17 @@ class CapturaController extends Controller
 
         $reglasDigitosSellos = config('reglas_digitos_sellos', []);
 
+        $catalogoFraccionamientosPorId = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('fraccionamientos_y_colonias')) {
+            $rowsFracc = FraccionamientoColonia::orderBy('id')->get(['id', 'nombre']);
+            foreach ($rowsFracc as $rf) {
+                $norm = $this->normalizarNombreFraccionamiento((string) $rf->nombre);
+                if ($norm !== '') {
+                    $catalogoFraccionamientosPorId[(int) $rf->id] = $norm;
+                }
+            }
+        }
+
         return view('operacion.estacion_captura', compact(
             'anios',
             'delegaciones',
@@ -236,7 +309,8 @@ class CapturaController extends Controller
             'servidorTimestampMs',
             'servidorZonaHoraria',
             'modoOperacion',
-            'reglasDigitosSellos'
+            'reglasDigitosSellos',
+            'catalogoFraccionamientosPorId'
         ));
     }
 
@@ -1308,33 +1382,52 @@ class CapturaController extends Controller
         $archivoNuevoLimpio    = preg_replace('/\.pdf$/i', '', trim($archivoNuevo));
 
         // Determinar acción exacta:
-        // Si el nombre original y el nuevo solo varían por la cantidad de ceros a la izquierda en el campo 3 (Libro),
-        // se considera VALIDADO (no renombrado) y se deja constancia en observaciones/detalles.
-        $notaCerosLibro = null;
-        $esIgualPorCerosEnLibro = false;
+        // Se considera VALIDADO (no renombrado) cuando coincide exactamente o solo difiere por equivalencias válidas:
+        // 1) Diferencia de ceros a la izquierda en el campo 3 (Libro)
+        // 2) Tomo original 'AUXILIAR' capturado como '00' (campo 4)
+        // 3) Fraccionamiento original 'FRACCIONAMIENTOS_Y_COLONIAS' reemplazado automáticamente por el catálogo según Libro (campo 6)
+        $notaEquivalenciaValidado = null;
+        $esEquivalenteValidado = false;
         if (strcasecmp($archivoOriginalLimpio, $archivoNuevoLimpio) !== 0) {
-            $pOrig = explode('_', str_replace('-', '_', $archivoOriginalLimpio));
-            $pNuev = explode('_', str_replace('-', '_', $archivoNuevoLimpio));
-            if (
-                count($pOrig) === count($pNuev) &&
-                count($pOrig) >= 9 &&
-                ctype_digit($pOrig[2]) &&
-                ctype_digit($pNuev[2]) &&
-                (int) $pOrig[2] === (int) $pNuev[2]
-            ) {
-                $restoIguales = true;
-                foreach ($pOrig as $idxSeg => $valSeg) {
-                    if ($idxSeg === 2) {
+            $pOrig = $this->extraerSegmentosNombreSellos($archivoOriginalLimpio);
+            $pNuev = $this->extraerSegmentosNombreSellos($archivoNuevoLimpio);
+            if ($pOrig && $pNuev && count($pOrig) === 9 && count($pNuev) === 9) {
+                $notasEq = [];
+                $todosEquivalentes = true;
+                for ($idxSeg = 0; $idxSeg < 9; $idxSeg++) {
+                    $segO = trim((string) $pOrig[$idxSeg]);
+                    $segN = trim((string) $pNuev[$idxSeg]);
+                    if (strcasecmp($segO, $segN) === 0) {
                         continue;
                     }
-                    if (strcasecmp($valSeg, $pNuev[$idxSeg]) !== 0) {
-                        $restoIguales = false;
-                        break;
+                    // Bloque 3 (Libro): diferencia de ceros a la izquierda
+                    if ($idxSeg === 2 && ctype_digit($segO) && ctype_digit($segN) && (int) $segO === (int) $segN) {
+                        $notasEq[] = "Validado por diferencia de ceros (0) en el campo Libro ({$segO} -> {$segN}).";
+                        continue;
                     }
+                    // Bloque 4 (Tomo): AUXILIAR -> 00
+                    if ($idxSeg === 3 && strcasecmp($segO, 'AUXILIAR') === 0 && $segN === '00') {
+                        $notasEq[] = "Validado por equivalencia en Tomo (AUXILIAR -> 00).";
+                        continue;
+                    }
+                    // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS -> catálogo fraccionamientos_y_colonias según Libro
+                    if ($idxSeg === 5 && strcasecmp($segO, 'FRACCIONAMIENTOS_Y_COLONIAS') === 0 && ctype_digit((string) $pNuev[2])) {
+                        $numLibro = (int) $pNuev[2];
+                        $rowFracc = $numLibro > 0 ? FraccionamientoColonia::find($numLibro) : null;
+                        if ($rowFracc) {
+                            $fraccEsperado = $this->normalizarNombreFraccionamiento((string) $rowFracc->nombre);
+                            if ($fraccEsperado !== '' && strcasecmp($segN, $fraccEsperado) === 0) {
+                                $notasEq[] = "Validado por asignación automática de Fraccionamiento según Libro ({$segO} -> {$segN}).";
+                                continue;
+                            }
+                        }
+                    }
+                    $todosEquivalentes = false;
+                    break;
                 }
-                if ($restoIguales) {
-                    $esIgualPorCerosEnLibro = true;
-                    $notaCerosLibro = "Validado por diferencia de ceros (0) en el campo Libro ({$pOrig[2]} -> {$pNuev[2]}).";
+                if ($todosEquivalentes) {
+                    $esEquivalenteValidado = true;
+                    $notaEquivalenciaValidado = implode(' ', $notasEq);
                 }
             }
         }
@@ -1351,7 +1444,7 @@ class CapturaController extends Controller
         } elseif ($esSelloAgregado) {
             $accion = 'renombrado';
         } else {
-            $accion = (strcasecmp($archivoOriginalLimpio, $archivoNuevoLimpio) === 0 || $esIgualPorCerosEnLibro)
+            $accion = (strcasecmp($archivoOriginalLimpio, $archivoNuevoLimpio) === 0 || $esEquivalenteValidado)
                 ? 'validado'
                 : 'renombrado';
         }
@@ -1402,8 +1495,8 @@ class CapturaController extends Controller
         if ($esSelloAgregado && $detallesBase === '') {
             $detallesBase = 'Sello adicional agregado desde el mismo PDF.';
         }
-        if ($notaCerosLibro) {
-            $detallesBase = $notaCerosLibro;
+        if ($notaEquivalenciaValidado) {
+            $detallesBase = $notaEquivalenciaValidado;
         }
 
         // Verificar existencia en indice_archivos_pdfs (Stellum) para detectar colisión en entregables

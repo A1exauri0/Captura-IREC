@@ -10,7 +10,6 @@ const CapturaReglas = (() => {
         'DOCUMENTOS_PRIVADOS',
         'ACTOS_Y_CONTRATOS',
         'ADQUISICIONES_DE_GOBIERNO',
-        'AUXILIAR',
         'AUXILIAR_ACTOS_Y_CONTRATOS',
         'AUXILIAR_CREDITO_AGRICOLA',
         'AUXILIAR_DOCUMENTOS_PRIVADOS',
@@ -60,6 +59,12 @@ const CapturaReglas = (() => {
         }
         if (CATALOGO_FRACCIONAMIENTO_POR_LIBRO[lib]) {
             return CATALOGO_FRACCIONAMIENTO_POR_LIBRO[lib];
+        }
+        if (/^\d+$/.test(lib) && typeof window !== 'undefined' && window.CATALOGO_FRACCIONAMIENTOS_POR_ID) {
+            const numLibro = parseInt(lib, 10);
+            if (numLibro > 0 && window.CATALOGO_FRACCIONAMIENTOS_POR_ID[numLibro]) {
+                return window.CATALOGO_FRACCIONAMIENTOS_POR_ID[numLibro];
+            }
         }
         return null;
     }
