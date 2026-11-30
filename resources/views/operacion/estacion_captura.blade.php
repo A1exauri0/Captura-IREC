@@ -412,6 +412,12 @@
             <p id="lblProcesandoMensaje" class="text-sm text-gray-600 dark:text-gray-400 mb-2">
                 Por favor espere un momento.
             </p>
+            <div id="boxAccionVpnCargando" class="hidden mt-3 pt-3 border-t border-gray-200 dark:border-gray-700 flex justify-end">
+                <button type="button" id="btnVpnDesdeCargando"
+                    class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-network-wired"></i> Conectar directo por VPN ahora
+                </button>
+            </div>
         </div>
     </div>
 
@@ -1025,6 +1031,11 @@
         document.getElementById('btnConexionVpn')?.addEventListener('click', () => {
             if (typeof CapturaProcesos.toggleConexionDirectaVpn === 'function') {
                 CapturaProcesos.toggleConexionDirectaVpn(ctx);
+            }
+        });
+        document.getElementById('btnVpnDesdeCargando')?.addEventListener('click', () => {
+            if (typeof CapturaProcesos.toggleConexionDirectaVpn === 'function') {
+                CapturaProcesos.toggleConexionDirectaVpn(ctx, true);
             }
         });
 

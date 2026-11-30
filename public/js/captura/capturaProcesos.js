@@ -18,6 +18,7 @@ const CapturaProcesos = (() => {
         if (modal) {
             modal.classList.add('hidden');
         }
+        document.getElementById('boxAccionVpnCargando')?.classList.add('hidden');
     }
 
     function normalizarNombreBase(nombre) {
@@ -645,6 +646,14 @@ const CapturaProcesos = (() => {
         }
 
         mostrarCargando((vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto) ? "Cargando PDF vía conexión directa (VPN)..." : "Cargando PDF...");
+        const boxVpnCargando = document.getElementById('boxAccionVpnCargando');
+        if (boxVpnCargando) {
+            if (!vpnDirHandle && !vpnArchivosMapa && !vpnServidorDirecto) {
+                boxVpnCargando.classList.remove('hidden');
+            } else {
+                boxVpnCargando.classList.add('hidden');
+            }
+        }
 
         // Si el usuario activó Conexión Directa (VPN), leerlo directo desde su carpeta compartida
         // creando un Blob anónimo (sin exponer nunca el nombre del PDF); si falla o no está activo, usar Stellum.
