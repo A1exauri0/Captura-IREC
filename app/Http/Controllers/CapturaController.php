@@ -584,12 +584,24 @@ class CapturaController extends Controller
             $skipAfterIdInicial = (int) $request->session()->pull('admin_skip_after_id', 0);
             $maxPaginas = 20; // hasta 2,000 registros por ciclo sin OFFSET
 
-            $fasesBusqueda = $delFiltro
-                ? [['delegacion' => $delFiltro->nombre, 'q' => null]]
-                : [
-                    ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null], // Fase 1: Prioridad Tuxtla (usa índice compuesto)
-                    ['delegacion' => null, 'q' => null],               // Fase 2: Resto de delegaciones
-                ];
+            $fasesBusqueda = [];
+            if ($delFiltro) {
+                $claveDel = str_pad((string) ($delFiltro->clave ?? $delFiltro->id), 2, '0', STR_PAD_LEFT);
+                // Priorizar secciones CON datos (01..05) mediante el índice idx_clasif_nombre (nombre LIKE 'CC_SS_%')
+                // para evitar timeouts por escaneo de PRIMARY KEY en delegaciones como Huixtla, dejando 'CC_00_' al final.
+                foreach (['01', '02', '03', '04', '05'] as $secPref) {
+                    $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_{$secPref}_"];
+                }
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_"];
+                $fasesBusqueda[] = ['delegacion' => $delFiltro->nombre, 'q' => null];
+            } else {
+                // Fase 1: Prioridad Tuxtla (01_) con datos primero (01_01_, 01_02_, ...), luego 01_ completo, luego resto
+                foreach (['01', '02', '03', '04', '05'] as $secPref) {
+                    $fasesBusqueda[] = ['delegacion' => null, 'q' => "01_{$secPref}_"];
+                }
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => '01_'];
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => null];
+            }
 
             foreach ($fasesBusqueda as $idxFase => $fase) {
                 $afterId       = ($idxFase === 0 && is_array($skipCursorInicial)) ? (int) ($skipCursorInicial['id'] ?? 0) : (($idxFase === 0) ? $skipAfterIdInicial : 0);
@@ -603,7 +615,7 @@ class CapturaController extends Controller
                         'orden'         => 'reciente_sin_datos_al_final',
                         'after_id'      => $afterId,
                         'page'          => $paginaCursor,
-                        'limit'         => 100,
+                        'limit'         => 250,
                     ];
                     if ($afterSinDatos !== null && $afterAnio !== null) {
                         $paramsStellum['after_sin_datos'] = $afterSinDatos;
@@ -619,6 +631,10 @@ class CapturaController extends Controller
                     $respStellum = $bridge->listarIndice($paramsStellum);
 
                     if (empty($respStellum['ok'])) {
+                        // Si una subfase puntual falla o hace timeout, continuar con la siguiente fase en lugar de romper la captura
+                        if ($idxFase < count($fasesBusqueda) - 1) {
+                            break;
+                        }
                         return response()->json([
                             'ok'      => false,
                             'mensaje' => 'No se pudo consultar indice_archivos_pdfs en Stellum: ' . ($respStellum['error'] ?? ('HTTP ' . ($respStellum['status'] ?? 'error'))),
