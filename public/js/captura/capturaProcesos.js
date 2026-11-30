@@ -40,6 +40,9 @@ const CapturaProcesos = (() => {
 
         // Limpiar todos los inputs segmentados de Sellos y su preview
         document.querySelectorAll('.sello-seg').forEach(el => { el.value = ''; });
+        if (typeof window.establecerBloqueoLibro === 'function') {
+            window.establecerBloqueoLibro(false);
+        }
         const previewEl = document.getElementById('lblPreviewNombreSellos');
         if (previewEl) previewEl.textContent = '—';
 
@@ -1657,9 +1660,18 @@ const CapturaProcesos = (() => {
         if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
         const pdf = ctx.listaPdfs[ctx.indiceActual];
 
+        // Reunir todos los PDFs reales del grupo con el mismo hash (excluyendo sellos agregados sintéticos)
+        const pdfsGrupo = ctx.listaPdfs.filter(p => !p.es_sello_agregado);
+        const listaAEnviar = pdfsGrupo.length > 0 ? pdfsGrupo : [pdf];
+        const esGrupo = listaAEnviar.length > 1;
+
+        const mensajeConfirm = esGrupo
+            ? `¿Desea marcar los ${listaAEnviar.length} archivos con el mismo hash (incluyendo '${pdf.nombre}') para mover a Libros?`
+            : `¿Desea marcar el archivo '${pdf.nombre}' para mover a Libros?`;
+
         const confirmar = await ctx.solicitarConfirmacion(
             "Mover a Libros",
-            `¿Desea marcar el archivo '${pdf.nombre}' para mover a Libros?`,
+            mensajeConfirm,
             "fa-book",
             "text-indigo-500",
         );
@@ -1676,14 +1688,26 @@ const CapturaProcesos = (() => {
             hash: pdf.hash || null,
             hash_anterior: pdf.hash_anterior || pdf.hash || null,
             hash_nuevo: pdf.hash_nuevo || pdf.hash || null,
-            mismo_hash: !!(ctx.listaPdfs && ctx.listaPdfs.length > 1),
+            mismo_hash: esGrupo,
             tipo_documento: pdf.tipo || 'sellos',
             delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,
             detalles: 'Marcado para mover a Libros (solo registro en BD)',
+            archivos_grupo: listaAEnviar.map(item => ({
+                sesion_id: item.sesion_id || null,
+                indice_pdf_id: item.indice_pdf_id || null,
+                ruta_origen: item.ruta_origen || item.ruta || '',
+                archivo_original: item.nombre || '',
+                paginas: item.paginas || 1,
+                hash: item.hash || pdf.hash || null,
+                hash_anterior: item.hash_anterior || item.hash || pdf.hash || null,
+                hash_nuevo: item.hash_nuevo || item.hash || pdf.hash || null,
+                tipo_documento: item.tipo || 'sellos',
+                delegacion_id: ctx.delSeleccionada ? ctx.delSeleccionada.id : null,
+            })),
         };
 
-        mostrarCargando("Marcando para Libros...");
-        ctx.lblEstado.innerHTML = '<span class="text-indigo-600 dark:text-indigo-400 font-bold"><i class="fa-solid fa-book mr-1"></i> Marcando para Libros...</span>';
+        mostrarCargando(esGrupo ? `Marcando ${listaAEnviar.length} archivos para Libros...` : "Marcando para Libros...");
+        ctx.lblEstado.innerHTML = `<span class="text-indigo-600 dark:text-indigo-400 font-bold"><i class="fa-solid fa-book mr-1"></i> ${esGrupo ? `Marcando ${listaAEnviar.length} archivos para Libros...` : 'Marcando para Libros...'}</span>`;
 
         try {
             const resp = await CapturaArchivos.moverLibros(
@@ -1711,6 +1735,8 @@ const CapturaProcesos = (() => {
                 return;
             }
 
+            // Marcar todos los archivos del mismo hash como ya procesados para avanzar directo al siguiente PDF físico
+            ctx.listaPdfs.forEach(item => { item.capturado = true; });
             avanzarSiguiente(ctx);
         } catch (err) {
             ocultarCargando();

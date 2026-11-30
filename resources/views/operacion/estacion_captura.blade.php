@@ -1475,9 +1475,69 @@
                 5: { abierto: false, opciones: [], activo: 0 },
             };
 
+            const mapaFraccALibro = {};
+            const listaFraccCatalogoBd = [];
+            Object.entries(window.CATALOGO_FRACCIONAMIENTOS_POR_ID || {}).forEach(([idLibro, nombre]) => {
+                const nomNorm = String(nombre || '').trim().toUpperCase();
+                if (!nomNorm) return;
+                const num = parseInt(idLibro, 10);
+                if (num > 0 && !mapaFraccALibro[nomNorm]) {
+                    mapaFraccALibro[nomNorm] = String(num).padStart(2, '0');
+                }
+                if (!listaFraccCatalogoBd.includes(nomNorm)) {
+                    listaFraccCatalogoBd.push(nomNorm);
+                }
+            });
+
+            function buscarLibroPorFraccionamiento(valor) {
+                const v = String(valor || '').trim().toUpperCase().replace(/^\d+_/, '');
+                return mapaFraccALibro[v] || null;
+            }
+
+            function establecerBloqueoLibro(bloqueado) {
+                window._libroBloqueadoPorFracc = !!bloqueado;
+                const inputLibro = campos[2];
+                if (!inputLibro) return;
+                inputLibro.readOnly = !!bloqueado;
+                if (bloqueado) {
+                    inputLibro.classList.remove('bg-gray-50', 'dark:bg-gray-800', 'border-gray-300', 'dark:border-gray-600', 'focus:bg-white', 'dark:focus:bg-gray-700');
+                    inputLibro.classList.add('bg-sky-50/80', 'dark:bg-sky-950/40', 'border-sky-300', 'dark:border-sky-700', 'cursor-not-allowed');
+                    inputLibro.title = 'Número de Libro asignado automáticamente por el catálogo de Fraccionamientos (no modificable)';
+                } else {
+                    inputLibro.classList.remove('bg-sky-50/80', 'dark:bg-sky-950/40', 'border-sky-300', 'dark:border-sky-700', 'cursor-not-allowed');
+                    inputLibro.classList.add('bg-gray-50', 'dark:bg-gray-800', 'border-gray-300', 'dark:border-gray-600', 'focus:bg-white', 'dark:focus:bg-gray-700');
+                    inputLibro.title = '';
+                }
+            }
+            window.establecerBloqueoLibro = establecerBloqueoLibro;
+
+            function sincronizarLibroDesdeFraccionamiento(valorFracc) {
+                const libroAuto = buscarLibroPorFraccionamiento(valorFracc);
+                if (libroAuto && campos[2]) {
+                    campos[2].value = libroAuto;
+                    if (typeof window.ajustarAnchoInputDinamico === 'function') {
+                        window.ajustarAnchoInputDinamico(campos[2]);
+                    }
+                    // Cuando el PDF NO trae FRACCIONAMIENTOS_Y_COLONIAS en su nombre original,
+                    // bloquear el número de Libro para mantener la correspondencia del catálogo.
+                    if (!window._fraccBloqueadoPorCatalogo) {
+                        establecerBloqueoLibro(true);
+                    }
+                } else if (window._libroBloqueadoPorFracc) {
+                    establecerBloqueoLibro(false);
+                }
+            }
+
             function obtenerListaCatalogo(idx) {
                 if (idx === 3) return CapturaReglas.CATALOGO_TOMOS || [];
-                if (idx === 5) return CapturaReglas.CATALOGO_FRACCIONAMIENTO || [];
+                if (idx === 5) {
+                    const base = CapturaReglas.CATALOGO_FRACCIONAMIENTO || [];
+                    const combinada = [...base];
+                    listaFraccCatalogoBd.forEach((nom) => {
+                        if (!combinada.includes(nom)) combinada.push(nom);
+                    });
+                    return combinada;
+                }
                 return [];
             }
 
@@ -1520,6 +1580,9 @@
                 if (idx === 3 && (opcion.toUpperCase().includes('ACTOS_Y_CONTRATOS') || opcion.toUpperCase().includes('CREDITO_AGRICOLA')) && campos[1]) {
                     campos[1].value = '02';
                 }
+                if (idx === 5) {
+                    sincronizarLibroDesdeFraccionamiento(campo.value);
+                }
                 cerrarMenuCatalogo(idx);
                 construirNombreSellos();
                 campos[idx + 1]?.focus();
@@ -1553,7 +1616,11 @@
                         (activo
                             ? 'bg-sky-600 text-white'
                             : 'text-gray-800 dark:text-gray-100 hover:bg-sky-50 dark:hover:bg-gray-700');
-                    item.innerHTML = `<span>${op}</span>${activo ? '<span class="text-[10px] opacity-85 ml-2">Tab ↵</span>' : ''}`;
+                    const libroHint = idx === 5 ? buscarLibroPorFraccionamiento(op) : null;
+                    const sufijoDerecha = activo
+                        ? `<span class="text-[10px] opacity-85 ml-2 shrink-0">${libroHint ? 'L.' + libroHint + ' · ' : ''}Tab ↵</span>`
+                        : (libroHint ? `<span class="text-[10px] opacity-65 ml-2 shrink-0">L.${libroHint}</span>` : '');
+                    item.innerHTML = `<span class="truncate">${op}</span>${sufijoDerecha}`;
                     item.addEventListener('mousedown', (ev) => {
                         ev.preventDefault();
                         aplicarOpcionCatalogo(idx, op);
@@ -1722,6 +1789,10 @@
                         }
                     }
 
+                    if (idx === 5 && !campo.readOnly) {
+                        sincronizarLibroDesdeFraccionamiento(campo.value);
+                    }
+
                     ajustarAnchoInputDinamico(campo);
                     construirNombreSellos();
 
@@ -1736,6 +1807,9 @@
                     if (((maxLen > 0 && val.length >= maxLen) || esSaltoDosDigitos) && idx < campos.length - 1) {
                         if (idx === 3 || idx === 5) cerrarMenuCatalogo(idx);
                         let siguienteIdx = idx + 1;
+                        if (siguienteIdx === 2 && campos[2]?.readOnly && campos[2].value !== '' && campos[3]) {
+                            siguienteIdx = 3;
+                        }
                         if (siguienteIdx === 5 && campos[5]?.readOnly && campos[5].value !== '' && campos[6]) {
                             siguienteIdx = 6;
                         }
@@ -2056,6 +2130,8 @@
                 establecerBloqueoSeccion02(esActosOCredito);
 
                 const esFraccYColonias = !!(segs && String(segs[5] || '').toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS');
+
+                establecerBloqueoLibro(false);
 
                 if (ctxRef) {
                     ctxRef.fraccionamientoBloqueadoPorCatalogo = esFraccYColonias;
@@ -2483,8 +2559,7 @@
             });
 
             document.getElementById('btnConfirmarIncCatalogo')?.addEventListener('click', async () => {
-                const codigo = document.getElementById('selectCodigoInconsistencia')?.value || 'R01';
-                const nota = document.getElementById('txtNotaInconsistencia')?.value || '';
+                const codigo = document.getElementById('selectCodigoInconsistencia')?.value || 'P';
                 const pdfActual = (typeof ctx !== 'undefined' && ctx.listaPdfs && ctx.listaPdfs[ctx.indiceActual]) ? ctx.listaPdfs[ctx.indiceActual] : null;
                 try {
                     const resp = await fetch("{{ route('admin.captura.inconsistencia') }}", {
@@ -2504,7 +2579,7 @@
                             paginas: pdfActual?.paginas || 1,
                             hash: pdfActual?.hash || null,
                             inconsistencia_codigo: codigo,
-                            inconsistencia_comentario: nota,
+                            inconsistencia_comentario: '',
                         })
                     });
                     const data = await resp.json();
@@ -2659,7 +2734,7 @@
                     <h3 class="font-bold text-lg leading-tight">Reportar Inconsistencia</h3>
                 </div>
             </div>
-            <div class="mb-3">
+            <div class="mb-4">
                 <label class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Código y Motivo de Rechazo</label>
                 <select id="selectCodigoInconsistencia" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded">
                     @foreach(($catalogoInconsistencias ?? []) as $inc)
@@ -2667,10 +2742,6 @@
                     @endforeach
                 </select>
                 <p id="lblAccionCorrectivaInc" class="text-xs text-amber-600 dark:text-amber-400 font-semibold mt-1.5"></p>
-            </div>
-            <div class="mb-4">
-                <label class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Observaciones adicionales (opcional)</label>
-                <textarea id="txtNotaInconsistencia" rows="2" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded" placeholder="Detalle adicional para el supervisor..."></textarea>
             </div>
             <div class="flex justify-end gap-2">
                 <button type="button" id="btnCancelarIncCatalogo" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 rounded font-semibold text-sm">Cancelar</button>

@@ -271,18 +271,25 @@ class CapturaController extends Controller
             ->orderBy('codigo')
             ->get(['codigo', 'motivo_rechazo', 'accion_correctiva']);
 
-        // Si en algún servidor aún no se ha ejecutado el seeder, sembrar el catálogo base R01-R09 automáticamente
+        // Si en algún servidor aún no se ha ejecutado el seeder, sembrar el catálogo base automáticamente
         if ($catalogoInconsistencias->isEmpty()) {
             $baseInc = [
-                ['codigo' => 'R01', 'motivo_rechazo' => 'Imagen ilegible o borrosa',           'accion_correctiva' => 'Reescanear documento'],
-                ['codigo' => 'R02', 'motivo_rechazo' => 'Página faltante',                     'accion_correctiva' => 'Completar escaneo'],
-                ['codigo' => 'R03', 'motivo_rechazo' => 'Página duplicada',                    'accion_correctiva' => 'Eliminar página duplicada'],
-                ['codigo' => 'R04', 'motivo_rechazo' => 'Página invertida o rotada',           'accion_correctiva' => 'Rotar página correctamente'],
-                ['codigo' => 'R05', 'motivo_rechazo' => 'Documento incompleto o recortado',    'accion_correctiva' => 'Reescanear completo'],
-                ['codigo' => 'R06', 'motivo_rechazo' => 'Archivo dañado o corrupto',           'accion_correctiva' => 'Regenerar PDF'],
-                ['codigo' => 'R07', 'motivo_rechazo' => 'Sello sin datos legibles',            'accion_correctiva' => 'Verificar libro físico'],
-                ['codigo' => 'R08', 'motivo_rechazo' => 'No corresponde a la delegación/lote', 'accion_correctiva' => 'Reubicar expediente'],
-                ['codigo' => 'R09', 'motivo_rechazo' => 'Otra inconsistencia',                 'accion_correctiva' => 'Revisar con supervisor'],
+                ['codigo' => 'P',  'motivo_rechazo' => 'POST-IT',                                               'accion_correctiva' => 'Retirar post-it y reescanear'],
+                ['codigo' => 'HE', 'motivo_rechazo' => 'HOJA ENCIMADA',                                         'accion_correctiva' => 'Separar hojas y reescanear'],
+                ['codigo' => 'SC', 'motivo_rechazo' => 'SIN CARÁTULAS',                                         'accion_correctiva' => 'Localizar carátulas y completar escaneo'],
+                ['codigo' => 'SA', 'motivo_rechazo' => 'SIN ANEXOS',                                            'accion_correctiva' => 'Localizar anexos faltantes y completar'],
+                ['codigo' => 'NL', 'motivo_rechazo' => 'NO LEGIBLES',                                           'accion_correctiva' => 'Solicitar reescaneo legible'],
+                ['codigo' => 'HD', 'motivo_rechazo' => 'HOJAS DOBLADAS',                                        'accion_correctiva' => 'Desdoblar hojas y reescanear'],
+                ['codigo' => 'AD', 'motivo_rechazo' => 'ARCHIVO DAÑADO',                                        'accion_correctiva' => 'Regenerar archivo PDF'],
+                ['codigo' => 'SD', 'motivo_rechazo' => 'SIN DÚPLEX',                                            'accion_correctiva' => 'Reescanear en modo dúplex'],
+                ['codigo' => 'SF', 'motivo_rechazo' => 'SIN FIRMA',                                             'accion_correctiva' => 'Verificar firma en libro físico'],
+                ['codigo' => 'AC', 'motivo_rechazo' => 'ANEXO NO COINCIDE',                                     'accion_correctiva' => 'Verificar y corregir anexo correspondiente'],
+                ['codigo' => 'EE', 'motivo_rechazo' => 'ERROR DE ESCANEO (IMÁGENES DE LADO CON BORDES NEGROS)', 'accion_correctiva' => 'Reescanear y recortar bordes correctamente'],
+                ['codigo' => 'NC', 'motivo_rechazo' => 'NO COINCIDEN ANEXO CON REGISTRO',                       'accion_correctiva' => 'Cotejar anexo contra registro original'],
+                ['codigo' => 'RI', 'motivo_rechazo' => 'REGISTRO INCOMPLETO',                                   'accion_correctiva' => 'Completar escaneo del registro'],
+                ['codigo' => 'II', 'motivo_rechazo' => 'IMPOSIBLE INDEXAR',                                     'accion_correctiva' => 'Revisar con supervisor para indexación'],
+                ['codigo' => 'RS', 'motivo_rechazo' => 'REQUIERE SEPARADO',                                     'accion_correctiva' => 'Separar documentos en archivos individuales'],
+                ['codigo' => 'SS', 'motivo_rechazo' => 'SIN SELLO',                                             'accion_correctiva' => 'Verificar sello en libro físico'],
             ];
             foreach ($baseInc as $rowInc) {
                 CatalogoInconsistencia::firstOrCreate(
@@ -1940,7 +1947,112 @@ class CapturaController extends Controller
 
     public function moverLibros(Request $request)
     {
-        return $this->registrarAccionSoloBd($request, 'mover_libros');
+        $archivosGrupo = $request->input('archivos_grupo');
+        $items = [];
+        $vistos = [];
+
+        if (is_array($archivosGrupo) && count($archivosGrupo) > 0) {
+            foreach ($archivosGrupo as $ag) {
+                if (!is_array($ag)) {
+                    continue;
+                }
+                $clave = ($ag['indice_pdf_id'] ?? '') . '|' . ($ag['sesion_id'] ?? '') . '|' . ($ag['archivo_original'] ?? '');
+                if (isset($vistos[$clave])) {
+                    continue;
+                }
+                $vistos[$clave] = true;
+                $items[] = $ag;
+            }
+        }
+
+        // Respaldo: si hay otras sesiones en_captura del mismo usuario con el mismo hash_pdf, incluirlas también
+        $hashPdf = trim((string) ($request->input('hash_nuevo') ?: $request->input('hash') ?: $request->input('hash_anterior') ?: ''));
+        $usuario = Auth::user();
+        if ($hashPdf !== '' && $usuario) {
+            $sesionesMismoHash = ArchivoSesion::where('user_id', $usuario->id)
+                ->where('estado', 'en_captura')
+                ->where('hash_pdf', $hashPdf)
+                ->get();
+            foreach ($sesionesMismoHash as $ses) {
+                $clave = ($ses->indice_pdf_id ?? '') . '|' . $ses->id . '|' . ($ses->archivo_original ?? '');
+                $yaEnLista = false;
+                foreach ($items as $it) {
+                    if ((!empty($it['indice_pdf_id']) && (int) $it['indice_pdf_id'] === (int) $ses->indice_pdf_id)
+                        || (!empty($it['sesion_id']) && (int) $it['sesion_id'] === (int) $ses->id)) {
+                        $yaEnLista = true;
+                        break;
+                    }
+                }
+                if (!$yaEnLista && !isset($vistos[$clave])) {
+                    $vistos[$clave] = true;
+                    $items[] = [
+                        'sesion_id'        => $ses->id,
+                        'indice_pdf_id'    => $ses->indice_pdf_id,
+                        'ruta_origen'      => $ses->ruta_origen ?? '',
+                        'archivo_original' => $ses->archivo_original ?? '',
+                        'paginas'          => $ses->paginas ?: 1,
+                        'hash'             => $ses->hash_pdf ?: $hashPdf,
+                        'hash_anterior'    => $ses->hash_anterior ?: $hashPdf,
+                        'hash_nuevo'       => $ses->hash_nuevo ?: $hashPdf,
+                        'tipo_documento'   => $ses->tipo_documento ?: ($request->input('tipo_documento') ?: 'sellos'),
+                        'delegacion_id'    => $ses->delegacion_id ?: $request->input('delegacion_id'),
+                    ];
+                }
+            }
+        }
+
+        if (count($items) <= 1) {
+            return $this->registrarAccionSoloBd($request, 'mover_libros');
+        }
+
+        $ultimaResp = null;
+        $auditoriaIds = [];
+        $fueraHorario = false;
+        $avisoHorario = null;
+
+        foreach ($items as $item) {
+            $payload = array_merge($request->except('archivos_grupo'), [
+                'sesion_id'        => $item['sesion_id'] ?? null,
+                'indice_pdf_id'    => $item['indice_pdf_id'] ?? null,
+                'ruta_origen'      => $item['ruta_origen'] ?? $request->input('ruta_origen', ''),
+                'ruta_archivo'     => $item['ruta_origen'] ?? $request->input('ruta_archivo', ''),
+                'archivo_original' => $item['archivo_original'] ?? '',
+                'paginas'          => $item['paginas'] ?? $request->input('paginas', 1),
+                'hash'             => $item['hash'] ?? $hashPdf,
+                'hash_anterior'    => $item['hash_anterior'] ?? $hashPdf,
+                'hash_nuevo'       => $item['hash_nuevo'] ?? $hashPdf,
+                'tipo_documento'   => $item['tipo_documento'] ?? $request->input('tipo_documento', 'sellos'),
+                'delegacion_id'    => $item['delegacion_id'] ?? $request->input('delegacion_id'),
+                'mismo_hash'       => true,
+            ]);
+
+            $subRequest = Request::create($request->getRequestUri(), 'POST', $payload);
+            $subRequest->setUserResolver($request->getUserResolver());
+            $resp = $this->registrarAccionSoloBd($subRequest, 'mover_libros');
+            $data = $resp->getData(true);
+            $ultimaResp = $data;
+
+            if (empty($data['ok'])) {
+                return $resp;
+            }
+            if (!empty($data['auditoria_id'])) {
+                $auditoriaIds[] = $data['auditoria_id'];
+            }
+            if (!empty($data['fuera_horario_despues_de_guardar'])) {
+                $fueraHorario = true;
+                $avisoHorario = $data['aviso_horario'] ?? $avisoHorario;
+            }
+        }
+
+        $totalEnviados = count($auditoriaIds);
+        return response()->json(array_merge($ultimaResp ?? [], [
+            'ok'                               => true,
+            'total_enviados_libros'            => $totalEnviados,
+            'auditoria_ids'                    => $auditoriaIds,
+            'fuera_horario_despues_de_guardar' => $fueraHorario,
+            'aviso_horario'                    => $avisoHorario,
+            'mensaje'                          => "Se marcaron {$totalEnviados} archivos con el mismo hash para mover a Libros.",
+        ]));
     }
 
     public function eliminar(Request $request)

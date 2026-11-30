@@ -251,22 +251,68 @@ $(document).ready(function() {
         });
     }
 
+    const PERSONAL_IREC_AUTORIZACION = [
+        'Jonatan Christopher Soriano Arévalo',
+        'Isaac Eduardo Jiménez Gómez',
+        'Rosa Ileana Constantino Durán',
+        'Pedro Barragán Gordillo',
+    ];
+
     $(document).on('click', '.btn-resolver-peticion', function() {
         const id = $(this).data('id');
         const decision = $(this).data('decision');
         const capturista = $(this).data('capturista');
 
-        Swal.fire({
-            title: decision === 'autorizada' ? `¿Autorizar petición #${id}?` : `¿Rechazar petición #${id}?`,
-            text: `Capturista: ${capturista}`,
-            input: 'text',
-            inputPlaceholder: 'Comentario u observación opcional...',
-            icon: decision === 'autorizada' ? 'question' : 'warning',
-            showCancelButton: true,
-            confirmButtonColor: decision === 'autorizada' ? '#10b981' : '#ef4444',
-            confirmButtonText: decision === 'autorizada' ? 'Sí, Autorizar Ahora' : 'Sí, Rechazar',
-            cancelButtonText: 'Cancelar'
-        }).then((result) => {
+        const esAutorizar = decision === 'autorizada';
+        const opcionesHtml = PERSONAL_IREC_AUTORIZACION
+            .map(nombre => `<option value="${nombre}">${nombre} (Editor)</option>`)
+            .join('');
+
+        const swalConfig = esAutorizar
+            ? {
+                title: `¿Autorizar petición #${id}?`,
+                html: `
+                    <p class="text-sm text-muted mb-3">Capturista: <strong>${capturista}</strong></p>
+                    <div class="text-left mb-3">
+                        <label for="swalAutorizoIrec" class="small font-weight-bold d-block mb-1">Personal del IREC que autorizó:</label>
+                        <select id="swalAutorizoIrec" class="form-control form-control-sm">
+                            <option value="">-- Seleccione quién autorizó --</option>
+                            ${opcionesHtml}
+                        </select>
+                    </div>
+                    <div class="text-left">
+                        <label for="swalComentarioAuth" class="small font-weight-bold d-block mb-1">Observación adicional (opcional):</label>
+                        <input type="text" id="swalComentarioAuth" class="form-control form-control-sm" placeholder="Comentario u observación opcional...">
+                    </div>
+                `,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#10b981',
+                confirmButtonText: 'Sí, Autorizar Ahora',
+                cancelButtonText: 'Cancelar',
+                preConfirm: () => {
+                    const autorizo = (document.getElementById('swalAutorizoIrec')?.value || '').trim();
+                    const nota = (document.getElementById('swalComentarioAuth')?.value || '').trim();
+                    if (!autorizo) {
+                        Swal.showValidationMessage('Seleccione el personal del IREC que autorizó.');
+                        return false;
+                    }
+                    return nota ? `Autorizó: ${autorizo} | ${nota}` : `Autorizó: ${autorizo}`;
+                }
+            }
+            : {
+                title: `¿Rechazar petición #${id}?`,
+                text: `Capturista: ${capturista}`,
+                input: 'text',
+                inputPlaceholder: 'Comentario u observación opcional...',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#ef4444',
+                confirmButtonText: 'Sí, Rechazar',
+                cancelButtonText: 'Cancelar'
+            };
+
+        Swal.fire(swalConfig).then((result) => {
             if (result.isConfirmed) {
                 const baseResolverUrl = "{{ url('/admin/autorizaciones') }}";
                 $.ajax({
