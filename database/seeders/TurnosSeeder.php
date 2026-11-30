@@ -13,10 +13,10 @@ class TurnosSeeder extends Seeder
             [
                 'nombre'           => 'Matutino',
                 'hora_entrada'     => '06:00:00',
-                'hora_salida'      => '12:00:00',
+                'hora_salida'      => '14:00:00',
                 'cruza_medianoche' => false,
                 'color_hex'        => '#10b981',
-                'descripcion'      => 'Turno matutino estándar (06:00 a 12:00)',
+                'descripcion'      => 'Turno matutino estándar (06:00 a 14:00)',
                 'estatus'          => true,
             ],
             [
