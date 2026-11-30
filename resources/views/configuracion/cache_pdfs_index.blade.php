@@ -7,6 +7,11 @@
 
 @section('crud_acciones')
     <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+        <button type="button" id="btnToggleAutoRefresh" class="btn btn-success btn-sm font-weight-bold" title="Activar o pausar actualización automática cada 5 segundos">
+            <i class="fa-solid fa-circle fa-beat-fade mr-1" style="font-size: 8px;"></i>
+            <span id="lblAutoRefresh">En vivo (5s)</span>
+        </button>
+        <span id="lblUltimaAct" class="text-xs text-muted font-monospace mr-1">—</span>
         <button type="button" id="btnRefrescarEstado" class="btn btn-outline-secondary btn-sm">
             <i class="fa-solid fa-rotate mr-1"></i> Actualizar
         </button>
@@ -235,6 +240,10 @@
     let ultimosProximos = [];
     let cancelandoBatch = false;
     let ejecutandoBatch = false;
+    let cargandoEstado = false;
+    let autoRefreshActivo = true;
+    let timerAutoRefresh = null;
+    const INTERVALO_REFRESH_MS = 5000;
 
     function mostrarAlerta(tipo, mensaje) {
         const el = document.getElementById('alertaCache');
@@ -250,15 +259,19 @@
         }[m]));
     }
 
-    async function cargarEstado() {
+    async function cargarEstado(silencioso = false) {
+        if (cargandoEstado) return;
+        cargandoEstado = true;
+
         const limite = document.getElementById('selectLimiteCola')?.value || 60;
         const btnRef = document.getElementById('btnRefrescarEstado');
-        if (btnRef) btnRef.disabled = true;
+        if (btnRef && !silencioso) btnRef.disabled = true;
 
         try {
-            const resp = await fetch(`${urlEstado}?limite=${encodeURIComponent(limite)}`, {
+            const resp = await fetch(`${urlEstado}?limite=${encodeURIComponent(limite)}&_t=${Date.now()}`, {
                 headers: { 'Accept': 'application/json' },
-                credentials: 'same-origin'
+                credentials: 'same-origin',
+                cache: 'no-store'
             });
             const data = await resp.json();
             if (!data.ok) throw new Error(data.mensaje || 'No se pudo obtener el estado del caché.');
@@ -295,10 +308,39 @@
             renderTablaCola(ultimosProximos);
             renderTablaDisco(data.en_disco || []);
             aplicarFiltroTablas();
+
+            const lblUlt = document.getElementById('lblUltimaAct');
+            if (lblUlt) {
+                lblUlt.textContent = new Date().toLocaleTimeString('es-MX', { hour12: false });
+            }
         } catch (err) {
-            mostrarAlerta('danger', `<i class="fa-solid fa-circle-exclamation mr-1"></i> Error al consultar estado: ${escapeHtml(err.message)}`);
+            if (!silencioso) {
+                mostrarAlerta('danger', `<i class="fa-solid fa-circle-exclamation mr-1"></i> Error al consultar estado: ${escapeHtml(err.message)}`);
+            }
         } finally {
+            cargandoEstado = false;
             if (btnRef) btnRef.disabled = false;
+        }
+    }
+
+    function iniciarAutoRefresh() {
+        if (timerAutoRefresh) clearInterval(timerAutoRefresh);
+        timerAutoRefresh = setInterval(() => {
+            if (!autoRefreshActivo || document.hidden) return;
+            cargarEstado(true);
+        }, INTERVALO_REFRESH_MS);
+    }
+
+    function actualizarBotonAutoRefresh() {
+        const btn = document.getElementById('btnToggleAutoRefresh');
+        const lbl = document.getElementById('lblAutoRefresh');
+        if (!btn || !lbl) return;
+        if (autoRefreshActivo) {
+            btn.className = 'btn btn-success btn-sm font-weight-bold';
+            btn.innerHTML = '<i class="fa-solid fa-circle fa-beat-fade mr-1" style="font-size: 8px;"></i><span id="lblAutoRefresh">En vivo (5s)</span>';
+        } else {
+            btn.className = 'btn btn-outline-secondary btn-sm font-weight-bold';
+            btn.innerHTML = '<i class="fa-solid fa-pause mr-1"></i><span id="lblAutoRefresh">Pausado</span>';
         }
     }
 
@@ -496,8 +538,16 @@
         eliminar: eliminarUno
     };
 
-    document.getElementById('btnRefrescarEstado')?.addEventListener('click', cargarEstado);
-    document.getElementById('selectLimiteCola')?.addEventListener('change', cargarEstado);
+    document.getElementById('btnRefrescarEstado')?.addEventListener('click', () => cargarEstado(false));
+    document.getElementById('btnToggleAutoRefresh')?.addEventListener('click', () => {
+        autoRefreshActivo = !autoRefreshActivo;
+        actualizarBotonAutoRefresh();
+        if (autoRefreshActivo) cargarEstado(true);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && autoRefreshActivo) cargarEstado(true);
+    });
+    document.getElementById('selectLimiteCola')?.addEventListener('change', () => cargarEstado(false));
     document.getElementById('filtroTablaCache')?.addEventListener('input', aplicarFiltroTablas);
     document.getElementById('btnPrecargarFaltantes')?.addEventListener('click', precargarFaltantesCola);
     document.getElementById('btnDetenerPrecarga')?.addEventListener('click', () => { cancelandoBatch = true; });
@@ -533,7 +583,8 @@
         }
     });
 
-    cargarEstado();
+    cargarEstado(false);
+    iniciarAutoRefresh();
 })();
 </script>
 @endsection
