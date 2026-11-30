@@ -528,11 +528,19 @@ const CapturaProcesos = (() => {
             let blobUrl = null;
             try {
                 const primerPdf = resp.archivos[0];
-                const url = CapturaArchivos.urlVerPdf(dirId, primerPdf.ruta);
-                const rBlob = await fetch(url, { credentials: 'same-origin' });
-                if (rBlob.ok) {
-                    const blob = await rBlob.blob();
-                    blobUrl = URL.createObjectURL(blob);
+                if (vpnDirHandle && primerPdf.ruta_origen) {
+                    const blobVpn = await leerPdfDesdeCarpetaVpn(primerPdf.ruta_origen);
+                    if (blobVpn) {
+                        blobUrl = URL.createObjectURL(blobVpn);
+                    }
+                }
+                if (!blobUrl) {
+                    const url = CapturaArchivos.urlVerPdf(dirId, primerPdf.ruta);
+                    const rBlob = await fetch(url, { credentials: 'same-origin' });
+                    if (rBlob.ok) {
+                        const blob = await rBlob.blob();
+                        blobUrl = URL.createObjectURL(blob);
+                    }
                 }
             } catch (eBlob) {
                 console.warn("No se pudo pre-descargar el Blob del 2.º PDF en segundo plano:", eBlob);
@@ -636,17 +644,36 @@ const CapturaProcesos = (() => {
             return;
         }
 
-        mostrarCargando("Cargando PDF...");
+        mostrarCargando((vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto) ? "Cargando PDF vía conexión directa (VPN)..." : "Cargando PDF...");
 
-        // Descargar el PDF una sola vez como Blob y mostrarlo en el iframe (evita doble descarga de archivos grandes)
-        fetch(url, { credentials: 'same-origin' })
-            .then(async response => {
-                if (!response.ok) {
-                    const txt = await response.text().catch(() => '');
-                    throw new Error(`HTTP ${response.status}: ${txt || 'El archivo no se encuentra o no es accesible.'}`);
+        // Si el usuario activó Conexión Directa (VPN), leerlo directo desde su carpeta compartida
+        // creando un Blob anónimo (sin exponer nunca el nombre del PDF); si falla o no está activo, usar Stellum.
+        const obtenerBlobPdf = async () => {
+            if ((vpnDirHandle || vpnArchivosMapa) && pdf.ruta_origen) {
+                const blobVpn = await leerPdfDesdeCarpetaVpn(pdf.ruta_origen);
+                if (blobVpn) {
+                    console.log('🔌 [Conexión PDF] Conectado a: VPN Directo (Carpeta de red / PC)');
+                    return blobVpn;
                 }
-                return response.blob();
-            })
+            }
+            const response = await fetch(url, { credentials: 'same-origin' });
+            if (!response.ok) {
+                const txt = await response.text().catch(() => '');
+                throw new Error(`HTTP ${response.status}: ${txt || 'El archivo no se encuentra o no es accesible.'}`);
+            }
+            const origenHeader = response.headers.get('X-Pdf-Origen') || 'stellum-remoto';
+            const etiquetaOrigen = origenHeader === 'vpn-servidor'
+                ? 'VPN Directo (Servidor)'
+                : (origenHeader === 'stellum-cache-ssd' ? 'Stellum (Caché SSD)' : 'Stellum (Servidor remoto)');
+            console.log(`🔌 [Conexión PDF] Conectado a: ${etiquetaOrigen}`);
+            if (origenHeader === 'vpn-servidor' && !vpnServidorDirecto) {
+                vpnServidorDirecto = true;
+                actualizarUiEstadoVpn();
+            }
+            return await response.blob();
+        };
+
+        obtenerBlobPdf()
             .then(blob => {
                 const visor = document.getElementById("pdfViewer");
                 if (visor.dataset.blobUrl) {
@@ -678,10 +705,24 @@ const CapturaProcesos = (() => {
                 ocultarCargando();
                 console.error(" No se pudo cargar el PDF:", err);
 
-                // Mostrar modal de confirmación si no se detecta el archivo
+                // Si no está conectado por VPN directo, sugerir activar la conexión directa al servidor vía VPN
+                if (!vpnDirHandle && !vpnArchivosMapa && !vpnServidorDirecto) {
+                    const conectarDirecto = await ctx.solicitarConfirmacion(
+                        "No se pudo ver el PDF con Stellum",
+                        "No se pudo cargar el documento desde Stellum. ¿Deseas activar la conexión directa por VPN?",
+                        "fa-network-wired",
+                        "text-sky-500"
+                    );
+                    if (conectarDirecto) {
+                        toggleConexionDirectaVpn(ctx, true);
+                        return;
+                    }
+                }
+
+                // Mostrar modal de confirmación si el usuario prefirió no usar VPN o sigue sin encontrarse
                 const pasarSiguiente = await ctx.solicitarConfirmacion(
                     "Archivo no encontrado",
-                    `No se pudo leer o encontrar el documento actual (${err.message}). ¿Desea pasar al siguiente?`,
+                    "No se pudo leer o encontrar el documento actual. ¿Desea pasar al siguiente?",
                     "fa-triangle-exclamation",
                     "text-red-500"
                 );
@@ -1728,6 +1769,239 @@ const CapturaProcesos = (() => {
         }
     }
 
+    // =========================================================================
+    // CONEXIÓN DIRECTA AL SERVIDOR POR VPN (Servidor + showDirectoryPicker + webkitdirectory)
+    // Stellum sigue asignando qué PDF mostrar; se conecta directo sin mostrar
+    // modales con la dirección del servidor ni los nombres de los PDFs.
+    // =========================================================================
+    let vpnDirHandle = null;
+    let vpnArchivosMapa = null; // Fallback universal (<input webkitdirectory>) para navegadores sin showDirectoryPicker
+    let vpnServidorDirecto = false;
+    let vpnInputFallbackVinculado = false;
+    let vpnCtxActivo = null;
+
+    function actualizarUiEstadoVpn() {
+        const btnTop = document.getElementById('btnConexionVpn');
+        const lblTop = document.getElementById('lblBtnConexionVpn');
+        const conectado = !!(vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto);
+
+        if (conectado) {
+            if (btnTop) {
+                btnTop.className = 'ml-1 px-2.5 py-0.5 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400 font-extrabold rounded text-[11px] shadow-sm flex items-center gap-1 transition';
+            }
+            if (lblTop) lblTop.textContent = 'VPN Directo ✓';
+        } else {
+            if (btnTop) {
+                btnTop.className = 'ml-1 px-2.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/40 font-bold rounded text-[11px] shadow-sm flex items-center gap-1 transition';
+            }
+            if (lblTop) lblTop.textContent = 'VPN Directo';
+        }
+    }
+
+    async function obtenerSubdirectorioInsensible(dirHandle, nombreBuscado) {
+        try {
+            return await dirHandle.getDirectoryHandle(nombreBuscado);
+        } catch (e) {
+            const target = nombreBuscado.toLowerCase();
+            for await (const [name, handle] of dirHandle.entries()) {
+                if (handle.kind === 'directory' && name.toLowerCase() === target) {
+                    return handle;
+                }
+            }
+            return null;
+        }
+    }
+
+    async function obtenerArchivoInsensible(dirHandle, nombreArchivo) {
+        try {
+            return await dirHandle.getFileHandle(nombreArchivo);
+        } catch (e) {
+            const target = nombreArchivo.toLowerCase();
+            for await (const [name, handle] of dirHandle.entries()) {
+                if (handle.kind === 'file' && name.toLowerCase() === target) {
+                    return handle;
+                }
+            }
+            return null;
+        }
+    }
+
+    async function recorrerRutaEnHandle(rootHandle, segmentos) {
+        if (!rootHandle || !Array.isArray(segmentos) || segmentos.length === 0) return null;
+        let actual = rootHandle;
+        for (let i = 0; i < segmentos.length - 1; i++) {
+            actual = await obtenerSubdirectorioInsensible(actual, segmentos[i]);
+            if (!actual) return null;
+        }
+        const archivoHandle = await obtenerArchivoInsensible(actual, segmentos[segmentos.length - 1]);
+        if (!archivoHandle) return null;
+        const file = await archivoHandle.getFile();
+        return new Blob([file], { type: 'application/pdf' });
+    }
+
+    async function leerPdfDesdeCarpetaVpn(rutaOrigen) {
+        if ((!vpnDirHandle && !vpnArchivosMapa) || !rutaOrigen) return null;
+        try {
+            const partes = String(rutaOrigen)
+                .replace(/\//g, '\\')
+                .split('\\')
+                .map(s => s.trim())
+                .filter(Boolean);
+
+            if (partes.length < 2) return null;
+
+            // Modo 1: File System Access API (showDirectoryPicker)
+            if (vpnDirHandle) {
+                const nombreRaiz = String(vpnDirHandle.name || '').trim().toLowerCase();
+                const intentos = [];
+
+                if (nombreRaiz !== '') {
+                    const idxMatch = partes.findIndex(p => p.toLowerCase() === nombreRaiz);
+                    if (idxMatch !== -1 && idxMatch < partes.length - 1) {
+                        intentos.push(partes.slice(idxMatch + 1));
+                    }
+                }
+                if (/^\d{1,3}(\.\d{1,3}){3}$/.test(partes[0]) && partes.length > 2) {
+                    intentos.push(partes.slice(2));
+                }
+                if (partes.length > 3) {
+                    intentos.push(partes.slice(3));
+                }
+
+                for (const segs of intentos) {
+                    const blob = await recorrerRutaEnHandle(vpnDirHandle, segs);
+                    if (blob && blob.size > 100) {
+                        return blob;
+                    }
+                }
+            }
+
+            // Modo 2: Fallback universal (<input webkitdirectory>)
+            if (vpnArchivosMapa && vpnArchivosMapa.size > 0) {
+                const nomArchivo = partes[partes.length - 1].toLowerCase();
+                const carpetaPadre = partes[partes.length - 2].toLowerCase();
+                const claveExacta = `${carpetaPadre}/${nomArchivo}`;
+                const fileMatch = vpnArchivosMapa.get(claveExacta) || vpnArchivosMapa.get(nomArchivo) || null;
+                if (fileMatch) {
+                    return new Blob([fileMatch], { type: 'application/pdf' });
+                }
+            }
+        } catch (err) {
+            console.warn('🔌 [Conexión PDF] No se pudo leer por VPN local, usando Stellum como respaldo.');
+        }
+        return null;
+    }
+
+    function vincularInputFallbackVpn() {
+        if (vpnInputFallbackVinculado) return;
+        vpnInputFallbackVinculado = true;
+        const inputEl = document.getElementById('inputCarpetaVpnFallback');
+        if (!inputEl) return;
+
+        inputEl.addEventListener('change', () => {
+            const files = inputEl.files;
+            if (!files || files.length === 0) return;
+
+            const mapa = new Map();
+            for (let i = 0; i < files.length; i++) {
+                const f = files[i];
+                const rel = String(f.webkitRelativePath || f.name).replace(/\\/g, '/').toLowerCase();
+                const segs = rel.split('/').filter(Boolean);
+                const nom = segs[segs.length - 1];
+                if (!nom || !nom.endsWith('.pdf')) continue;
+                mapa.set(nom, f);
+                if (segs.length >= 2) {
+                    mapa.set(`${segs[segs.length - 2]}/${nom}`, f);
+                }
+            }
+
+            vpnArchivosMapa = mapa;
+            vpnDirHandle = null;
+            actualizarUiEstadoVpn();
+            console.log(`🔌 [Conexión PDF] Conectado a: VPN Directo (Carpeta seleccionada, ${files.length} archivos indexados)`);
+
+            if (vpnCtxActivo) {
+                if (vpnCtxActivo.lblEstado) {
+                    vpnCtxActivo.lblEstado.innerHTML = '<span class="text-emerald-600 dark:text-emerald-400 font-bold">Conexión directa (VPN) activada ✓</span>';
+                }
+                if (vpnCtxActivo.listaPdfs && vpnCtxActivo.listaPdfs.length > 0) {
+                    cargarPdfActual(vpnCtxActivo);
+                }
+            }
+            inputEl.value = '';
+        });
+    }
+
+    async function toggleConexionDirectaVpn(ctx, forzarConectar = false) {
+        vpnCtxActivo = ctx;
+        vincularInputFallbackVpn();
+
+        // Si ya está conectado y el usuario hizo clic manual en el botón, desconectar y volver a Stellum
+        if (!forzarConectar && (vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto)) {
+            vpnDirHandle = null;
+            vpnArchivosMapa = null;
+            vpnServidorDirecto = false;
+            actualizarUiEstadoVpn();
+            console.log('🔌 [Conexión PDF] Conectado a: Stellum (Conexión directa VPN desactivada)');
+            if (ctx.lblEstado) {
+                ctx.lblEstado.innerHTML = '<span class="text-sky-600 dark:text-sky-400 font-bold">Usando Stellum (estándar).</span>';
+            }
+            return;
+        }
+
+        // 1. Verificar primero si el propio servidor ya tiene acceso directo a la ruta VPN (sin abrir nada al usuario)
+        const pdfActual = (ctx.listaPdfs && ctx.indiceActual >= 0) ? ctx.listaPdfs[ctx.indiceActual] : null;
+        if (pdfActual && ctx.dirSeleccionado && pdfActual.ruta) {
+            try {
+                const urlCheck = CapturaArchivos.urlVerPdf(ctx.dirSeleccionado.id, pdfActual.ruta) + '&verificar_vpn=1';
+                const rChk = await fetch(urlCheck, { credentials: 'same-origin' });
+                if (rChk.ok) {
+                    const dataChk = await rChk.json();
+                    if (dataChk && dataChk.vpn_directo) {
+                        vpnServidorDirecto = true;
+                        actualizarUiEstadoVpn();
+                        console.log('🔌 [Conexión PDF] Conectado a: VPN Directo (Servidor)');
+                        if (ctx.lblEstado) {
+                            ctx.lblEstado.innerHTML = '<span class="text-emerald-600 dark:text-emerald-400 font-bold">Conexión directa al servidor (VPN) activa ✓</span>';
+                        }
+                        cargarPdfActual(ctx);
+                        return;
+                    }
+                }
+            } catch (eChk) {
+                // Continuar con selector directo del navegador
+            }
+        }
+
+        // 2. Si el navegador soporta File System Access API (Chrome/Edge HTTPS o localhost), abrir selector directo sin modal
+        if (typeof window.showDirectoryPicker === 'function') {
+            try {
+                const handle = await window.showDirectoryPicker({ mode: 'read' });
+                if (!handle) return;
+                vpnDirHandle = handle;
+                vpnArchivosMapa = null;
+                actualizarUiEstadoVpn();
+                console.log('🔌 [Conexión PDF] Conectado a: VPN Directo (Carpeta de red / PC)');
+                if (ctx.lblEstado) {
+                    ctx.lblEstado.innerHTML = '<span class="text-emerald-600 dark:text-emerald-400 font-bold">Conexión directa (VPN) activada ✓</span>';
+                }
+                if (ctx.listaPdfs && ctx.listaPdfs.length > 0) {
+                    cargarPdfActual(ctx);
+                }
+                return;
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                // Si falla por contexto no seguro u otra restricción, caer al fallback universal
+            }
+        }
+
+        // 3. Fallback universal compatible con TODOS los navegadores (HTTP, HTTPS, Firefox, Chrome, Edge)
+        const inputEl = document.getElementById('inputCarpetaVpnFallback');
+        if (inputEl) {
+            inputEl.click();
+        }
+    }
+
     // API pública
     return {
         reiniciarCaptura,
@@ -1744,6 +2018,7 @@ const CapturaProcesos = (() => {
         moverLibros,
         posponerPdf,
         rotarPagina,
+        toggleConexionDirectaVpn,
         cerrarSesion,
     };
 })();

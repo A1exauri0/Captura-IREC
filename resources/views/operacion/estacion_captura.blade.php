@@ -129,6 +129,13 @@
                         class="ml-1 px-2.5 py-0.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
                         <i class="fa-solid fa-rotate"></i> Rotar página
                     </button>
+
+                    <button id="btnConexionVpn" type="button"
+                        title="Activar o desactivar conexión directa por VPN"
+                        class="ml-1 px-2.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/40 font-bold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
+                        <i class="fa-solid fa-network-wired"></i> <span id="lblBtnConexionVpn">VPN Directo</span>
+                    </button>
+                    <input type="file" id="inputCarpetaVpnFallback" webkitdirectory directory multiple class="hidden">
                 </div>
 
                 <!-- Reloj grande del Servidor (arriba a la derecha) -->
@@ -1015,6 +1022,11 @@
             window.location.reload();
         });
         document.getElementById('btnCerrarSesion')?.addEventListener('click', () => CapturaProcesos.cerrarSesion(ctx));
+        document.getElementById('btnConexionVpn')?.addEventListener('click', () => {
+            if (typeof CapturaProcesos.toggleConexionDirectaVpn === 'function') {
+                CapturaProcesos.toggleConexionDirectaVpn(ctx);
+            }
+        });
 
         // Botones exclusivos de Administrador / Superadmin (Siguiente PDF y Buscar grupo por mismo Hash)
         async function ejecutarAccionAdminPdf(url, mensajeCarga) {

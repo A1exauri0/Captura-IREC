@@ -1321,6 +1321,48 @@ class CapturaController extends Controller
         if (str_starts_with($ruta, 'stellum:')) {
             $indiceId = (int) substr($ruta, 8);
             if ($indiceId > 0) {
+                $headers = [
+                    'Content-Type'                  => 'application/pdf',
+                    'Content-Disposition'           => 'inline; filename="documento_' . $indiceId . '.pdf"',
+                    'Cache-Control'                 => 'private, max-age=300',
+                    'Access-Control-Expose-Headers' => 'X-Pdf-Origen',
+                ];
+
+                // 0. Si este servidor tiene acceso directo por VPN/red (UNC Windows o montaje Linux VPN_PDF_ROOT) a ruta_origen, servirlo directo
+                $rutaOrigenLocal = ArchivoSesion::where('indice_pdf_id', $indiceId)
+                    ->whereNotNull('ruta_origen')
+                    ->latest('id')
+                    ->value('ruta_origen');
+
+                $rutaDirectaEncontrada = null;
+                if ($rutaOrigenLocal && !str_starts_with((string) $rutaOrigenLocal, 'stellum:')) {
+                    if (@is_file($rutaOrigenLocal) && @is_readable($rutaOrigenLocal)) {
+                        $rutaDirectaEncontrada = $rutaOrigenLocal;
+                    } else {
+                        $vpnRoot = rtrim((string) env('VPN_PDF_ROOT', ''), '/\\');
+                        if ($vpnRoot !== '') {
+                            $rel = preg_replace('#^\\\\\\\\[^\\\\]+\\\\[^\\\\]+\\\\?#', '', (string) $rutaOrigenLocal);
+                            $candidataMount = $vpnRoot . DIRECTORY_SEPARATOR . str_replace(['\\', '/'], DIRECTORY_SEPARATOR, ltrim((string) $rel, '\\/'));
+                            if (@is_file($candidataMount) && @is_readable($candidataMount)) {
+                                $rutaDirectaEncontrada = $candidataMount;
+                            }
+                        }
+                    }
+                }
+
+                // Modo de verificación silenciosa desde frontend para saber si el servidor ya tiene acceso directo VPN
+                if ($request->boolean('verificar_vpn')) {
+                    return response()->json([
+                        'ok'          => true,
+                        'vpn_directo' => $rutaDirectaEncontrada !== null,
+                    ]);
+                }
+
+                if ($rutaDirectaEncontrada !== null) {
+                    $headers['X-Pdf-Origen'] = 'vpn-servidor';
+                    return response()->file($rutaDirectaEncontrada, $headers);
+                }
+
                 $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
                 @set_time_limit($timeout + 30);
 
@@ -1338,11 +1380,7 @@ class CapturaController extends Controller
                     abort(502, 'No se pudo obtener el PDF desde Stellum.');
                 }
 
-                $headers = [
-                    'Content-Type'        => 'application/pdf',
-                    'Content-Disposition' => 'inline; filename="documento_' . $indiceId . '.pdf"',
-                    'Cache-Control'       => 'private, max-age=300',
-                ];
+                $headers['X-Pdf-Origen'] = !empty($res['cached']) ? 'stellum-cache-ssd' : 'stellum-remoto';
 
                 if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
                     $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
