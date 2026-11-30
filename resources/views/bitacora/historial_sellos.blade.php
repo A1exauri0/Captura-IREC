@@ -125,6 +125,19 @@
                         </div>
 
                         <div class="col-sm-6 col-md-2 mb-2">
+                            <label for="accionSelect" class="form-label">Acción:</label>
+                            <select id="accionSelect" name="accion" class="form-control">
+                                <option value="" {{ empty($accionFiltro) ? 'selected' : '' }}>Todas</option>
+                                <option value="renombrado" {{ ($accionFiltro ?? '') == 'renombrado' ? 'selected' : '' }}>Renombrado</option>
+                                <option value="validado" {{ ($accionFiltro ?? '') == 'validado' ? 'selected' : '' }}>Validado</option>
+                                <option value="duplicado" {{ ($accionFiltro ?? '') == 'duplicado' ? 'selected' : '' }}>Duplicado</option>
+                                <option value="inconsistencia" {{ ($accionFiltro ?? '') == 'inconsistencia' ? 'selected' : '' }}>Inconsistencia</option>
+                                <option value="rotacion" {{ ($accionFiltro ?? '') == 'rotacion' ? 'selected' : '' }}>Rotación de Páginas</option>
+                                <option value="eliminado" {{ ($accionFiltro ?? '') == 'eliminado' ? 'selected' : '' }}>Eliminado</option>
+                            </select>
+                        </div>
+
+                        <div class="col-sm-6 col-md-2 mb-2">
                             <label for="usuarioSelect" class="form-label">Usuario:</label>
                             <select id="usuarioSelect" name="usuarioSelect" class="form-control">
                                 <option value="" {{ $userId == '' ? 'selected' : '' }}>Todos los usuarios</option>
@@ -240,7 +253,7 @@
                                                 </span>
                                             </span>
                                             <span style="color: #64748b; font-size: 0.9rem;">
-                                                <strong>{{ $cant }}</strong> renombrados
+                                                <strong>{{ $cant }}</strong> registros
                                                 <i class="mdi mdi-chevron-down ml-2"></i>
                                             </span>
                                         </button>
@@ -279,8 +292,19 @@
                                                                     $accionLower = strtolower($reg->Accion);
                                                                     $badgeBg = '#f1f5f9'; // Gris suave por defecto
                                                                     $badgeColor = '#475569';
+                                                                    $accionTexto = ucwords(strtolower($reg->Accion));
                                                                     
-                                                                    if (strpos($accionLower, 'renombrar') !== false || strpos($accionLower, 'renombrado') !== false || strpos($accionLower, 'renombre') !== false) {
+                                                                    if (strpos($accionLower, 'eliminad') !== false || strpos($accionLower, 'eliminar') !== false) {
+                                                                        $badgeBg = '#ffe4e6'; // Rosa/Rojo pastel
+                                                                        $badgeColor = '#be123c'; // Rojo oscuro
+                                                                    } elseif (strpos($accionLower, 'inconsistencia') !== false) {
+                                                                        $badgeBg = '#fef9c3'; // Amarillo pastel
+                                                                        $badgeColor = '#a16207'; // Amarillo oscuro
+                                                                    } elseif (strpos($accionLower, 'rotar') !== false || strpos($accionLower, 'rotac') !== false) {
+                                                                        $badgeBg = '#ede9fe'; // Violeta pastel
+                                                                        $badgeColor = '#7c3aed'; // Violeta
+                                                                        $accionTexto = 'Rotación de Páginas';
+                                                                    } elseif (strpos($accionLower, 'renombrar') !== false || strpos($accionLower, 'renombrado') !== false || strpos($accionLower, 'renombre') !== false) {
                                                                         $badgeBg = '#ffedd5'; // Naranja pastel
                                                                         $badgeColor = '#ea580c'; // Naranja
                                                                     } elseif (strpos($accionLower, 'validado') !== false || strpos($accionLower, 'validar') !== false || strpos($accionLower, 'valida') !== false) {
@@ -290,10 +314,16 @@
                                                                         $badgeBg = '#e0f2fe'; // Celeste pastel
                                                                         $badgeColor = '#0369a1'; // Celeste
                                                                     }
+                                                                    $estadoRotPdf = !empty($reg->IndicePdfId) ? ($rotacionesPorPdfId[(int) $reg->IndicePdfId] ?? null) : null;
                                                                 @endphp
                                                                 <span class="badge text-xs p-1" style="font-weight: 600; background-color: {{ $badgeBg }}; color: {{ $badgeColor }};">
-                                                                    {{ ucwords(strtolower($reg->Accion)) }}
+                                                                    {{ $accionTexto }}
                                                                 </span>
+                                                                @if($estadoRotPdf)
+                                                                    <span class="badge text-xs p-1 mt-1 d-inline-block" style="font-weight: 600; background-color: #ede9fe; color: #6d28d9;">
+                                                                        Rotación: {{ $estadoRotPdf }}
+                                                                    </span>
+                                                                @endif
                                                             </td>
                                                             <td class="py-3 px-3 text-center" style="width: 8%;">
                                                                 @if(!empty($reg->Ruta) || !empty($reg->IndicePdfId))
@@ -415,6 +445,7 @@
             const fechaInicioInput = document.getElementById('fechaInicio');
             const fechaFinInput = document.getElementById('fechaFin');
             const tipoSelloInput = document.getElementById('tipoSello');
+            const accionSelectInput = document.getElementById('accionSelect');
             const usuarioSelectInput = document.getElementById('usuarioSelect');
             const buscadorInput = document.getElementById('buscadorInput');
 
@@ -422,11 +453,12 @@
                 const inicio = fechaInicioInput ? fechaInicioInput.value : '';
                 const fin = fechaFinInput ? fechaFinInput.value : '';
                 const tipo_sello = tipoSelloInput ? tipoSelloInput.value : '';
+                const accion = accionSelectInput ? accionSelectInput.value : '';
                 const user_id = usuarioSelectInput ? usuarioSelectInput.value : '';
                 const search = buscadorInput ? buscadorInput.value.trim() : '';
                 const ver_admin = new URLSearchParams(window.location.search).get('ver_admin') || '';
                 
-                let url = `{{ route("admin.analytics_sellos.reportes.detalles_renombre") }}?inicio=${inicio}&fin=${fin}&tipo_sello=${tipo_sello}&user_id=${user_id}&search=${encodeURIComponent(search)}`;
+                let url = `{{ route("admin.analytics_sellos.reportes.detalles_renombre") }}?inicio=${inicio}&fin=${fin}&tipo_sello=${tipo_sello}&accion=${encodeURIComponent(accion)}&user_id=${user_id}&search=${encodeURIComponent(search)}`;
                 if (ver_admin) {
                     url += `&ver_admin=${ver_admin}`;
                 }
@@ -461,6 +493,7 @@
             if (fechaInicioInput) fechaInicioInput.addEventListener('change', aplicarFiltros);
             if (fechaFinInput) fechaFinInput.addEventListener('change', aplicarFiltros);
             if (tipoSelloInput) tipoSelloInput.addEventListener('change', aplicarFiltros);
+            if (accionSelectInput) accionSelectInput.addEventListener('change', aplicarFiltros);
             if (usuarioSelectInput) usuarioSelectInput.addEventListener('change', aplicarFiltros);
 
             if (buscadorInput) {

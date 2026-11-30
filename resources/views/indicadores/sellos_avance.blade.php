@@ -344,7 +344,10 @@
                 const lower = String(accion || '').toLowerCase();
                 if (lower.includes('valid')) return '#10b981';
                 if (lower.includes('renombr')) return '#0284c7';
-                if (lower.includes('inconsistencia') || lower.includes('recorte') || lower.includes('eliminar') || lower.includes('eliminado')) return '#ef4444';
+                if (lower.includes('inconsistencia')) return '#eab308';
+                if (lower.includes('rotac') || lower.includes('rotar')) return '#8b5cf6';
+                if (lower.includes('elimin')) return '#e11d48';
+                if (lower.includes('recorte')) return '#f59e0b';
                 return '#64748b';
             }
 
@@ -721,13 +724,17 @@
                 const mapArchivos = {
                     'Validado': 0,
                     'Renombrar': 0,
-                    'Recorte Hojas': 0
+                    'Inconsistencias': 0,
+                    'Rotación de Páginas': 0,
+                    'Eliminados': 0
                 };
 
                 const mapImagenes = {
                     'Validado': 0,
                     'Renombrar': 0,
-                    'Recorte Hojas': 0
+                    'Inconsistencias': 0,
+                    'Rotación de Páginas': 0,
+                    'Eliminados': 0
                 };
 
                 accionesGlobal.forEach(x => {
@@ -737,8 +744,12 @@
                         nombre = 'Validado';
                     } else if (lower.includes('renombr')) {
                         nombre = 'Renombrar';
-                    } else if (lower.includes('recorte') || lower.includes('inconsistencia')) {
-                        nombre = 'Recorte Hojas';
+                    } else if (lower.includes('inconsistencia')) {
+                        nombre = 'Inconsistencias';
+                    } else if (lower.includes('rotac') || lower.includes('rotar')) {
+                        nombre = 'Rotación de Páginas';
+                    } else if (lower.includes('elimin')) {
+                        nombre = 'Eliminados';
                     }
                     if (nombre in mapArchivos) {
                         mapArchivos[nombre] += x.total || 0;
@@ -759,7 +770,7 @@
                     const isValidado = accionName === 'Validado';
 
                     const cardHtml = `
-                        <div class="col-12 col-sm-4 px-1 mb-3">
+                        <div class="col-12 col-sm-6 col-md-4 col-lg px-1 mb-3">
                             <div class="card border-0 shadow-sm h-100" style="border-radius: 12px; background: linear-gradient(135deg, #ffffff, #f9fafb); border-left: 4px solid ${color} !important;">
                                 <div class="card-body p-3 d-flex flex-column justify-content-center">
                                     <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.75rem; color: #6b7280; font-weight: 600; margin-bottom: 0.25rem;" title="${accionName} (PDFs)">${accionName} (PDFs)</p>
@@ -813,7 +824,7 @@
                     const color = getColorByAction(accionName);
 
                     const cardHtml = `
-                        <div class="col-12 col-sm-4 px-1 mb-3">
+                        <div class="col-12 col-sm-6 col-md-4 col-lg px-1 mb-3">
                             <div class="card border-0 shadow-sm h-100" style="border-radius: 12px; background: linear-gradient(135deg, #ffffff, #f9fafb); border-left: 4px solid ${color} !important;">
                                 <div class="card-body p-3 d-flex flex-column justify-content-center">
                                     <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.75rem; color: #6b7280; font-weight: 600; margin-bottom: 0.25rem;" title="${accionName} (Imágenes)">${accionName} (Imágenes)</p>

@@ -169,39 +169,46 @@
                     <div class="card-body">
                         <!-- Contadores en fila -->
                         <div class="row text-center mb-3">
-                            <div class="col-md-2 col-sm-4 mb-2">
+                            <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
                                     style="background-color: #E2EFDA; border-color: #c3e6cb; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblValidados">Validados: 0</span>
                                 </div>
                             </div>
-                            <div class="col-md-2 col-sm-4 mb-2">
+                            <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
                                     style="background-color: #C0EBFF; border-color: #b8daff; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblDuplicados">Duplicados: 0</span>
                                 </div>
                             </div>
-                            <div class="col-md-2 col-sm-4 mb-2">
+                            <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
                                     style="background-color: #DEB887; border-color: #ffeeba; color: #000 !important; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblRenombrados">Renombrados:
                                         0</span>
                                 </div>
                             </div>
-                            <div class="col-md-2 col-sm-4 mb-2">
+                            <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
                                     style="background-color: #FADBD8; border-color: #f5c6cb; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblEliminados">Eliminados: 0</span>
                                 </div>
                             </div>
-                            <div class="col-md-2 col-sm-4 mb-2">
+                            <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
                                     style="background-color: #FFFFC0; border-color: #ffe082; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark"
                                         id="lblInconsistencias">Inconsistencias: 0</span>
                                 </div>
                             </div>
-                            <div class="col-md-2 col-sm-4 mb-2">
+                            <div class="col-6 col-sm-4 col-lg mb-2">
+                                <div class="p-1 rounded border"
+                                    style="background-color: #EDE9FE; border-color: #ddd6fe; font-size: 0.8rem;">
+                                    <span class="d-block font-weight-bold text-dark"
+                                        id="lblRotaciones">Rotaciones: 0</span>
+                                </div>
+                            </div>
+                            <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
                                     style="background-color: #E2E3E5; border-color: #d6d8db; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblTotalProcesados">Total Proc:
@@ -221,7 +228,6 @@
                                     <option value="Matutino">Matutino</option>
                                     <option value="Vespertino">Vespertino</option>
                                     <!-- <option value="Mixto">Mixto</option> -->
-                                    <option value="Nocturno">Nocturno</option>
                                 </select>
                             </div>
                         </div>
@@ -368,7 +374,10 @@
                 const lower = String(accion || '').toLowerCase();
                 if (lower.includes('valid')) return '#10b981';
                 if (lower.includes('renombr')) return '#0284c7';
-                if (lower.includes('inconsistencia') || lower.includes('recorte') || lower.includes('eliminar') || lower.includes('eliminado')) return '#ef4444';
+                if (lower.includes('inconsistencia')) return '#eab308';
+                if (lower.includes('rotac') || lower.includes('rotar')) return '#8b5cf6';
+                if (lower.includes('elimin')) return '#e11d48';
+                if (lower.includes('recorte')) return '#f59e0b';
                 return '#64748b';
             }
 
@@ -379,10 +388,8 @@
                 const cards = [
                     { key: 'Matutino', metric: 'PDFs capturados', field: 'archivos', color: 'rgb(245, 158, 11)' },
                     { key: 'Vespertino', metric: 'PDFs capturados', field: 'archivos', color: 'rgb(14, 165, 233)' },
-                    { key: 'Nocturno', metric: 'PDFs capturados', field: 'archivos', color: 'rgb(139, 92, 246)' },
                     { key: 'Matutino', metric: 'Imágenes trabajadas', field: 'imagenes', color: 'rgb(245, 158, 11)' },
                     { key: 'Vespertino', metric: 'Imágenes trabajadas', field: 'imagenes', color: 'rgb(14, 165, 233)' },
-                    { key: 'Nocturno', metric: 'Imágenes trabajadas', field: 'imagenes', color: 'rgb(139, 92, 246)' },
                 ];
 
                 const obtenerTurno = (nombre) => dataTurnos.find(item => (item.turno || '').toLowerCase() === nombre.toLowerCase()) || { archivos: 0, imagenes: 0 };
@@ -390,7 +397,7 @@
                 container.innerHTML = cards.map(card => {
                     const data = obtenerTurno(card.key);
                     return `
-                            <div class="col-12 col-sm-4 col-md-4 px-2 mb-3">
+                            <div class="col-12 col-sm-6 col-md-6 px-2 mb-3">
                                 <div class="card border-0 shadow-sm h-100" style="border-radius: 12px; background: linear-gradient(135deg, #ffffff, #f9fafb); border-left: 4px solid ${card.color} !important;">
                                     <div class="card-body p-3 d-flex flex-column justify-content-center">
                                         <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.75rem; color: #6b7280; font-weight: 600; margin-bottom: 0.25rem;">${card.key} - ${card.metric}</p>
@@ -642,6 +649,7 @@
                 let renombrados = 0;
                 let eliminados = 0;
                 let inconsistencias = 0;
+                let rotaciones = 0;
 
                 tablaResumen.forEach(row => {
                     // Colores de fila idénticos al Excel:
@@ -676,11 +684,12 @@
 
                         // Sumar a contadores globales
                         const lowerAcc = acc.toLowerCase();
-                        if (lowerAcc.includes('validado')) validados += cant;
-                        else if (lowerAcc.includes('duplicar') || lowerAcc.includes('duplicado')) duplicados += cant;
-                        else if (lowerAcc.includes('renombrar') || lowerAcc.includes('renombrado')) renombrados += cant;
-                        else if (lowerAcc.includes('eliminar') || lowerAcc.includes('eliminado')) eliminados += cant;
+                        if (lowerAcc.includes('valid')) validados += cant;
+                        else if (lowerAcc.includes('duplic')) duplicados += cant;
+                        else if (lowerAcc.includes('renombr')) renombrados += cant;
+                        else if (lowerAcc.includes('elimin')) eliminados += cant;
                         else if (lowerAcc.includes('inconsistencia')) inconsistencias += cant;
+                        else if (lowerAcc.includes('rotac') || lowerAcc.includes('rotar')) rotaciones += cant;
                     });
 
                     const totalSellos = row.TotalSellos !== undefined ? row.TotalSellos : (row.TotalArchivos || 0);
@@ -703,7 +712,8 @@
                 document.getElementById('lblRenombrados').textContent = `Renombrados: ${renombrados}`;
                 document.getElementById('lblEliminados').textContent = `Eliminados: ${eliminados}`;
                 document.getElementById('lblInconsistencias').textContent = `Inconsistencias: ${inconsistencias}`;
-                document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + duplicados}`;
+                document.getElementById('lblRotaciones').textContent = `Rotaciones: ${rotaciones}`;
+                document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + duplicados + renombrados}`;
 
                 // Inicializar DataTable
                 dataTableInstance = $('#tablaAuditoria').DataTable({

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ArchivoSesion;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardAvanceController extends Controller
 {
@@ -43,20 +44,39 @@ class DashboardAvanceController extends Controller
                 COUNT(*) as total_trabajados,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) IN ('renombrado', 'renombrar') THEN 1 ELSE 0 END) as renombrados,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
-                SUM(CASE WHEN LOWER(COALESCE(accion, '')) = 'inconsistencia' THEN 1 ELSE 0 END) as inconsistencias,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%inconsistencia%' THEN 1 ELSE 0 END) as inconsistencias,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%rotar%' OR LOWER(COALESCE(accion, '')) LIKE '%rotac%' THEN 1 ELSE 0 END) as rotaciones_auditoria,
                 SUM(CASE WHEN estado_aplicacion = 'aplicado' THEN 1 ELSE 0 END) as aplicados_stellum,
                 SUM(COALESCE(paginas, 0)) as paginas_trabajadas,
                 AVG(NULLIF(tiempo_captura, 0)) as promedio_segundos
             ")
             ->first();
 
-        $totalTrabajados   = (int) ($resumen->total_trabajados ?? 0);
-        $renombrados       = (int) ($resumen->renombrados ?? 0);
-        $validados         = (int) ($resumen->validados ?? 0);
-        $inconsistencias   = (int) ($resumen->inconsistencias ?? 0);
-        $aplicadosStellum  = (int) ($resumen->aplicados_stellum ?? 0);
-        $paginasTrabajadas = (int) ($resumen->paginas_trabajadas ?? 0);
-        $promedioSegundos  = $resumen->promedio_segundos ? round((float) $resumen->promedio_segundos, 1) : 0;
+        $totalTrabajados     = (int) ($resumen->total_trabajados ?? 0);
+        $renombrados         = (int) ($resumen->renombrados ?? 0);
+        $validados           = (int) ($resumen->validados ?? 0);
+        $inconsistencias     = (int) ($resumen->inconsistencias ?? 0);
+        $eliminados          = (int) ($resumen->eliminados ?? 0);
+        $rotacionesAuditoria = (int) ($resumen->rotaciones_auditoria ?? 0);
+        $aplicadosStellum    = (int) ($resumen->aplicados_stellum ?? 0);
+        $paginasTrabajadas   = (int) ($resumen->paginas_trabajadas ?? 0);
+        $promedioSegundos    = $resumen->promedio_segundos ? round((float) $resumen->promedio_segundos, 1) : 0;
+
+        $tieneTablaRotaciones = Schema::hasTable('solicitudes_rotacion');
+        $rotacionesPendientes = 0;
+        $rotacionesAplicadas  = 0;
+        if ($tieneTablaRotaciones) {
+            $resRot = DB::table('solicitudes_rotacion')
+                ->selectRaw("
+                    SUM(CASE WHEN estado = 'pendiente' THEN 1 ELSE 0 END) as pendientes,
+                    SUM(CASE WHEN estado = 'aplicada' THEN 1 ELSE 0 END) as aplicadas
+                ")
+                ->first();
+            $rotacionesPendientes = (int) ($resRot->pendientes ?? 0);
+            $rotacionesAplicadas  = (int) ($resRot->aplicadas ?? 0);
+        }
+        $rotacionesTotal = $rotacionesPendientes + $rotacionesAplicadas + $rotacionesAuditoria;
 
         $faltantes         = max(0, $metaEntregables - $totalTrabajados);
         $porcentajeAvance  = $metaEntregables > 0 ? round(($totalTrabajados / $metaEntregables) * 100, 3) : 0;
@@ -81,7 +101,9 @@ class DashboardAvanceController extends Controller
                 COUNT(*) as total,
                 SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('renombrado', 'renombrar') THEN 1 ELSE 0 END) as renombrados,
                 SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
-                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) = 'inconsistencia' THEN 1 ELSE 0 END) as inconsistencias,
+                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%inconsistencia%' THEN 1 ELSE 0 END) as inconsistencias,
+                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(a.accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados,
+                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%rotar%' OR LOWER(COALESCE(a.accion, '')) LIKE '%rotac%' THEN 1 ELSE 0 END) as rotaciones,
                 SUM(COALESCE(a.paginas, 0)) as paginas
             ")
             ->groupBy('del_nombre')
@@ -91,19 +113,37 @@ class DashboardAvanceController extends Controller
         foreach ($trabajadosPorDel as $row) {
             $clave = self::normalizarNombre((string) $row->del_nombre);
             if (!isset($mapaDel[$clave])) {
-                $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'paginas' => 0];
+                $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'paginas' => 0];
             }
             $mapaDel[$clave]['total']           += (int) $row->total;
             $mapaDel[$clave]['renombrados']     += (int) $row->renombrados;
             $mapaDel[$clave]['validados']       += (int) $row->validados;
             $mapaDel[$clave]['inconsistencias'] += (int) $row->inconsistencias;
+            $mapaDel[$clave]['rotaciones']      += (int) $row->rotaciones;
+            $mapaDel[$clave]['eliminados']      += (int) $row->eliminados;
             $mapaDel[$clave]['paginas']         += (int) $row->paginas;
+        }
+
+        if ($tieneTablaRotaciones) {
+            $rotPorDel = DB::table('solicitudes_rotacion as sr')
+                ->leftJoin('delegaciones as d', 'd.id', '=', 'sr.delegacion_id')
+                ->where('sr.estado', '!=', 'rechazada')
+                ->selectRaw("COALESCE(d.nombre, 'SIN DELEGACION') as del_nombre, COUNT(*) as total")
+                ->groupBy('del_nombre')
+                ->get();
+            foreach ($rotPorDel as $row) {
+                $clave = self::normalizarNombre((string) $row->del_nombre);
+                if (!isset($mapaDel[$clave])) {
+                    $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'paginas' => 0];
+                }
+                $mapaDel[$clave]['rotaciones'] += (int) $row->total;
+            }
         }
 
         $delegacionesAvance = [];
         foreach ($metasDel as $m) {
             $clave = self::normalizarNombre($m['nombre']);
-            $est = $mapaDel[$clave] ?? ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'paginas' => 0];
+            $est = $mapaDel[$clave] ?? ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'paginas' => 0];
             $meta = (int) $m['meta'];
             $trab = $est['total'];
             $falt = max(0, $meta - $trab);
@@ -117,6 +157,8 @@ class DashboardAvanceController extends Controller
                 'renombrados'     => $est['renombrados'],
                 'validados'       => $est['validados'],
                 'inconsistencias' => $est['inconsistencias'],
+                'rotaciones'      => $est['rotaciones'],
+                'eliminados'      => $est['eliminados'],
                 'paginas_avance'  => $est['paginas'],
                 'faltantes'       => $falt,
                 'porcentaje'      => $pct,
@@ -131,22 +173,38 @@ class DashboardAvanceController extends Controller
                 DATE(fecha_hora) as dia,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) IN ('renombrado', 'renombrar') THEN 1 ELSE 0 END) as renombrados,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
-                SUM(CASE WHEN LOWER(COALESCE(accion, '')) = 'inconsistencia' THEN 1 ELSE 0 END) as inconsistencias
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%inconsistencia%' THEN 1 ELSE 0 END) as inconsistencias,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%rotar%' OR LOWER(COALESCE(accion, '')) LIKE '%rotac%' THEN 1 ELSE 0 END) as rotaciones,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados
             ")
             ->groupBy('dia')
             ->orderBy('dia')
             ->get()
             ->keyBy('dia');
 
+        $rotPorDiaRaw = collect();
+        if ($tieneTablaRotaciones) {
+            $rotPorDiaRaw = DB::table('solicitudes_rotacion')
+                ->where('created_at', '>=', $desde14)
+                ->where('estado', '!=', 'rechazada')
+                ->selectRaw("DATE(created_at) as dia, COUNT(*) as total")
+                ->groupBy('dia')
+                ->get()
+                ->keyBy('dia');
+        }
+
         $tendenciaDias = [];
         for ($i = 13; $i >= 0; $i--) {
             $fecha = now()->subDays($i)->format('Y-m-d');
             $r = $porDiaRaw->get($fecha);
+            $rr = $rotPorDiaRaw->get($fecha);
             $tendenciaDias[] = [
                 'dia'             => now()->subDays($i)->format('d/m'),
                 'renombrados'     => (int) ($r->renombrados ?? 0),
                 'validados'       => (int) ($r->validados ?? 0),
                 'inconsistencias' => (int) ($r->inconsistencias ?? 0),
+                'rotaciones'      => (int) ($r->rotaciones ?? 0) + (int) ($rr->total ?? 0),
+                'eliminados'      => (int) ($r->eliminados ?? 0),
             ];
         }
 
@@ -175,6 +233,10 @@ class DashboardAvanceController extends Controller
             'renombrados',
             'validados',
             'inconsistencias',
+            'eliminados',
+            'rotacionesTotal',
+            'rotacionesPendientes',
+            'rotacionesAplicadas',
             'aplicadosStellum',
             'paginasTrabajadas',
             'promedioSegundos',

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use App\Models\User;
 use App\Models\Delegaciones;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -637,10 +638,14 @@ class AuditoriaSellosController extends Controller
                 stripos($accion, 'recorte') === false
             );
 
-            // Agrupar variantes de eliminación y recortes bajo una sola categoría
+            // Normalizar categorías de acciones (manteniendo Inconsistencia, Rotación de Páginas y Eliminado separados)
             if (stripos($accion, 'eliminad') !== false || stripos($accion, 'eliminar') !== false) {
                 $accion = 'Eliminado';
-            } elseif (stripos($accion, 'recorte') !== false || stripos($accion, 'inconsistencia') !== false) {
+            } elseif (stripos($accion, 'inconsistencia') !== false) {
+                $accion = 'Inconsistencia';
+            } elseif (stripos($accion, 'rotar') !== false || stripos($accion, 'rotac') !== false) {
+                $accion = 'Rotación de Páginas';
+            } elseif (stripos($accion, 'recorte') !== false) {
                 $accion = 'Recorte Hojas';
             }
 
@@ -767,6 +772,80 @@ class AuditoriaSellosController extends Controller
             }
             $conteoPorDelegacion[$delegacion]['archivos']++;
             $conteoPorDelegacion[$delegacion]['imagenes'] += $paginas;
+        }
+
+        // Integrar solicitudes_rotacion en las métricas de "Rotación de Páginas"
+        if (Schema::hasTable('solicitudes_rotacion')) {
+            $queryRot = DB::table('solicitudes_rotacion as sr')
+                ->leftJoin('users as u', 'u.id', '=', 'sr.solicitado_por')
+                ->leftJoin('delegaciones as d', 'd.id', '=', 'sr.delegacion_id')
+                ->where('sr.estado', '!=', 'rechazada')
+                ->select(
+                    'sr.created_at as FechaHora',
+                    'u.user as Usuario',
+                    'u.name as NombreCompleto',
+                    DB::raw('COALESCE(NULLIF(u.turno, ""), "Matutino") as Turno'),
+                    DB::raw('COALESCE(d.nombre, "Desconocida") as Delegacion'),
+                    DB::raw('COALESCE(sr.total_paginas, 1) as Paginas')
+                );
+
+            if ($inicio && $fin) {
+                $queryRot->where('sr.created_at', '>=', $fechaMinima)
+                    ->where('sr.created_at', '<=', $fechaMaxima);
+            }
+
+            foreach ($queryRot->cursor() as $rowRot) {
+                $fechaRot = $obtenerFechaLaboral($rowRot->FechaHora, $rowRot->Turno);
+                if ($fechaRot === 'Sin Fecha') {
+                    $fechaRot = date('Y-m-d', strtotime($rowRot->FechaHora));
+                }
+                if ($inicio && $fin && ($fechaRot < $inicio || $fechaRot > $fin)) {
+                    continue;
+                }
+
+                $accionRot = 'Rotación de Páginas';
+                $usuarioRot = !empty($rowRot->NombreCompleto) ? $rowRot->NombreCompleto : ($rowRot->Usuario ?? 'Desconocido');
+                $paginasRot = max(1, (int) ($rowRot->Paginas ?? 1));
+
+                if (!isset($conteoAccionesGlobal[$accionRot])) {
+                    $conteoAccionesGlobal[$accionRot] = ['archivos' => 0, 'paginas' => 0];
+                }
+                $conteoAccionesGlobal[$accionRot]['archivos']++;
+                $conteoAccionesGlobal[$accionRot]['paginas'] += $paginasRot;
+
+                if ($detallado) {
+                    if (!isset($accionesPorUsuario[$usuarioRot])) {
+                        $accionesPorUsuario[$usuarioRot] = ['total' => 0, 'acciones' => []];
+                    }
+                    if (!isset($accionesPorUsuario[$usuarioRot]['acciones'][$accionRot])) {
+                        $accionesPorUsuario[$usuarioRot]['acciones'][$accionRot] = 0;
+                    }
+                    $accionesPorUsuario[$usuarioRot]['acciones'][$accionRot]++;
+
+                    if (!in_array($accionRot, $accionesUnicasResumen, true)) {
+                        $accionesUnicasResumen[] = $accionRot;
+                    }
+
+                    $turnoRot = $rowRot->Turno ?: 'Matutino';
+                    $keyRot = "{$fechaRot}|{$usuarioRot}";
+                    if (!isset($datosResumen[$keyRot])) {
+                        $datosResumen[$keyRot] = [
+                            'Fecha' => $fechaRot,
+                            'PCs' => ['Web'],
+                            'Usuario' => $usuarioRot,
+                            'Turnos' => [$turnoRot],
+                            'Categorias' => ['Captura'],
+                            'Acciones' => [],
+                            'TotalArchivos' => 0,
+                            'TotalPaginas' => 0,
+                        ];
+                    }
+                    if (!isset($datosResumen[$keyRot]['Acciones'][$accionRot])) {
+                        $datosResumen[$keyRot]['Acciones'][$accionRot] = 0;
+                    }
+                    $datosResumen[$keyRot]['Acciones'][$accionRot]++;
+                }
+            }
         }
 
         // 1. Acciones Global (Pie)
@@ -1833,28 +1912,66 @@ class AuditoriaSellosController extends Controller
         $inicio = $request->inicio ?: date('Y-m-01');
         $fin = $request->fin ?: date('Y-m-t');
         $tipoSello = $request->tipo_sello;
+        $accionFiltro = $request->accion;
         $userId = $request->user_id;
         $search = $request->search;
         $verAdmin = $request->ver_admin == '1';
 
-        // Obtener usuarios capturadores distintos que tienen renombrados, validados y duplicados
+        $aplicarFiltroAcciones = function ($builder) use ($accionFiltro) {
+            if (!empty($accionFiltro)) {
+                $builder->where(function ($sub) use ($accionFiltro) {
+                    switch ($accionFiltro) {
+                        case 'renombrado':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%']);
+                            break;
+                        case 'validado':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%']);
+                            break;
+                        case 'duplicado':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%']);
+                            break;
+                        case 'inconsistencia':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%inconsistencia%']);
+                            break;
+                        case 'rotacion':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%']);
+                            break;
+                        case 'eliminado':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%']);
+                            break;
+                    }
+                });
+                return;
+            }
+
+            $builder->where(function ($sub) {
+                $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%inconsistencia%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%']);
+            });
+        };
+
+        // Obtener usuarios capturadores distintos con acciones registradas
         $usuariosQuery = DB::table('auditoria_sellos as ac')
             ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
             ->select('u.id', 'u.name', 'u.user')
-            ->whereNotNull('ac.user_id')
-            ->where(function ($q) {
-                $q->where(function ($sub) {
-                    $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%']);
-                })
-                    ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%eliminado%'])
-                    ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%eliminar%']);
-            });
+            ->whereNotNull('ac.user_id');
+        $aplicarFiltroAcciones($usuariosQuery);
 
         if (!$verAdmin) {
             $usuariosQuery->where(function ($q) {
@@ -1922,20 +2039,8 @@ class AuditoriaSellosController extends Controller
             });
         }
 
-        // Filtrar únicamente las acciones de renombrado, validado o duplicado (excluyendo eliminados)
-        $query->where(function ($q) {
-            $q->where(function ($sub) {
-                $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%']);
-            })
-                ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%eliminado%'])
-                ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%eliminar%']);
-        });
+        // Filtrar acciones (renombrado, validado, duplicado, inconsistencia, rotación de páginas y eliminado)
+        $aplicarFiltroAcciones($query);
 
         // Filtrado por usuario
         if ($userId) {
@@ -2009,20 +2114,8 @@ class AuditoriaSellosController extends Controller
                 });
             }
 
-            // Filtrar únicamente las acciones de renombrado, validado o duplicado (excluyendo eliminados)
-            $queryFechas->where(function ($q) {
-                $q->where(function ($sub) {
-                    $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
-                        ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%']);
-                })
-                    ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%eliminado%'])
-                    ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%eliminar%']);
-            });
+            // Filtrar acciones (renombrado, validado, duplicado, inconsistencia, rotación de páginas y eliminado)
+            $aplicarFiltroAcciones($queryFechas);
 
             // Filtrado por usuario
             if ($userId) {
@@ -2128,6 +2221,27 @@ class AuditoriaSellosController extends Controller
             return strcmp($b->FechaHora, $a->FechaHora);
         });
 
+        // Consultar si los PDFs listados tienen solicitudes de rotación asociadas
+        $rotacionesPorPdfId = [];
+        if (Schema::hasTable('solicitudes_rotacion') && !empty($registrosArr)) {
+            $pdfIds = array_values(array_unique(array_filter(array_map(fn($r) => (int) ($r->IndicePdfId ?? 0), $registrosArr))));
+            if (!empty($pdfIds)) {
+                $sols = DB::table('solicitudes_rotacion')
+                    ->whereIn('indice_pdf_id', $pdfIds)
+                    ->where('estado', '!=', 'rechazada')
+                    ->select('indice_pdf_id', 'estado', 'pagina', 'grados')
+                    ->get();
+                foreach ($sols as $s) {
+                    $pid = (int) $s->indice_pdf_id;
+                    if (!isset($rotacionesPorPdfId[$pid])) {
+                        $rotacionesPorPdfId[$pid] = $s->estado;
+                    } elseif ($s->estado === 'pendiente') {
+                        $rotacionesPorPdfId[$pid] = 'pendiente';
+                    }
+                }
+            }
+        }
+
         // Agrupar usando la propiedad precalculada
         $agrupados = collect($registrosArr)->groupBy([
             function ($item) {
@@ -2138,7 +2252,7 @@ class AuditoriaSellosController extends Controller
             }
         ])->sortKeysDesc();
 
-        return view('bitacora.historial_sellos', compact('agrupados', 'registrosArr', 'inicio', 'fin', 'tipoSello', 'usuarios', 'userId', 'search', 'registrosPaginados', 'verAdmin'));
+        return view('bitacora.historial_sellos', compact('agrupados', 'registrosArr', 'inicio', 'fin', 'tipoSello', 'accionFiltro', 'usuarios', 'userId', 'search', 'registrosPaginados', 'verAdmin', 'rotacionesPorPdfId'));
     }
 
     public function ver_pdf($id)

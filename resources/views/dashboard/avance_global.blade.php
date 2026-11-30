@@ -115,7 +115,9 @@
         <div class="flex flex-wrap gap-4 mt-3 text-xs text-slate-600">
             <span><i class="fa-solid fa-square text-emerald-500 mr-1"></i> Validados: <strong id="lblCountVal">{{ number_format($validados) }}</strong></span>
             <span><i class="fa-solid fa-square text-sky-600 mr-1"></i> Renombrados: <strong id="lblCountRen">{{ number_format($renombrados) }}</strong></span>
-            <span><i class="fa-solid fa-square text-red-500 mr-1"></i> Inconsistencias: <strong id="lblCountInc">{{ number_format($inconsistencias) }}</strong></span>
+            <span><i class="fa-solid fa-square text-yellow-500 mr-1"></i> Inconsistencias: <strong id="lblCountInc">{{ number_format($inconsistencias) }}</strong></span>
+            <span><i class="fa-solid fa-square text-violet-500 mr-1"></i> Rotación de Páginas: <strong id="lblCountRot">{{ number_format($rotacionesTotal) }}</strong></span>
+            <span><i class="fa-solid fa-square text-rose-500 mr-1"></i> Eliminados: <strong id="lblCountElim">{{ number_format($eliminados) }}</strong></span>
             <span><i class="fa-solid fa-square text-indigo-500 mr-1"></i> Aplicados en Stellum: <strong id="lblCountApl">{{ number_format($aplicadosStellum) }}</strong></span>
         </div>
     </div>
@@ -135,7 +137,7 @@
                 <i class="fa-solid fa-chart-pie text-emerald-600 mr-1.5"></i> Acciones Realizadas
             </h3>
             <div class="h-64 flex items-center justify-center">
-                @if(($renombrados + $validados + $inconsistencias) > 0)
+                @if(($renombrados + $validados + $inconsistencias + $rotacionesTotal + $eliminados) > 0)
                     <canvas id="chartDistribucion"></canvas>
                 @else
                     <p class="text-xs text-slate-400 text-center">Sin acciones registradas todavía.</p>
@@ -162,6 +164,8 @@
                             <th class="px-3 py-2.5 text-right">Renomb.</th>
                             <th class="px-3 py-2.5 text-right">Valid.</th>
                             <th class="px-3 py-2.5 text-right">Incons.</th>
+                            <th class="px-3 py-2.5 text-right">Rotac.</th>
+                            <th class="px-3 py-2.5 text-right">Elim.</th>
                             <th class="px-3 py-2.5 text-right">Faltantes</th>
                             <th class="px-4 py-2.5 w-36">Avance</th>
                         </tr>
@@ -173,7 +177,9 @@
                                 <td class="px-3 py-2.5 text-right font-mono text-slate-600">{{ number_format($del['meta']) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-sky-700 font-semibold">{{ number_format($del['renombrados']) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-emerald-700 font-semibold">{{ number_format($del['validados']) }}</td>
-                                <td class="px-3 py-2.5 text-right font-mono text-red-600 font-semibold">{{ number_format($del['inconsistencias']) }}</td>
+                                <td class="px-3 py-2.5 text-right font-mono text-yellow-600 font-semibold">{{ number_format($del['inconsistencias']) }}</td>
+                                <td class="px-3 py-2.5 text-right font-mono text-violet-700 font-semibold">{{ number_format($del['rotaciones'] ?? 0) }}</td>
+                                <td class="px-3 py-2.5 text-right font-mono text-rose-600 font-semibold">{{ number_format($del['eliminados'] ?? 0) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-amber-700 font-semibold">{{ number_format($del['faltantes']) }}</td>
                                 <td class="px-4 py-2.5">
                                     <div class="flex items-center gap-2">
@@ -242,7 +248,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 datasets: [
                     { label: 'Validados', data: tendencia.map(d => d.validados), backgroundColor: '#10b981', borderRadius: 4 },
                     { label: 'Renombrados', data: tendencia.map(d => d.renombrados), backgroundColor: '#0284c7', borderRadius: 4 },
-                    { label: 'Inconsistencias', data: tendencia.map(d => d.inconsistencias), backgroundColor: '#ef4444', borderRadius: 4 },
+                    { label: 'Inconsistencias', data: tendencia.map(d => d.inconsistencias), backgroundColor: '#eab308', borderRadius: 4 },
+                    { label: 'Rotación de Páginas', data: tendencia.map(d => d.rotaciones || 0), backgroundColor: '#8b5cf6', borderRadius: 4 },
+                    { label: 'Eliminados', data: tendencia.map(d => d.eliminados || 0), backgroundColor: '#e11d48', borderRadius: 4 },
                 ]
             },
             options: {
@@ -260,10 +268,10 @@ document.addEventListener('DOMContentLoaded', () => {
         chartDistribucion = new Chart(ctxD, {
             type: 'doughnut',
             data: {
-                labels: ['Validados', 'Renombrados', 'Inconsistencias'],
+                labels: ['Validados', 'Renombrados', 'Inconsistencias', 'Rotación de Páginas', 'Eliminados'],
                 datasets: [{
-                    data: [{{ $validados }}, {{ $renombrados }}, {{ $inconsistencias }}],
-                    backgroundColor: ['#10b981', '#0284c7', '#ef4444'],
+                    data: [{{ $validados }}, {{ $renombrados }}, {{ $inconsistencias }}, {{ $rotacionesTotal }}, {{ $eliminados }}],
+                    backgroundColor: ['#10b981', '#0284c7', '#eab308', '#8b5cf6', '#e11d48'],
                     borderWidth: 0
                 }]
             },
@@ -310,6 +318,10 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('lblCountRen').textContent = fmtNum(d.renombrados);
             document.getElementById('lblCountVal').textContent = fmtNum(d.validados);
             document.getElementById('lblCountInc').textContent = fmtNum(d.inconsistencias);
+            const lblRot = document.getElementById('lblCountRot');
+            if (lblRot) lblRot.textContent = fmtNum(d.rotacionesTotal);
+            const lblElim = document.getElementById('lblCountElim');
+            if (lblElim) lblElim.textContent = fmtNum(d.eliminados);
             document.getElementById('lblCountApl').textContent = fmtNum(d.aplicadosStellum);
 
             const badge = document.getElementById('badgeLiveDashboard');
@@ -322,10 +334,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 chartTendencia.data.datasets[0].data = d.tendenciaDias.map(x => x.validados);
                 chartTendencia.data.datasets[1].data = d.tendenciaDias.map(x => x.renombrados);
                 chartTendencia.data.datasets[2].data = d.tendenciaDias.map(x => x.inconsistencias);
+                chartTendencia.data.datasets[3].data = d.tendenciaDias.map(x => x.rotaciones || 0);
+                chartTendencia.data.datasets[4].data = d.tendenciaDias.map(x => x.eliminados || 0);
                 chartTendencia.update('none');
             }
             if (chartDistribucion) {
-                chartDistribucion.data.datasets[0].data = [d.validados, d.renombrados, d.inconsistencias];
+                chartDistribucion.data.datasets[0].data = [d.validados, d.renombrados, d.inconsistencias, d.rotacionesTotal || 0, d.eliminados || 0];
                 chartDistribucion.update('none');
             }
 
@@ -337,7 +351,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td class="px-3 py-2.5 text-right font-mono text-slate-600">${fmtNum(del.meta)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-sky-700 font-semibold">${fmtNum(del.renombrados)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-emerald-700 font-semibold">${fmtNum(del.validados)}</td>
-                        <td class="px-3 py-2.5 text-right font-mono text-red-600 font-semibold">${fmtNum(del.inconsistencias)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-yellow-600 font-semibold">${fmtNum(del.inconsistencias)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-violet-700 font-semibold">${fmtNum(del.rotaciones || 0)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-rose-600 font-semibold">${fmtNum(del.eliminados || 0)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-amber-700 font-semibold">${fmtNum(del.faltantes)}</td>
                         <td class="px-4 py-2.5">
                             <div class="flex items-center gap-2">
