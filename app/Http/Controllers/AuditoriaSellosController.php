@@ -458,7 +458,21 @@ class AuditoriaSellosController extends Controller
      */
     public function index_capturas()
     {
-        return view('indicadores.sellos_avance');
+        $turnos = [];
+        if (Schema::hasTable('turnos')) {
+            $turnos = DB::table('turnos')
+                ->where('estatus', 1)
+                ->orderBy('id')
+                ->pluck('nombre')
+                ->filter()
+                ->values()
+                ->toArray();
+        }
+        if (empty($turnos)) {
+            $turnos = ['Matutino', 'Vespertino', 'Mixto', 'Calidad'];
+        }
+
+        return view('indicadores.sellos_avance', compact('turnos'));
     }
 
     /**
@@ -477,6 +491,7 @@ class AuditoriaSellosController extends Controller
         $inicio = $request->inicio;
         $fin = $request->fin;
         $tipoSello = $request->tipo_sello;
+        $turnoFiltro = trim((string) ($request->turno ?? ''));
 
         $query = DB::table('auditoria_sellos as ac')
             ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
@@ -485,9 +500,9 @@ class AuditoriaSellosController extends Controller
                 'ac.fecha_hora as FechaHora',
                 'u.user as Usuario',
                 'u.name as NombreCompleto',
-                DB::raw('COALESCE(NULLIF(ac.turno, ""), NULLIF(u.turno, ""), "Matutino") as Turno'),
+                DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as Turno"),
                 'ac.accion as Accion',
-                DB::raw('COALESCE(d.nombre, ac.directorio, "Desconocida") as Delegacion'),
+                DB::raw("COALESCE(d.nombre, ac.directorio, 'Desconocida') as Delegacion"),
                 'ac.paginas as Paginas',
                 'ac.archivo_original as ArchivoOriginal',
                 'ac.archivo_nuevo as ArchivoNuevo',
@@ -607,6 +622,10 @@ class AuditoriaSellosController extends Controller
         foreach ($query->cursor() as $row) {
             $fechaHora = $row->FechaHora;
             $turno = $row->Turno;
+
+            if ($turnoFiltro !== '' && mb_strtolower(trim((string) $turno)) !== mb_strtolower($turnoFiltro)) {
+                continue;
+            }
 
             // Obtener fecha laboral
             $fecha = $obtenerFechaLaboral($fechaHora, $turno);
@@ -784,8 +803,8 @@ class AuditoriaSellosController extends Controller
                     'sr.created_at as FechaHora',
                     'u.user as Usuario',
                     'u.name as NombreCompleto',
-                    DB::raw('COALESCE(NULLIF(u.turno, ""), "Matutino") as Turno'),
-                    DB::raw('COALESCE(d.nombre, "Desconocida") as Delegacion'),
+                    DB::raw("COALESCE(NULLIF(u.turno, ''), 'Matutino') as Turno"),
+                    DB::raw("COALESCE(d.nombre, 'Desconocida') as Delegacion"),
                     DB::raw('COALESCE(sr.total_paginas, 1) as Paginas')
                 );
 
@@ -795,7 +814,12 @@ class AuditoriaSellosController extends Controller
             }
 
             foreach ($queryRot->cursor() as $rowRot) {
-                $fechaRot = $obtenerFechaLaboral($rowRot->FechaHora, $rowRot->Turno);
+                $turnoRotActual = $rowRot->Turno ?: 'Matutino';
+                if ($turnoFiltro !== '' && mb_strtolower(trim((string) $turnoRotActual)) !== mb_strtolower($turnoFiltro)) {
+                    continue;
+                }
+
+                $fechaRot = $obtenerFechaLaboral($rowRot->FechaHora, $turnoRotActual);
                 if ($fechaRot === 'Sin Fecha') {
                     $fechaRot = date('Y-m-d', strtotime($rowRot->FechaHora));
                 }
@@ -1050,9 +1074,9 @@ class AuditoriaSellosController extends Controller
                 'ac.fecha_hora as FechaHora',
                 'u.user as Usuario',
                 'u.name as NombreCompleto',
-                DB::raw('COALESCE(NULLIF(ac.turno, ""), NULLIF(u.turno, ""), "Matutino") as Turno'),
+                DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as Turno"),
                 'ac.accion as Accion',
-                DB::raw('COALESCE(d.nombre, ac.directorio, "Desconocida") as Delegacion'),
+                DB::raw("COALESCE(d.nombre, ac.directorio, 'Desconocida') as Delegacion"),
                 'ac.paginas as Paginas',
                 'ac.archivo_original as ArchivoOriginal',
                 'ac.archivo_nuevo as ArchivoNuevo',
@@ -1447,9 +1471,9 @@ class AuditoriaSellosController extends Controller
                 'ac.fecha_hora as FechaHora',
                 'u.user as Usuario',
                 'u.name as NombreCompleto',
-                DB::raw('COALESCE(NULLIF(ac.turno, ""), NULLIF(u.turno, ""), "Matutino") as Turno'),
+                DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as Turno"),
                 'ac.accion as Accion',
-                DB::raw('COALESCE(d.nombre, ac.directorio, "Desconocida") as Delegacion'),
+                DB::raw("COALESCE(d.nombre, ac.directorio, 'Desconocida') as Delegacion"),
                 'ac.paginas as Paginas',
                 'ac.pc as PC',
                 'ac.categoria as Categoria'
@@ -3063,27 +3087,31 @@ class AuditoriaSellosController extends Controller
         $inicio = $request->inicio;
         $fin = $request->fin;
         $tipoSello = $request->tipo_sello;
+        $turnoFiltro = trim((string) ($request->turno ?? ''));
 
         $query = DB::table('auditoria_sellos as ac')
             ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
-            ->leftJoin('delegaciones as d', 'd.id', '=', 'ac.delegacion_id')
             ->select(
                 'ac.fecha_hora as FechaHora',
-                DB::raw('COALESCE(NULLIF(ac.turno, ""), NULLIF(u.turno, ""), "Matutino") as Turno'),
+                'ac.user_id as UserId',
+                'u.name as NombreCompleto',
+                'u.user as Usuario',
+                DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as Turno"),
                 'ac.accion as Accion',
                 'ac.tipo_sello as TipoSello',
-                'ac.paginas as Paginas'
+                'ac.paginas as Paginas',
+                'ac.indice_pdf_id as IndicePdfId',
+                'ac.archivo_original as ArchivoOriginal'
             );
 
-        // Excluir Correccion renombre
-        $query->where('ac.accion', '!=', 'Correccion renombre');
-
-        // Excluir inconsistencias, archivos movidos a inconsistencia y archivos movidos a libros
-        $query->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%inconsistencia%'])
+        // Excluir Correccion renombre y archivos movidos a libros de las métricas KPI
+        $query->where('ac.accion', '!=', 'Correccion renombre')
             ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%mover%'])
             ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%libros%']);
 
         // Filtrado por fecha preliminar (SQL)
+        $fechaMinima = null;
+        $fechaMaxima = null;
         if ($inicio && $fin) {
             $fechaMinima = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($inicio)));
             $fechaMaxima = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fin)));
@@ -3096,12 +3124,10 @@ class AuditoriaSellosController extends Controller
             $query->where('ac.tipo_sello', $tipoSello);
         }
 
-        $registrosDb = $query->get();
-
         // Obtener fecha laboral según las reglas de corte y jornada
         $obtenerFechaLaboral = function ($fechaCompleta, $turno = null) {
             if (empty($fechaCompleta) || $fechaCompleta === '1900-01-01 00:00:00' || strlen($fechaCompleta) < 19) {
-                if (strlen($fechaCompleta) === 10) {
+                if (strlen((string) $fechaCompleta) === 10) {
                     return $fechaCompleta;
                 }
                 return 'Sin Fecha';
@@ -3156,213 +3182,595 @@ class AuditoriaSellosController extends Controller
             return date('Y-m-d', $timestamp);
         };
 
-        // Filtrar por fecha laboral exacta
-        if ($inicio && $fin) {
-            $registrosDb = $registrosDb->filter(function ($row) use ($inicio, $fin, $obtenerFechaLaboral) {
-                $fechaLaboral = $obtenerFechaLaboral($row->FechaHora, $row->Turno);
-                if ($fechaLaboral === 'Sin Fecha') {
-                    $fechaLaboral = date('Y-m-d', strtotime($row->FechaHora)) ?: '1900-01-01';
-                }
-                return $fechaLaboral >= $inicio && $fechaLaboral <= $fin;
-            });
-        }
-
-        $obtenerAccionNormalizada = function ($accionOriginal) {
-            $acc = trim(strtolower($accionOriginal));
-            if (strpos($acc, 'elimin') !== false) {
-                return 'Eliminado';
+        // Clasificación de acciones según formato de revisión:
+        // - EN PRODUCCIÓN (verde): Validados y Renombrados
+        // - EN REVISIÓN (rosa): Eliminados, Rotados de páginas e Inconsistencias
+        $clasificarAccion = function ($accionOriginal) {
+            $acc = mb_strtolower(trim((string) $accionOriginal), 'UTF-8');
+            if ($acc === '') {
+                return null;
             }
-            if (strpos($acc, 'renombr') !== false || strpos($acc, 'renombre') !== false) {
-                return 'Renombrado';
+            if (
+                str_contains($acc, 'elimin') ||
+                str_contains($acc, 'rotar') ||
+                str_contains($acc, 'rotac') ||
+                str_contains($acc, 'inconsistencia')
+            ) {
+                return 'revision';
             }
-            if (strpos($acc, 'duplic') !== false) {
-                return 'Duplicado';
-            }
-            if (strpos($acc, 'valid') !== false) {
-                return 'Validado';
+            if (
+                str_contains($acc, 'valid') ||
+                str_contains($acc, 'renombr') ||
+                str_contains($acc, 'renombre')
+            ) {
+                return 'produccion';
             }
             return null;
         };
 
-        $listaAcciones = ['Renombrado', 'Validado', 'Duplicado', 'Eliminado'];
+        $prioridadTurno = function ($turno) {
+            $t = mb_strtolower(trim((string) $turno), 'UTF-8');
+            if (str_contains($t, 'matutino')) {
+                return 1;
+            }
+            if (str_contains($t, 'vespertino')) {
+                return 2;
+            }
+            if (str_contains($t, 'mixto')) {
+                return 3;
+            }
+            if (str_contains($t, 'nocturno')) {
+                return 4;
+            }
+            if (str_contains($t, 'calidad')) {
+                return 5;
+            }
+            return 6;
+        };
 
-        $datosAgrupados = [];
-        foreach ($registrosDb as $row) {
-            $accionNorm = $obtenerAccionNormalizada($row->Accion);
-            if ($accionNorm === null) {
+        $datosPorDia = [];
+        $rotacionesEnAuditoria = [];
+
+        $acumularRegistro = function ($fecha, $persona, $turnoLabel, $bucket, $pdfs, $paginas) use (&$datosPorDia) {
+            $turnoUpper = mb_strtoupper(trim($turnoLabel ?: 'Matutino'), 'UTF-8');
+            $personaLimpia = trim($persona ?: 'Sin Usuario');
+            $key = mb_strtolower($personaLimpia, 'UTF-8') . '|' . $turnoUpper;
+
+            if (!isset($datosPorDia[$fecha])) {
+                $datosPorDia[$fecha] = [];
+            }
+            if (!isset($datosPorDia[$fecha][$key])) {
+                $datosPorDia[$fecha][$key] = [
+                    'persona' => $personaLimpia,
+                    'turno' => $turnoUpper,
+                    'prod_pdfs' => 0,
+                    'prod_paginas' => 0,
+                    'rev_pdfs' => 0,
+                    'rev_paginas' => 0,
+                ];
+            }
+
+            if ($bucket === 'produccion') {
+                $datosPorDia[$fecha][$key]['prod_pdfs'] += $pdfs;
+                $datosPorDia[$fecha][$key]['prod_paginas'] += $paginas;
+            } else {
+                $datosPorDia[$fecha][$key]['rev_pdfs'] += $pdfs;
+                $datosPorDia[$fecha][$key]['rev_paginas'] += $paginas;
+            }
+        };
+
+        foreach ($query->cursor() as $row) {
+            $turnoActual = trim((string) ($row->Turno ?: 'Matutino'));
+            if ($turnoFiltro !== '' && mb_strtolower($turnoActual, 'UTF-8') !== mb_strtolower($turnoFiltro, 'UTF-8')) {
                 continue;
             }
 
-            $fechaLaboral = $obtenerFechaLaboral($row->FechaHora, $row->Turno);
-            if ($fechaLaboral === 'Sin Fecha') {
-                $fechaLaboral = date('Y-m-d', strtotime($row->FechaHora)) ?: '1900-01-01';
+            $bucket = $clasificarAccion($row->Accion);
+            if ($bucket === null) {
+                continue;
             }
 
-            if (!isset($datosAgrupados[$fechaLaboral])) {
-                $datosAgrupados[$fechaLaboral] = [
-                    'acciones' => [],
-                    'pdfs' => 0,
-                    'paginas' => 0
-                ];
-                foreach ($listaAcciones as $accion) {
-                    $datosAgrupados[$fechaLaboral]['acciones'][$accion] = ['pdfs' => 0, 'paginas' => 0];
+            $fechaLaboral = $obtenerFechaLaboral($row->FechaHora, $turnoActual);
+            if ($fechaLaboral === 'Sin Fecha') {
+                $fechaLaboral = date('Y-m-d', strtotime((string) $row->FechaHora)) ?: '1900-01-01';
+            }
+
+            if ($inicio && $fin && ($fechaLaboral < $inicio || $fechaLaboral > $fin)) {
+                continue;
+            }
+
+            $persona = !empty($row->NombreCompleto) ? $row->NombreCompleto : ($row->Usuario ?: 'Sin Usuario');
+            $paginas = (int) ($row->Paginas ?: 0);
+
+            $acumularRegistro($fechaLaboral, $persona, $turnoActual, $bucket, 1, $paginas);
+
+            $accLower = mb_strtolower((string) $row->Accion, 'UTF-8');
+            if (str_contains($accLower, 'rotar') || str_contains($accLower, 'rotac')) {
+                $pdfKey = !empty($row->IndicePdfId)
+                    ? 'id:' . $row->IndicePdfId
+                    : 'file:' . mb_strtolower(trim((string) ($row->ArchivoOriginal ?? '')), 'UTF-8');
+                $rotKey = $fechaLaboral . '|' . ($row->UserId ?: mb_strtolower($persona, 'UTF-8')) . '|' . $pdfKey;
+                $rotacionesEnAuditoria[$rotKey] = true;
+            }
+        }
+
+        // Integrar solicitudes_rotacion en "EN REVISIÓN" evitando duplicar páginas de un mismo PDF
+        // o PDFs ya contabilizados como rotar_pagina en auditoria_sellos el mismo día
+        if (
+            Schema::hasTable('solicitudes_rotacion') &&
+            (!$tipoSello || mb_strtolower($tipoSello, 'UTF-8') === 'sellos')
+        ) {
+            $queryRot = DB::table('solicitudes_rotacion as sr')
+                ->leftJoin('users as u', 'u.id', '=', 'sr.solicitado_por')
+                ->whereNotIn('sr.estado', ['rechazada', 'descartada'])
+                ->select(
+                    'sr.created_at as FechaHora',
+                    'sr.solicitado_por as UserId',
+                    'u.name as NombreCompleto',
+                    'u.user as Usuario',
+                    DB::raw("COALESCE(NULLIF(u.turno, ''), 'Matutino') as Turno"),
+                    DB::raw('COALESCE(sr.total_paginas, 1) as Paginas'),
+                    'sr.indice_pdf_id as IndicePdfId',
+                    'sr.archivo_original as ArchivoOriginal'
+                );
+
+            if ($fechaMinima && $fechaMaxima) {
+                $queryRot->where('sr.created_at', '>=', $fechaMinima)
+                    ->where('sr.created_at', '<=', $fechaMaxima);
+            }
+
+            $solicitudesDeduplicadas = [];
+            foreach ($queryRot->cursor() as $rowRot) {
+                $turnoRot = trim((string) ($rowRot->Turno ?: 'Matutino'));
+                if ($turnoFiltro !== '' && mb_strtolower($turnoRot, 'UTF-8') !== mb_strtolower($turnoFiltro, 'UTF-8')) {
+                    continue;
+                }
+
+                $fechaRot = $obtenerFechaLaboral($rowRot->FechaHora, $turnoRot);
+                if ($fechaRot === 'Sin Fecha') {
+                    $fechaRot = date('Y-m-d', strtotime((string) $rowRot->FechaHora)) ?: '1900-01-01';
+                }
+
+                if ($inicio && $fin && ($fechaRot < $inicio || $fechaRot > $fin)) {
+                    continue;
+                }
+
+                $personaRot = !empty($rowRot->NombreCompleto) ? $rowRot->NombreCompleto : ($rowRot->Usuario ?: 'Sin Usuario');
+                $pdfKey = !empty($rowRot->IndicePdfId)
+                    ? 'id:' . $rowRot->IndicePdfId
+                    : 'file:' . mb_strtolower(trim((string) ($rowRot->ArchivoOriginal ?? '')), 'UTF-8');
+                $rotKey = $fechaRot . '|' . ($rowRot->UserId ?: mb_strtolower($personaRot, 'UTF-8')) . '|' . $pdfKey;
+
+                if (isset($rotacionesEnAuditoria[$rotKey])) {
+                    continue;
+                }
+
+                $paginasRot = max(1, (int) ($rowRot->Paginas ?: 1));
+                if (!isset($solicitudesDeduplicadas[$rotKey])) {
+                    $solicitudesDeduplicadas[$rotKey] = [
+                        'fecha' => $fechaRot,
+                        'persona' => $personaRot,
+                        'turno' => $turnoRot,
+                        'paginas' => $paginasRot,
+                    ];
+                } else {
+                    $solicitudesDeduplicadas[$rotKey]['paginas'] = max(
+                        $solicitudesDeduplicadas[$rotKey]['paginas'],
+                        $paginasRot
+                    );
                 }
             }
 
-            $paginas = (int) ($row->Paginas ?: 0);
-
-            $datosAgrupados[$fechaLaboral]['acciones'][$accionNorm]['pdfs']++;
-            $datosAgrupados[$fechaLaboral]['acciones'][$accionNorm]['paginas'] += $paginas;
-            $datosAgrupados[$fechaLaboral]['pdfs']++;
-            $datosAgrupados[$fechaLaboral]['paginas'] += $paginas;
+            foreach ($solicitudesDeduplicadas as $rotItem) {
+                $acumularRegistro(
+                    $rotItem['fecha'],
+                    $rotItem['persona'],
+                    $rotItem['turno'],
+                    'revision',
+                    1,
+                    $rotItem['paginas']
+                );
+            }
         }
 
-        if (empty($datosAgrupados)) {
+        if (empty($datosPorDia)) {
             return redirect()->back()->with('error', 'No se encontraron datos para exportar.');
         }
 
-        // Ordenar cronológicamente (ascendente) para facilitar las gráficas
-        ksort($datosAgrupados);
+        // Ordenar días cronológicamente (ascendente)
+        ksort($datosPorDia);
 
         $spreadsheet = new Spreadsheet();
-        $worksheet = $spreadsheet->getActiveSheet();
-        $worksheet->setTitle('Resumen por Día');
+        $spreadsheet->getDefaultStyle()->getFont()->setName('Arial')->setSize(10);
 
-        // Cabeceras
-        $worksheet->setCellValue('A1', 'Día / Fecha');
-
-        $colCharIdx = 'B';
-        foreach ($listaAcciones as $accion) {
-            $worksheet->setCellValue($colCharIdx . '1', $accion . ' (PDFs)');
-            $colCharIdx = chr(ord($colCharIdx) + 1);
-
-            $worksheet->setCellValue($colCharIdx . '1', $accion . ' (Imágenes)');
-            $colCharIdx = chr(ord($colCharIdx) + 1);
-        }
-
-        $colPdfsChar = $colCharIdx;
-        $worksheet->setCellValue($colPdfsChar . '1', 'Total PDFs');
-
-        $colPaginasChar = chr(ord($colCharIdx) + 1);
-        $worksheet->setCellValue($colPaginasChar . '1', 'Total Imágenes');
-
-        $headerRange = 'A1:' . $colPaginasChar . '1';
-        $worksheet->getStyle($headerRange)->applyFromArray([
-            'font' => [
-                'bold' => true,
-                'color' => ['rgb' => 'FFFFFF'],
+        $borderThinBlack = [
+            'allBorders' => [
+                'borderStyle' => Border::BORDER_THIN,
+                'color' => ['rgb' => '000000'],
             ],
-            'fill' => [
-                'fillType' => Fill::FILL_SOLID,
-                'startColor' => ['rgb' => '034D6D'], // Azul oscuro
-            ],
-            'alignment' => [
-                'horizontal' => Alignment::HORIZONTAL_CENTER,
-                'vertical' => Alignment::VERTICAL_CENTER,
-            ],
-        ]);
+        ];
 
-        $rowIdx = 2;
-        $totalesAcciones = [];
-        foreach ($listaAcciones as $accion) {
-            $totalesAcciones[$accion] = ['pdfs' => 0, 'paginas' => 0];
-        }
-        $totalPdfs = 0;
-        $totalPaginas = 0;
+        $aplicarEstiloEncabezados = function ($sheet, string $tituloSuperior, string $etiquetaIzqSuperior, string $subtituloIzq, string $colCHeader) use ($borderThinBlack) {
+            // Fila 2: Título general
+            $sheet->mergeCells('B2:L2');
+            $sheet->setCellValue('B2', $tituloSuperior);
+            $sheet->getStyle('B2:L2')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 12, 'color' => ['rgb' => '000000']],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical' => Alignment::VERTICAL_CENTER,
+                ],
+            ]);
+            $sheet->getRowDimension(2)->setRowHeight(24);
+            $sheet->getRowDimension(3)->setRowHeight(10);
 
-        foreach ($datosAgrupados as $fecha => $valores) {
-            // Formatear fecha para el reporte
-            $fechaFormateada = date('d/m/Y', strtotime($fecha));
-            $worksheet->setCellValue("A{$rowIdx}", $fechaFormateada);
+            // Fila 4: Banda superior (azul claro C4:D4 + amarillo finanzas E4:L4)
+            $sheet->mergeCells('C4:D4');
+            $sheet->setCellValue('C4', $etiquetaIzqSuperior);
+            $sheet->mergeCells('E4:L4');
+            $sheet->setCellValue('E4', 'finanzas');
 
-            $currentChar = 'B';
-            foreach ($listaAcciones as $accion) {
-                $conteoPdfs = $valores['acciones'][$accion]['pdfs'];
-                $conteoPaginas = $valores['acciones'][$accion]['paginas'];
+            $sheet->getStyle('C4:D4')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle('E4:L4')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFF00']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getRowDimension(4)->setRowHeight(22);
 
-                $worksheet->setCellValue($currentChar . $rowIdx, $conteoPdfs);
-                $totalesAcciones[$accion]['pdfs'] += $conteoPdfs;
-                $currentChar = chr(ord($currentChar) + 1);
+            // Fila 5: Grupos de columnas
+            $sheet->mergeCells('C5:D5');
+            $sheet->setCellValue('C5', $subtituloIzq);
+            $sheet->mergeCells('E5:F5');
+            $sheet->setCellValue('E5', 'REVISADO GENERAL');
+            $sheet->mergeCells('G5:I5');
+            $sheet->setCellValue('G5', 'EN PRODUCCIÓN');
+            $sheet->mergeCells('J5:L5');
+            $sheet->setCellValue('J5', 'EN REVISIÓN');
 
-                $worksheet->setCellValue($currentChar . $rowIdx, $conteoPaginas);
-                $totalesAcciones[$accion]['paginas'] += $conteoPaginas;
-                $currentChar = chr(ord($currentChar) + 1);
+            $sheet->getStyle('C5:F5')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle('G5:I5')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D3F1DB']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle('J5:L5')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FBD9D7']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getRowDimension(5)->setRowHeight(22);
+
+            // Fila 6: Cabeceras de columnas
+            $sheet->setCellValue('C6', $colCHeader);
+            $sheet->setCellValue('D6', 'TURNO');
+            $sheet->setCellValue('E6', 'PDF');
+            $sheet->setCellValue('F6', 'IMÁGENES');
+            $sheet->setCellValue('G6', 'PDF');
+            $sheet->setCellValue('H6', 'IMÁGENES');
+            $sheet->setCellValue('I6', '%');
+            $sheet->setCellValue('J6', 'PDF');
+            $sheet->setCellValue('K6', 'IMÁGENES');
+            $sheet->setCellValue('L6', '%');
+
+            $sheet->getStyle('C6:F6')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle('G6:I6')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D3F1DB']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle('J6:L6')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FBD9D7']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getRowDimension(6)->setRowHeight(22);
+        };
+
+        $aplicarFilaTotales = function ($sheet, int $firstDataRow, int $lastDataRow) use ($borderThinBlack) {
+            $spacerRow = $lastDataRow + 1;
+            $sheet->getRowDimension($spacerRow)->setRowHeight(10);
+
+            $totalRow = $lastDataRow + 2;
+            $sheet->setCellValue("B{$totalRow}", 'TOTAL GENERAL');
+            $sheet->setCellValue("E{$totalRow}", "=SUM(E{$firstDataRow}:E{$lastDataRow})");
+            $sheet->setCellValue("F{$totalRow}", "=SUM(F{$firstDataRow}:F{$lastDataRow})");
+            $sheet->setCellValue("G{$totalRow}", "=SUM(G{$firstDataRow}:G{$lastDataRow})");
+            $sheet->setCellValue("H{$totalRow}", "=SUM(H{$firstDataRow}:H{$lastDataRow})");
+            $sheet->setCellValue("I{$totalRow}", "=IF(E{$totalRow}>0,G{$totalRow}/E{$totalRow},0)");
+            $sheet->setCellValue("J{$totalRow}", "=SUM(J{$firstDataRow}:J{$lastDataRow})");
+            $sheet->setCellValue("K{$totalRow}", "=SUM(K{$firstDataRow}:K{$lastDataRow})");
+            $sheet->setCellValue("L{$totalRow}", "=IF(E{$totalRow}>0,J{$totalRow}/E{$totalRow},0)");
+
+            $sheet->getStyle("B{$totalRow}")->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle("C{$totalRow}:F{$totalRow}")->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D9E6FD']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle("G{$totalRow}:I{$totalRow}")->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'D3F1DB']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+            $sheet->getStyle("J{$totalRow}:L{$totalRow}")->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FBD9D7']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders' => $borderThinBlack,
+            ]);
+
+            foreach (['E', 'F', 'G', 'H', 'J', 'K'] as $colNum) {
+                $sheet->getStyle("{$colNum}{$totalRow}")->getNumberFormat()->setFormatCode('#,##0');
+            }
+            $sheet->getStyle("I{$totalRow}")->getNumberFormat()->setFormatCode('0.00%');
+            $sheet->getStyle("L{$totalRow}")->getNumberFormat()->setFormatCode('0.00%');
+            $sheet->getRowDimension($totalRow)->setRowHeight(24);
+        };
+
+        $aplicarAnchosColumnas = function ($sheet, int $colCWidth) {
+            $sheet->getColumnDimension('A')->setWidth(3);
+            $sheet->getColumnDimension('B')->setWidth(18);
+            $sheet->getColumnDimension('C')->setWidth($colCWidth);
+            $sheet->getColumnDimension('D')->setWidth(16);
+            $sheet->getColumnDimension('E')->setWidth(13);
+            $sheet->getColumnDimension('F')->setWidth(14);
+            $sheet->getColumnDimension('G')->setWidth(13);
+            $sheet->getColumnDimension('H')->setWidth(14);
+            $sheet->getColumnDimension('I')->setWidth(11);
+            $sheet->getColumnDimension('J')->setWidth(13);
+            $sheet->getColumnDimension('K')->setWidth(14);
+            $sheet->getColumnDimension('L')->setWidth(11);
+        };
+
+        $sheetIndex = 0;
+        $resumenPorFechaTurno = [];
+
+        foreach ($datosPorDia as $fecha => $personasMap) {
+            $sheet = $sheetIndex === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+            $sheetIndex++;
+
+            $timestampFecha = strtotime($fecha);
+            $nombreHoja = $timestampFecha ? date('d-m-Y', $timestampFecha) : preg_replace('/[\\\\\\/\\?\\*\\[\\]:]/', '-', $fecha);
+            $fechaDisplay = $timestampFecha ? date('d/m/Y', $timestampFecha) : $fecha;
+            $sheet->setTitle(mb_substr($nombreHoja, 0, 31));
+
+            $tituloHoja = 'REVISIÓN - ' . $fechaDisplay;
+            if ($turnoFiltro !== '') {
+                $tituloHoja .= ' (TURNO: ' . mb_strtoupper($turnoFiltro, 'UTF-8') . ')';
             }
 
-            $worksheet->setCellValue($currentChar . $rowIdx, $valores['pdfs']);
-            $totalPdfs += $valores['pdfs'];
-            $currentChar = chr(ord($currentChar) + 1);
+            $aplicarEstiloEncabezados($sheet, $tituloHoja, $fechaDisplay, 'DESGLOSE POR PERSONA', 'PERSONA');
 
-            $worksheet->setCellValue($currentChar . $rowIdx, $valores['paginas']);
-            $totalPaginas += $valores['paginas'];
+            // Ordenar filas por prioridad de turno y luego alfabéticamente por persona
+            $filas = array_values($personasMap);
+            usort($filas, function ($a, $b) use ($prioridadTurno) {
+                $pa = $prioridadTurno($a['turno']);
+                $pb = $prioridadTurno($b['turno']);
+                if ($pa !== $pb) {
+                    return $pa <=> $pb;
+                }
+                return strcasecmp($a['persona'], $b['persona']);
+            });
 
-            $worksheet->getStyle("B{$rowIdx}:" . $currentChar . $rowIdx)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $firstDataRow = 7;
+            $rowIdx = $firstDataRow;
+            $maxNameLen = 20;
 
-            $worksheet->getStyle("A{$rowIdx}:" . $currentChar . $rowIdx)->applyFromArray([
+            foreach ($filas as $fila) {
+                $maxNameLen = max($maxNameLen, mb_strlen($fila['persona'], 'UTF-8'));
+
+                $sheet->setCellValue("C{$rowIdx}", $fila['persona']);
+                $sheet->setCellValue("D{$rowIdx}", $fila['turno']);
+                $sheet->setCellValue("E{$rowIdx}", "=G{$rowIdx}+J{$rowIdx}");
+                $sheet->setCellValue("F{$rowIdx}", "=H{$rowIdx}+K{$rowIdx}");
+                $sheet->setCellValue("G{$rowIdx}", (int) $fila['prod_pdfs']);
+                $sheet->setCellValue("H{$rowIdx}", (int) $fila['prod_paginas']);
+                $sheet->setCellValue("I{$rowIdx}", "=IF(E{$rowIdx}>0,G{$rowIdx}/E{$rowIdx},0)");
+                $sheet->setCellValue("J{$rowIdx}", (int) $fila['rev_pdfs']);
+                $sheet->setCellValue("K{$rowIdx}", (int) $fila['rev_paginas']);
+                $sheet->setCellValue("L{$rowIdx}", "=IF(E{$rowIdx}>0,J{$rowIdx}/E{$rowIdx},0)");
+
+                $sheet->getStyle("C{$rowIdx}:L{$rowIdx}")->applyFromArray([
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                    'alignment' => [
+                        'horizontal' => Alignment::HORIZONTAL_CENTER,
+                        'vertical' => Alignment::VERTICAL_CENTER,
+                    ],
+                    'borders' => $borderThinBlack,
+                ]);
+                $sheet->getStyle("C{$rowIdx}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+
+                foreach (['E', 'F', 'G', 'H', 'J', 'K'] as $colNum) {
+                    $sheet->getStyle("{$colNum}{$rowIdx}")->getNumberFormat()->setFormatCode('#,##0');
+                }
+                $sheet->getStyle("I{$rowIdx}")->applyFromArray([
+                    'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                ]);
+                $sheet->getStyle("I{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                $sheet->getStyle("L{$rowIdx}")->applyFromArray([
+                    'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                ]);
+                $sheet->getStyle("L{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                $sheet->getRowDimension($rowIdx)->setRowHeight(20);
+
+                // Acumular para la hoja resumen POR FECHA (cuando hay más de un día)
+                $t = $fila['turno'];
+                if (!isset($resumenPorFechaTurno[$fecha][$t])) {
+                    $resumenPorFechaTurno[$fecha][$t] = [
+                        'prod_pdfs' => 0,
+                        'prod_paginas' => 0,
+                        'rev_pdfs' => 0,
+                        'rev_paginas' => 0,
+                    ];
+                }
+                $resumenPorFechaTurno[$fecha][$t]['prod_pdfs'] += (int) $fila['prod_pdfs'];
+                $resumenPorFechaTurno[$fecha][$t]['prod_paginas'] += (int) $fila['prod_paginas'];
+                $resumenPorFechaTurno[$fecha][$t]['rev_pdfs'] += (int) $fila['rev_pdfs'];
+                $resumenPorFechaTurno[$fecha][$t]['rev_paginas'] += (int) $fila['rev_paginas'];
+
+                $rowIdx++;
+            }
+
+            $lastDataRow = $rowIdx - 1;
+
+            // Columna B combinada con "IREC"
+            if ($lastDataRow > $firstDataRow) {
+                $sheet->mergeCells("B{$firstDataRow}:B{$lastDataRow}");
+            }
+            $sheet->setCellValue("B{$firstDataRow}", 'IREC');
+            $sheet->getStyle("B{$firstDataRow}:B{$lastDataRow}")->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical' => Alignment::VERTICAL_CENTER,
+                ],
                 'borders' => [
-                    'allBorders' => [
+                    'outline' => [
                         'borderStyle' => Border::BORDER_THIN,
-                        'color' => ['rgb' => 'D9D9D9'],
+                        'color' => ['rgb' => '000000'],
                     ],
                 ],
             ]);
 
-            $rowIdx++;
+            $aplicarFilaTotales($sheet, $firstDataRow, $lastDataRow);
+            $aplicarAnchosColumnas($sheet, min(48, max(28, $maxNameLen + 4)));
         }
 
-        // Fila de Total General
-        $worksheet->setCellValue("A{$rowIdx}", 'Total General');
+        // Si el rango abarca más de un día, agregar hoja resumen "POR FECHA" (mismo formato visual)
+        if (count($resumenPorFechaTurno) > 1) {
+            $summarySheet = $spreadsheet->createSheet();
+            $summarySheet->setTitle('POR FECHA');
 
-        $currentChar = 'B';
-        foreach ($listaAcciones as $accion) {
-            $worksheet->setCellValue($currentChar . $rowIdx, $totalesAcciones[$accion]['pdfs']);
-            $currentChar = chr(ord($currentChar) + 1);
+            $rangoTexto = ($inicio && $fin)
+                ? date('d/m/Y', strtotime($inicio)) . ' AL ' . date('d/m/Y', strtotime($fin))
+                : 'RESUMEN GENERAL';
+            $tituloResumen = 'REVISIÓN - ' . $rangoTexto;
+            if ($turnoFiltro !== '') {
+                $tituloResumen .= ' (TURNO: ' . mb_strtoupper($turnoFiltro, 'UTF-8') . ')';
+            }
 
-            $worksheet->setCellValue($currentChar . $rowIdx, $totalesAcciones[$accion]['paginas']);
-            $currentChar = chr(ord($currentChar) + 1);
-        }
+            $aplicarEstiloEncabezados($summarySheet, $tituloResumen, '', 'RESUMEN POR FECHA', 'FECHA');
 
-        $worksheet->setCellValue($currentChar . $rowIdx, $totalPdfs);
-        $currentChar = chr(ord($currentChar) + 1);
+            $firstDataRow = 7;
+            $rowIdx = $firstDataRow;
 
-        $worksheet->setCellValue($currentChar . $rowIdx, $totalPaginas);
+            foreach ($resumenPorFechaTurno as $fecha => $turnosMap) {
+                uksort($turnosMap, function ($a, $b) use ($prioridadTurno) {
+                    $pa = $prioridadTurno($a);
+                    $pb = $prioridadTurno($b);
+                    return $pa !== $pb ? ($pa <=> $pb) : strcasecmp($a, $b);
+                });
 
-        $totalRange = "A{$rowIdx}:" . $currentChar . $rowIdx;
-        $worksheet->getStyle($totalRange)->applyFromArray([
-            'font' => ['bold' => true],
-            'alignment' => [
-                'horizontal' => Alignment::HORIZONTAL_CENTER,
-            ],
-            'fill' => [
-                'fillType' => Fill::FILL_SOLID,
-                'startColor' => ['rgb' => 'F2F2F2'],
-            ],
-            'borders' => [
-                'allBorders' => [
-                    'borderStyle' => Border::BORDER_THIN,
-                    'color' => ['rgb' => 'D9D9D9'],
+                $fechaStartRow = $rowIdx;
+                $fechaDisplay = strtotime($fecha) ? date('d/m/Y', strtotime($fecha)) : $fecha;
+
+                foreach ($turnosMap as $turnoNombre => $totales) {
+                    $summarySheet->setCellValue("C{$rowIdx}", $fechaDisplay);
+                    $summarySheet->setCellValue("D{$rowIdx}", $turnoNombre);
+                    $summarySheet->setCellValue("E{$rowIdx}", "=G{$rowIdx}+J{$rowIdx}");
+                    $summarySheet->setCellValue("F{$rowIdx}", "=H{$rowIdx}+K{$rowIdx}");
+                    $summarySheet->setCellValue("G{$rowIdx}", (int) $totales['prod_pdfs']);
+                    $summarySheet->setCellValue("H{$rowIdx}", (int) $totales['prod_paginas']);
+                    $summarySheet->setCellValue("I{$rowIdx}", "=IF(E{$rowIdx}>0,G{$rowIdx}/E{$rowIdx},0)");
+                    $summarySheet->setCellValue("J{$rowIdx}", (int) $totales['rev_pdfs']);
+                    $summarySheet->setCellValue("K{$rowIdx}", (int) $totales['rev_paginas']);
+                    $summarySheet->setCellValue("L{$rowIdx}", "=IF(E{$rowIdx}>0,J{$rowIdx}/E{$rowIdx},0)");
+
+                    $summarySheet->getStyle("C{$rowIdx}:L{$rowIdx}")->applyFromArray([
+                        'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                        'alignment' => [
+                            'horizontal' => Alignment::HORIZONTAL_CENTER,
+                            'vertical' => Alignment::VERTICAL_CENTER,
+                        ],
+                        'borders' => $borderThinBlack,
+                    ]);
+                    foreach (['E', 'F', 'G', 'H', 'J', 'K'] as $colNum) {
+                        $summarySheet->getStyle("{$colNum}{$rowIdx}")->getNumberFormat()->setFormatCode('#,##0');
+                    }
+                    $summarySheet->getStyle("I{$rowIdx}")->applyFromArray([
+                        'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                    ]);
+                    $summarySheet->getStyle("I{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                    $summarySheet->getStyle("L{$rowIdx}")->applyFromArray([
+                        'font' => ['bold' => true, 'size' => 10, 'color' => ['rgb' => '000000']],
+                    ]);
+                    $summarySheet->getStyle("L{$rowIdx}")->getNumberFormat()->setFormatCode('0.00%');
+                    $summarySheet->getRowDimension($rowIdx)->setRowHeight(20);
+
+                    $rowIdx++;
+                }
+
+                $fechaEndRow = $rowIdx - 1;
+                if ($fechaEndRow > $fechaStartRow) {
+                    $summarySheet->mergeCells("C{$fechaStartRow}:C{$fechaEndRow}");
+                }
+            }
+
+            $lastDataRow = $rowIdx - 1;
+            if ($lastDataRow > $firstDataRow) {
+                $summarySheet->mergeCells("B{$firstDataRow}:B{$lastDataRow}");
+            }
+            $summarySheet->setCellValue("B{$firstDataRow}", 'IREC');
+            $summarySheet->getStyle("B{$firstDataRow}:B{$lastDataRow}")->applyFromArray([
+                'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '000000']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFFFFF']],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical' => Alignment::VERTICAL_CENTER,
                 ],
-            ],
-        ]);
+                'borders' => [
+                    'outline' => [
+                        'borderStyle' => Border::BORDER_THIN,
+                        'color' => ['rgb' => '000000'],
+                    ],
+                ],
+            ]);
 
-        $worksheet->getStyle("A{$rowIdx}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
-
-        // Auto-ajustar ancho de columnas
-        $maxColNum = Coordinate::columnIndexFromString($currentChar);
-        for ($col = 1; $col <= $maxColNum; $col++) {
-            $colLetter = Coordinate::stringFromColumnIndex($col);
-            $worksheet->getColumnDimension($colLetter)->setAutoSize(true);
+            $aplicarFilaTotales($summarySheet, $firstDataRow, $lastDataRow);
+            $aplicarAnchosColumnas($summarySheet, 18);
         }
 
-        $fileName = 'Reporte_Sellos_Por_Dia_' . date('Ymd_His') . '.xlsx';
-        $writer = new Xlsx($spreadsheet);
+        $spreadsheet->setActiveSheetIndex(0);
 
-        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        header('Content-Disposition: attachment; filename="' . $fileName . '"');
-        header('Cache-Control: max-age=0');
+        $sufijoTurno = $turnoFiltro !== '' ? '_' . preg_replace('/[^A-Za-z0-9_-]/', '', $turnoFiltro) : '';
+        $fileName = 'Reporte_Revision_Por_Dia_' . date('Ymd_His') . $sufijoTurno . '.xlsx';
 
-        $writer->save('php://output');
-        exit;
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'max-age=0',
+        ]);
     }
 
     /**

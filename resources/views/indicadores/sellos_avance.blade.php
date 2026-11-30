@@ -89,17 +89,17 @@
                 <div class="card-body">
                     <h1>GRÁFICAS DE DESEMPEÑO CAPTURAS SELLOS</h1>
                     <div class="row mb-12 align-items-end" style="margin-bottom: 1rem;">
-                        <div class="col-12 col-sm-6 col-md-3 col-lg-2 mb-2">
+                        <div class="col-12 col-sm-6 col-md-3 mb-2">
                             <label for="fechaInicio" class="form-label font-weight-bold" style="font-size: 0.85rem;">Desde:</label>
                             <input type="date" id="fechaInicio" name="fechaInicio" class="form-control">
                         </div>
 
-                        <div class="col-12 col-sm-6 col-md-3 col-lg-2 mb-2">
+                        <div class="col-12 col-sm-6 col-md-3 mb-2">
                             <label for="fechaFin" class="form-label font-weight-bold" style="font-size: 0.85rem;">Hasta:</label>
                             <input type="date" id="fechaFin" name="fechaFin" class="form-control">
                         </div>
 
-                        <div class="col-12 col-sm-6 col-md-3 col-lg-2 mb-2">
+                        <div class="col-12 col-sm-6 col-md-3 mb-2">
                             <label for="tipoSello" class="form-label font-weight-bold" style="font-size: 0.85rem;">Tipo de Sello:</label>
                             <select id="tipoSello" name="tipoSello" class="form-control">
                                 <option value="">Todos</option>
@@ -110,9 +110,17 @@
                             </select>
                         </div>
 
-                        <div class="col-12 col-sm-6 col-md-3 col-lg-6 mb-2">
-                            <label class="form-label d-none d-lg-block"
-                                style="visibility: hidden; margin-bottom: 8px;">Reportes:</label>
+                        <div class="col-12 col-sm-6 col-md-3 mb-2">
+                            <label for="filtroTurno" class="form-label font-weight-bold" style="font-size: 0.85rem;">Turno:</label>
+                            <select id="filtroTurno" name="turno" class="form-control">
+                                <option value="">Todos</option>
+                                @foreach(($turnos ?? ['Matutino', 'Vespertino', 'Mixto', 'Calidad']) as $turnoOpt)
+                                    <option value="{{ $turnoOpt }}">{{ $turnoOpt }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="col-12 mt-2 mb-2">
                             <div class="d-flex flex-wrap" style="gap: 8px;">
                                 <button type="button" id="btnDescargarExcel" class="btn btn-success"
                                     style="background-color: #28a745; border-color: #28a745; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1 1 140px;"
@@ -179,6 +187,7 @@
         <input type="hidden" name="inicio" id="excelDiasFechaInicio">
         <input type="hidden" name="fin" id="excelDiasFechaFin">
         <input type="hidden" name="tipo_sello" id="excelDiasTipoSello">
+        <input type="hidden" name="turno" id="excelDiasTurno">
     </form>
 
     <div class="contenedor-kpis">
@@ -279,6 +288,7 @@
             const fechaInicioInput = document.getElementById('fechaInicio');
             const fechaFinInput = document.getElementById('fechaFin');
             const tipoSelloInput = document.getElementById('tipoSello');
+            const filtroTurnoInput = document.getElementById('filtroTurno');
 
             let chartDias;
             let chartPaginasDias;
@@ -309,6 +319,9 @@
             fechaInicioInput.addEventListener('change', cargarDashboard);
             fechaFinInput.addEventListener('change', cargarDashboard);
             tipoSelloInput.addEventListener('change', cargarDashboard);
+            if (filtroTurnoInput) {
+                filtroTurnoInput.addEventListener('change', cargarDashboard);
+            }
 
             // Reportes
             const btnDescargarExcel = document.getElementById('btnDescargarExcel');
@@ -335,6 +348,7 @@
                     document.getElementById('excelDiasFechaInicio').value = fechaInicioInput.value;
                     document.getElementById('excelDiasFechaFin').value = fechaFinInput.value;
                     document.getElementById('excelDiasTipoSello').value = tipoSelloInput.value;
+                    document.getElementById('excelDiasTurno').value = filtroTurnoInput ? filtroTurnoInput.value : '';
                     document.getElementById('formDescargarExcelDias').submit();
                 });
             }
@@ -395,6 +409,7 @@
                 const inicio = fechaInicioInput.value;
                 const fin = fechaFinInput.value;
                 const tipo_sello = tipoSelloInput.value;
+                const turno = filtroTurnoInput ? filtroTurnoInput.value : '';
 
                 if (!inicio || !fin) return;
 
@@ -415,7 +430,7 @@
                             'Content-Type': 'application/json',
                             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                         },
-                        body: JSON.stringify({ inicio, fin, tipo_sello }),
+                        body: JSON.stringify({ inicio, fin, tipo_sello, turno }),
                         signal: signal
                     });
 
