@@ -194,9 +194,14 @@ class StellumBridgeService
      * Descarga un PDF desde Stellum en streaming directo a disco (sin cargar el archivo completo en RAM).
      * Usa timeout amplio + CURLOPT_LOW_SPEED_LIMIT para no cortar descargas activas de PDFs pesados (20+ MB),
      * abortando únicamente si el flujo se congela realmente.
+     * Si se proporciona $onProgress, invoca el callback cada ~1s con bytes, total, porcentaje y velocidad real.
      */
-    public function descargarPdfAArchivo(int $indicePdfId, string $destinoPath, ?int $timeoutSeconds = null): array
-    {
+    public function descargarPdfAArchivo(
+        int $indicePdfId,
+        string $destinoPath,
+        ?int $timeoutSeconds = null,
+        ?callable $onProgress = null
+    ): array {
         if ($this->baseUrl === '' || !preg_match('#^https?://#i', $this->baseUrl)) {
             return ['ok' => false, 'status' => 502, 'error' => 'STELLUM_BRIDGE_URL no configurada en .env'];
         }
@@ -222,13 +227,57 @@ class StellumBridgeService
             $curlOptions[CURLOPT_TCP_KEEPINTVL] = 15;
         }
 
+        $guzzleOptions = ['curl' => $curlOptions];
+
+        if ($onProgress !== null) {
+            $inicioTs = microtime(true);
+            $ultimoEmitTs = $inicioTs;
+            $ultimosBytes = 0;
+
+            $guzzleOptions['progress'] = static function (
+                $downloadTotal,
+                $downloadedBytes
+            ) use ($onProgress, $inicioTs, &$ultimoEmitTs, &$ultimosBytes): void {
+                $downloaded = (int) $downloadedBytes;
+                $total = (int) $downloadTotal;
+                if ($downloaded <= 0) {
+                    return;
+                }
+
+                $ahora = microtime(true);
+                $dt = $ahora - $ultimoEmitTs;
+                if ($dt < 1.0 && ($total <= 0 || $downloaded < $total)) {
+                    return;
+                }
+
+                $deltaBytes = max(0, $downloaded - $ultimosBytes);
+                $bpsInst = $dt > 0 ? ($deltaBytes / $dt) : 0;
+                $dtTotal = max(0.05, $ahora - $inicioTs);
+                $bpsProm = $downloaded / $dtTotal;
+
+                $ultimoEmitTs = $ahora;
+                $ultimosBytes = $downloaded;
+
+                $onProgress([
+                    'bytes_recibidos'     => $downloaded,
+                    'bytes_totales'       => $total,
+                    'mb_recibidos'        => round($downloaded / 1048576, 2),
+                    'mb_totales'          => $total > 0 ? round($total / 1048576, 2) : null,
+                    'porcentaje'          => $total > 0 ? min(100, round(($downloaded / $total) * 100, 1)) : null,
+                    'velocidad_kbps'      => round($bpsInst / 1024, 1),
+                    'velocidad_mbps'      => round(($bpsInst * 8) / 1000000, 2),
+                    'velocidad_prom_kbps' => round($bpsProm / 1024, 1),
+                ]);
+            };
+        }
+
         $url = $this->baseUrl . '/indice-pdfs/' . $indicePdfId . '/stream';
 
         try {
             $response = Http::withToken($this->token)
                 ->connectTimeout(20)
                 ->timeout($timeout)
-                ->withOptions(['curl' => $curlOptions])
+                ->withOptions($guzzleOptions)
                 ->sink($destinoPath)
                 ->get($url);
 

@@ -293,4 +293,33 @@ class PdfCacheTest extends TestCase
         $this->assertFileDoesNotExist($this->tempCacheDir . DIRECTORY_SEPARATOR . '301.pdf');
         $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '302.pdf');
     }
+
+    public function test_cache_service_emite_eventos_reverb_al_descargar_y_eliminar(): void
+    {
+        \Illuminate\Support\Facades\Event::fake([\App\Events\PdfCacheActualizadoEvent::class]);
+
+        $pdfBytes = $this->pdfValidoBytes();
+        Http::fake([
+            'https://stellum.test/api/captura-bridge/indice-pdfs/405/stream' => Http::response($pdfBytes, 200),
+        ]);
+
+        $cache = app(\App\Services\PdfCacheService::class);
+        $res = $cache->asegurarEnCache(405, 60);
+        $this->assertTrue($res['ok']);
+
+        \Illuminate\Support\Facades\Event::assertDispatched(
+            \App\Events\PdfCacheActualizadoEvent::class,
+            fn ($e) => $e->accion === 'descargando' && ($e->datos['id'] ?? null) === 405
+        );
+        \Illuminate\Support\Facades\Event::assertDispatched(
+            \App\Events\PdfCacheActualizadoEvent::class,
+            fn ($e) => $e->accion === 'descargado' && ($e->datos['id'] ?? null) === 405
+        );
+
+        $cache->eliminarDeCache(405);
+        \Illuminate\Support\Facades\Event::assertDispatched(
+            \App\Events\PdfCacheActualizadoEvent::class,
+            fn ($e) => $e->accion === 'eliminado' && ($e->datos['id'] ?? null) === 405
+        );
+    }
 }

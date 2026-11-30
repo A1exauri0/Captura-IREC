@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\PdfCacheActualizadoEvent;
 use App\Models\ArchivoSesion;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -68,6 +69,27 @@ class PdfCacheService
             }
 
             usleep(150_000); // 150 ms antes de reintentar
+        }
+    }
+
+    /**
+     * Emite un evento en tiempo real vía Laravel Reverb para actualizar el panel de Caché SSD sin recargas.
+     * Nunca interrumpe la descarga/operación si Reverb no está disponible.
+     */
+    private function emitirEventoCache(string $accion, array $extra = []): void
+    {
+        try {
+            $stats = $this->estadisticas();
+            $stats['porcentaje'] = $stats['max_mb'] > 0
+                ? min(100, round(($stats['total_mb'] / $stats['max_mb']) * 100, 1))
+                : 0;
+
+            broadcast(new PdfCacheActualizadoEvent($accion, array_merge([
+                'stats'    => $stats,
+                'semaforo' => $this->estadoSemaforo(),
+            ], $extra)));
+        } catch (\Throwable $e) {
+            // No interrumpir el flujo de caché si WebSockets no responde
         }
     }
 
@@ -172,10 +194,32 @@ class PdfCacheService
             $tmpPath = $this->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.' . getmypid() . '.tmp';
             @unlink($tmpPath);
 
-            $desc = $this->bridge->descargarPdfAArchivo($indiceId, $tmpPath, $timeout);
+            $inicioDescarga = microtime(true);
+
+            $this->emitirEventoCache('descargando', [
+                'id' => $indiceId,
+            ]);
+
+            $desc = $this->bridge->descargarPdfAArchivo(
+                $indiceId,
+                $tmpPath,
+                $timeout,
+                function (array $progreso) use ($indiceId): void {
+                    $this->emitirEventoCache('progreso', array_merge([
+                        'id' => $indiceId,
+                    ], $progreso));
+                }
+            );
 
             if (!$desc['ok'] || !is_file($tmpPath)) {
                 @unlink($tmpPath);
+                $this->liberarSlotDescarga($slotFp);
+                $slotFp = null;
+
+                $this->emitirEventoCache('error', [
+                    'id'    => $indiceId,
+                    'error' => $desc['error'] ?? 'No se pudo descargar el PDF desde Stellum',
+                ]);
 
                 return [
                     'ok'     => false,
@@ -201,6 +245,13 @@ class PdfCacheService
                     'indice_pdf_id' => $indiceId,
                     'bytes'         => $size,
                 ]);
+                $this->liberarSlotDescarga($slotFp);
+                $slotFp = null;
+
+                $this->emitirEventoCache('error', [
+                    'id'    => $indiceId,
+                    'error' => 'Archivo devuelto por Stellum no es un PDF válido',
+                ]);
 
                 return [
                     'ok'     => false,
@@ -217,6 +268,23 @@ class PdfCacheService
                 @unlink($tmpPath);
             }
             @chmod($finalPath, 0664);
+
+            $this->liberarSlotDescarga($slotFp);
+            $slotFp = null;
+
+            $duracionSeg = max(0.05, microtime(true) - $inicioDescarga);
+            $velPromKbps = round(($size / $duracionSeg) / 1024, 1);
+            $velPromMbps = round((($size * 8) / $duracionSeg) / 1000000, 2);
+
+            $this->emitirEventoCache('descargado', [
+                'id'             => $indiceId,
+                'bytes'          => $size,
+                'mb'             => round($size / 1048576, 2),
+                'duracion_seg'   => round($duracionSeg, 2),
+                'velocidad_kbps' => $velPromKbps,
+                'velocidad_mbps' => $velPromMbps,
+                'mtime'          => date('Y-m-d H:i:s', (int) @filemtime($finalPath)),
+            ]);
 
             return [
                 'ok'     => true,
@@ -238,8 +306,12 @@ class PdfCacheService
 
     public function eliminarDeCache(int $indiceId): void
     {
+        $existed = is_file($this->rutaArchivo($indiceId));
         @unlink($this->rutaArchivo($indiceId));
         @unlink($this->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.lock');
+        if ($existed) {
+            $this->emitirEventoCache('eliminado', ['id' => $indiceId]);
+        }
     }
 
     /**
@@ -335,12 +407,18 @@ class PdfCacheService
 
         $remainingFiles = count(glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: []);
 
-        return [
+        $resPurga = [
             'deleted'         => $deleted,
             'freed_mb'        => round($freedBytes / 1048576, 2),
             'remaining_files' => $remainingFiles,
             'remaining_mb'    => round(max(0, $totalBytes) / 1048576, 2),
         ];
+
+        if ($deleted > 0) {
+            $this->emitirEventoCache('purgado', $resPurga);
+        }
+
+        return $resPurga;
     }
 
     public function estadisticas(): array
@@ -687,10 +765,16 @@ class PdfCacheService
             @unlink($orphan);
         }
 
-        return [
+        $resLimpieza = [
             'deleted'        => $deleted,
             'skipped_active' => $skippedActive,
             'freed_mb'       => round($freedBytes / 1048576, 2),
         ];
+
+        if ($deleted > 0) {
+            $this->emitirEventoCache('limpiado', $resLimpieza);
+        }
+
+        return $resLimpieza;
     }
 }

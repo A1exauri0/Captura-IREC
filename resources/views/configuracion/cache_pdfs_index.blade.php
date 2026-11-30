@@ -7,14 +7,11 @@
 
 @section('crud_acciones')
     <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
-        <button type="button" id="btnToggleAutoRefresh" class="btn btn-success btn-sm font-weight-bold" title="Activar o pausar actualización automática cada 5 segundos">
-            <i class="fa-solid fa-circle fa-beat-fade mr-1" style="font-size: 8px;"></i>
-            <span id="lblAutoRefresh">En vivo (5s)</span>
-        </button>
+        <span id="badgeWsCache" class="badge badge-secondary px-2 py-2 d-inline-flex align-items-center" style="gap: 6px;" title="Estado de conexión en tiempo real vía Laravel Reverb">
+            <i class="fa-solid fa-circle" style="font-size: 8px;"></i>
+            <span>Conectando WebSocket...</span>
+        </span>
         <span id="lblUltimaAct" class="text-xs text-muted font-monospace mr-1">—</span>
-        <button type="button" id="btnRefrescarEstado" class="btn btn-outline-secondary btn-sm">
-            <i class="fa-solid fa-rotate mr-1"></i> Actualizar
-        </button>
         <button type="button" id="btnPurgarExcedentes" class="btn btn-outline-warning btn-sm text-dark font-weight-bold">
             <i class="fa-solid fa-broom mr-1"></i> Purgar Expirados
         </button>
@@ -55,15 +52,18 @@
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-body py-3">
                     <div class="d-flex justify-content-between align-items-center mb-1">
-                        <span class="text-xs font-weight-bold text-uppercase text-muted">Semáforo Descargas</span>
-                        <i class="fa-solid fa-traffic-light text-warning"></i>
+                        <span class="text-xs font-weight-bold text-uppercase text-muted">Semáforo y Velocidad</span>
+                        <i class="fa-solid fa-gauge-high text-primary"></i>
                     </div>
-                    <div class="h5 font-weight-bold mb-1">
-                        <span id="kpiSlotsOcupados">{{ $semaforo['ocupados'] }}</span> / <span id="kpiSlotsMax">{{ $semaforo['max_slots'] }}</span>
-                        <small class="text-muted font-weight-normal">activas</small>
+                    <div class="h5 font-weight-bold mb-1 d-flex align-items-baseline justify-content-between">
+                        <span>
+                            <span id="kpiSlotsOcupados">{{ $semaforo['ocupados'] }}</span> / <span id="kpiSlotsMax">{{ $semaforo['max_slots'] }}</span>
+                            <small class="text-muted font-weight-normal">activas</small>
+                        </span>
+                        <span id="kpiVelocidadActual" class="badge badge-light border text-primary font-monospace" style="font-size: 12px;">0 KB/s</span>
                     </div>
-                    <div class="text-xs text-muted">
-                        Timeout: <strong>{{ $config['timeout'] }}s</strong> · Min: <strong>{{ $config['low_speed_kb'] }} KB/s</strong> ({{ $config['low_speed_time'] }}s)
+                    <div class="text-xs text-muted" id="kpiVelocidadDetalle">
+                        Sin descargas activas · Timeout: <strong>{{ $config['timeout'] }}s</strong>
                     </div>
                     <div class="text-xs mt-1">
                         X-Accel-Redirect:
@@ -116,6 +116,19 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Panel de Descargas Activas en Tiempo Real (visible solo cuando hay flujos activos vía Reverb) -->
+    <div id="panelDescargasEnVivo" class="card border-0 shadow-sm mb-3 d-none" style="border-left: 4px solid #034d6d !important;">
+        <div class="card-body py-2.5">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="text-xs font-weight-bold text-uppercase text-primary">
+                    <i class="fa-solid fa-bolt fa-beat-fade mr-1"></i> Descargas Activas en Tiempo Real
+                </span>
+                <span id="lblVelocidadTotalVivo" class="badge badge-primary font-monospace">0 KB/s (0.00 Mbps)</span>
+            </div>
+            <div id="listaDescargasEnVivo" class="d-flex flex-column" style="gap: 8px;"></div>
         </div>
     </div>
 
@@ -238,12 +251,110 @@
     const urlLimpiarTodo = '{{ route("admin.cache_pdfs.limpiar_todo") }}';
 
     let ultimosProximos = [];
+    let descargasActivasMap = new Map();
+    let ultimaVelocidadTexto = 'Sin descargas activas · Timeout: {{ $config['timeout'] }}s';
     let cancelandoBatch = false;
     let ejecutandoBatch = false;
     let cargandoEstado = false;
-    let autoRefreshActivo = true;
-    let timerAutoRefresh = null;
-    const INTERVALO_REFRESH_MS = 5000;
+    let timerSyncDebounced = null;
+
+    function formatearVelocidad(kbps) {
+        const val = Number(kbps || 0);
+        if (val >= 1024) {
+            return `${(val / 1024).toFixed(2)} MB/s`;
+        }
+        return `${val.toFixed(1)} KB/s`;
+    }
+
+    function renderDescargasEnVivo() {
+        const panel = document.getElementById('panelDescargasEnVivo');
+        const lista = document.getElementById('listaDescargasEnVivo');
+        const kpiVel = document.getElementById('kpiVelocidadActual');
+        const kpiDet = document.getElementById('kpiVelocidadDetalle');
+        const lblTot = document.getElementById('lblVelocidadTotalVivo');
+
+        let totalKbps = 0;
+        let totalMbps = 0;
+        const activas = Array.from(descargasActivasMap.values());
+        activas.forEach(d => {
+            totalKbps += Number(d.velocidad_kbps || 0);
+            totalMbps += Number(d.velocidad_mbps || 0);
+        });
+
+        if (kpiVel) {
+            kpiVel.textContent = activas.length > 0 ? formatearVelocidad(totalKbps) : '0 KB/s';
+            kpiVel.className = activas.length > 0
+                ? 'badge badge-primary font-monospace'
+                : 'badge badge-light border text-muted font-monospace';
+        }
+        if (kpiDet) {
+            kpiDet.innerHTML = activas.length > 0
+                ? `<strong class="text-primary">${totalMbps.toFixed(2)} Mbps</strong> (${activas.length} descarga${activas.length > 1 ? 's' : ''} en curso)`
+                : ultimaVelocidadTexto;
+        }
+        if (lblTot) {
+            lblTot.textContent = `${formatearVelocidad(totalKbps)} (${totalMbps.toFixed(2)} Mbps)`;
+        }
+
+        if (!panel || !lista) return;
+        if (activas.length === 0) {
+            panel.classList.add('d-none');
+            lista.innerHTML = '';
+            return;
+        }
+
+        panel.classList.remove('d-none');
+        lista.innerHTML = activas.map(d => {
+            const pct = d.porcentaje !== null && d.porcentaje !== undefined ? d.porcentaje : null;
+            const barraPct = pct !== null ? pct : 100;
+            const mbTxt = d.mb_totales ? `${d.mb_recibidos} / ${d.mb_totales} MB` : `${d.mb_recibidos || 0} MB`;
+            const pctTxt = pct !== null ? `${pct}%` : 'Transmitiendo...';
+            const velTxt = `${formatearVelocidad(d.velocidad_kbps)} (${Number(d.velocidad_mbps || 0).toFixed(2)} Mbps)`;
+            return `
+                <div>
+                    <div class="d-flex justify-content-between align-items-center text-xs mb-1">
+                        <span class="font-monospace font-weight-bold text-dark">
+                            <i class="fa-solid fa-file-pdf text-danger mr-1"></i>PDF #${d.id}
+                            <span class="text-muted font-weight-normal ml-1">${escapeHtml(d.nombre || '')}</span>
+                        </span>
+                        <span class="font-monospace">
+                            <strong class="text-primary">${velTxt}</strong>
+                            <span class="text-muted ml-2">${mbTxt} (${pctTxt})</span>
+                        </span>
+                    </div>
+                    <div class="progress" style="height: 7px;">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width: ${barraPct}%;"></div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function actualizarFilaEstadoEnVivo(pdfId) {
+        const tr = document.querySelector(`#tablaCola tbody tr[data-pdf-id="${pdfId}"]`);
+        if (!tr) return;
+        const td = tr.querySelector('.col-estado-disco');
+        if (!td) return;
+
+        const item = ultimosProximos.find(x => parseInt(x.id, 10) === pdfId);
+        const prog = descargasActivasMap.get(pdfId);
+        let html = '';
+
+        if (prog) {
+            const pctTxt = prog.porcentaje !== null && prog.porcentaje !== undefined ? ` ${prog.porcentaje}%` : '';
+            const velTxt = prog.velocidad_kbps > 0 ? ` · ${formatearVelocidad(prog.velocidad_kbps)}` : '';
+            html = `<span class="badge badge-primary"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Bajando${pctTxt}${velTxt}</span>`;
+        } else if (item && item.en_cache) {
+            html = '<span class="badge badge-success"><i class="fa-solid fa-check mr-1"></i>En disco</span>';
+        } else {
+            html = '<span class="badge badge-warning text-dark"><i class="fa-solid fa-clock mr-1"></i>Pendiente</span>';
+        }
+
+        if (item && item.en_captura) {
+            html += ' <span class="badge badge-info ml-1">En captura</span>';
+        }
+        td.innerHTML = html;
+    }
 
     function mostrarAlerta(tipo, mensaje) {
         const el = document.getElementById('alertaCache');
@@ -257,6 +368,161 @@
         return String(str ?? '').replace(/[&<>"']/g, m => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         }[m]));
+    }
+
+    function actualizarKpisRapidos(stats, semaforo) {
+        if (stats) {
+            document.getElementById('kpiTotalMb').textContent = stats.total_mb;
+            document.getElementById('kpiCountDisco').textContent = stats.count;
+            document.getElementById('badgeCountDisco').textContent = stats.count;
+            const barra = document.getElementById('barraUsoDisco');
+            if (barra && stats.porcentaje !== undefined) {
+                barra.style.width = `${stats.porcentaje}%`;
+                barra.className = `progress-bar ${stats.porcentaje > 85 ? 'bg-danger' : (stats.porcentaje > 60 ? 'bg-warning' : 'bg-info')}`;
+            }
+        }
+        if (semaforo) {
+            document.getElementById('kpiSlotsOcupados').textContent = semaforo.ocupados;
+            document.getElementById('kpiSlotsMax').textContent = semaforo.max_slots;
+        }
+        const lblUlt = document.getElementById('lblUltimaAct');
+        if (lblUlt) {
+            lblUlt.textContent = new Date().toLocaleTimeString('es-MX', { hour12: false });
+        }
+    }
+
+    function actualizarResumenColaDesdeMemoria() {
+        const total = ultimosProximos.length;
+        const enCache = ultimosProximos.filter(it => !!it.en_cache).length;
+        document.getElementById('kpiProximosListos').textContent = enCache;
+        document.getElementById('kpiProximosTotal').textContent = total;
+        document.getElementById('kpiProximosPendientes').textContent = Math.max(0, total - enCache);
+        document.getElementById('badgeCountCola').textContent = total;
+    }
+
+    function programarSyncTabla(ms = 1200) {
+        if (timerSyncDebounced) clearTimeout(timerSyncDebounced);
+        timerSyncDebounced = setTimeout(() => {
+            timerSyncDebounced = null;
+            cargarEstado(true);
+        }, ms);
+    }
+
+    function actualizarBadgeWs(conectado, texto) {
+        const el = document.getElementById('badgeWsCache');
+        if (!el) return;
+        if (conectado) {
+            el.className = 'badge badge-success px-2 py-2 d-inline-flex align-items-center';
+            el.innerHTML = `<i class="fa-solid fa-circle fa-beat-fade" style="font-size: 8px;"></i><span>${escapeHtml(texto || 'Reverb en vivo')}</span>`;
+        } else {
+            el.className = 'badge badge-warning text-dark px-2 py-2 d-inline-flex align-items-center';
+            el.innerHTML = `<i class="fa-solid fa-plug-circle-xmark"></i><span>${escapeHtml(texto || 'WebSocket desconectado')}</span>`;
+        }
+    }
+
+    function suscribirWebSockets() {
+        if (typeof window.Echo === 'undefined' || !window.Echo) {
+            actualizarBadgeWs(false, 'Reverb inactivo');
+            return;
+        }
+
+        try {
+            const conn = window.Echo.connector?.pusher?.connection;
+            if (conn) {
+                if (conn.state === 'connected') {
+                    actualizarBadgeWs(true, 'Reverb en vivo');
+                }
+                conn.bind('connected', () => actualizarBadgeWs(true, 'Reverb en vivo'));
+                conn.bind('disconnected', () => actualizarBadgeWs(false, 'Reconectando...'));
+                conn.bind('unavailable', () => actualizarBadgeWs(false, 'Reverb no disponible'));
+            } else {
+                actualizarBadgeWs(true, 'Reverb en vivo');
+            }
+
+            // 1. Eventos directos de caché SSD (descargando / progreso / descargado / error / eliminado / purgado / limpiado)
+            window.Echo.channel('monitoreo-cache-pdfs')
+                .listen('.cache.actualizado', (e) => {
+                    const accion = e.accion || '';
+                    const datos = e.datos || {};
+                    const pdfId = parseInt(datos.id || 0, 10);
+
+                    actualizarKpisRapidos(datos.stats, datos.semaforo);
+
+                    if (accion === 'descargando' && pdfId > 0) {
+                        const item = ultimosProximos.find(x => parseInt(x.id, 10) === pdfId);
+                        descargasActivasMap.set(pdfId, {
+                            id: pdfId,
+                            nombre: item ? item.nombre : '',
+                            mb_recibidos: 0,
+                            mb_totales: null,
+                            porcentaje: null,
+                            velocidad_kbps: 0,
+                            velocidad_mbps: 0,
+                        });
+                        renderDescargasEnVivo();
+                        actualizarFilaEstadoEnVivo(pdfId);
+                    } else if (accion === 'progreso' && pdfId > 0) {
+                        const item = ultimosProximos.find(x => parseInt(x.id, 10) === pdfId);
+                        descargasActivasMap.set(pdfId, {
+                            id: pdfId,
+                            nombre: item ? item.nombre : '',
+                            mb_recibidos: datos.mb_recibidos ?? 0,
+                            mb_totales: datos.mb_totales ?? null,
+                            porcentaje: datos.porcentaje ?? null,
+                            velocidad_kbps: datos.velocidad_kbps ?? 0,
+                            velocidad_mbps: datos.velocidad_mbps ?? 0,
+                        });
+                        renderDescargasEnVivo();
+                        actualizarFilaEstadoEnVivo(pdfId);
+                    } else if (accion === 'descargado' && pdfId > 0) {
+                        descargasActivasMap.delete(pdfId);
+                        if (datos.velocidad_kbps) {
+                            ultimaVelocidadTexto = `Última (#${pdfId}): <strong>${formatearVelocidad(datos.velocidad_kbps)}</strong> (${Number(datos.velocidad_mbps || 0).toFixed(2)} Mbps · ${datos.duracion_seg || 0}s)`;
+                        }
+                        renderDescargasEnVivo();
+                        const item = ultimosProximos.find(x => parseInt(x.id, 10) === pdfId);
+                        if (item) {
+                            item.en_cache = true;
+                            item.bytes = datos.bytes || item.bytes;
+                            item.mb = datos.mb ?? item.mb;
+                            item.mtime = datos.mtime || e.timestamp || item.mtime;
+                            actualizarResumenColaDesdeMemoria();
+                            renderTablaCola(ultimosProximos);
+                            aplicarFiltroTablas();
+                        }
+                        programarSyncTabla(1500);
+                    } else if (accion === 'error' && pdfId > 0) {
+                        descargasActivasMap.delete(pdfId);
+                        renderDescargasEnVivo();
+                        actualizarFilaEstadoEnVivo(pdfId);
+                    } else if (accion === 'eliminado' && pdfId > 0) {
+                        descargasActivasMap.delete(pdfId);
+                        renderDescargasEnVivo();
+                        const item = ultimosProximos.find(x => parseInt(x.id, 10) === pdfId);
+                        if (item) {
+                            item.en_cache = false;
+                            item.bytes = 0;
+                            item.mb = 0;
+                            item.mtime = null;
+                            actualizarResumenColaDesdeMemoria();
+                            renderTablaCola(ultimosProximos);
+                            aplicarFiltroTablas();
+                        }
+                        programarSyncTabla(1000);
+                    } else if (accion === 'purgado' || accion === 'limpiado') {
+                        programarSyncTabla(500);
+                    }
+                });
+
+            // 2. Cuando un capturista toma o libera un PDF, sincronizar badges "En captura" y cola
+            window.Echo.channel('monitoreo-lotes')
+                .listen('.lote.actualizado', () => {
+                    programarSyncTabla(1500);
+                });
+        } catch (err) {
+            console.warn('No se pudo suscribir a Laravel Echo en Caché PDFs:', err);
+            actualizarBadgeWs(false, 'Error WebSocket');
+        }
     }
 
     async function cargarEstado(silencioso = false) {
@@ -276,18 +542,7 @@
             const data = await resp.json();
             if (!data.ok) throw new Error(data.mensaje || 'No se pudo obtener el estado del caché.');
 
-            // KPIs disco
-            document.getElementById('kpiTotalMb').textContent = data.stats.total_mb;
-            document.getElementById('kpiCountDisco').textContent = data.stats.count;
-            const barra = document.getElementById('barraUsoDisco');
-            if (barra) {
-                barra.style.width = `${data.stats.porcentaje}%`;
-                barra.className = `progress-bar ${data.stats.porcentaje > 85 ? 'bg-danger' : (data.stats.porcentaje > 60 ? 'bg-warning' : 'bg-info')}`;
-            }
-
-            // KPIs semáforo
-            document.getElementById('kpiSlotsOcupados').textContent = data.semaforo.ocupados;
-            document.getElementById('kpiSlotsMax').textContent = data.semaforo.max_slots;
+            actualizarKpisRapidos(data.stats, data.semaforo);
 
             // KPIs cola
             document.getElementById('kpiProximosListos').textContent = data.resumen_proximos.en_cache;
@@ -308,11 +563,6 @@
             renderTablaCola(ultimosProximos);
             renderTablaDisco(data.en_disco || []);
             aplicarFiltroTablas();
-
-            const lblUlt = document.getElementById('lblUltimaAct');
-            if (lblUlt) {
-                lblUlt.textContent = new Date().toLocaleTimeString('es-MX', { hour12: false });
-            }
         } catch (err) {
             if (!silencioso) {
                 mostrarAlerta('danger', `<i class="fa-solid fa-circle-exclamation mr-1"></i> Error al consultar estado: ${escapeHtml(err.message)}`);
@@ -320,27 +570,6 @@
         } finally {
             cargandoEstado = false;
             if (btnRef) btnRef.disabled = false;
-        }
-    }
-
-    function iniciarAutoRefresh() {
-        if (timerAutoRefresh) clearInterval(timerAutoRefresh);
-        timerAutoRefresh = setInterval(() => {
-            if (!autoRefreshActivo || document.hidden) return;
-            cargarEstado(true);
-        }, INTERVALO_REFRESH_MS);
-    }
-
-    function actualizarBotonAutoRefresh() {
-        const btn = document.getElementById('btnToggleAutoRefresh');
-        const lbl = document.getElementById('lblAutoRefresh');
-        if (!btn || !lbl) return;
-        if (autoRefreshActivo) {
-            btn.className = 'btn btn-success btn-sm font-weight-bold';
-            btn.innerHTML = '<i class="fa-solid fa-circle fa-beat-fade mr-1" style="font-size: 8px;"></i><span id="lblAutoRefresh">En vivo (5s)</span>';
-        } else {
-            btn.className = 'btn btn-outline-secondary btn-sm font-weight-bold';
-            btn.innerHTML = '<i class="fa-solid fa-pause mr-1"></i><span id="lblAutoRefresh">Pausado</span>';
         }
     }
 
@@ -353,9 +582,12 @@
         }
 
         tbody.innerHTML = items.map(it => {
-            let badgeEstado = it.en_cache
-                ? '<span class="badge badge-success"><i class="fa-solid fa-check mr-1"></i>En disco</span>'
-                : '<span class="badge badge-warning text-dark"><i class="fa-solid fa-clock mr-1"></i>Pendiente</span>';
+            const prog = descargasActivasMap.get(parseInt(it.id, 10));
+            let badgeEstado = prog
+                ? `<span class="badge badge-primary"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Bajando${prog.porcentaje !== null && prog.porcentaje !== undefined ? ' ' + prog.porcentaje + '%' : ''}${prog.velocidad_kbps > 0 ? ' · ' + formatearVelocidad(prog.velocidad_kbps) : ''}</span>`
+                : (it.en_cache
+                    ? '<span class="badge badge-success"><i class="fa-solid fa-check mr-1"></i>En disco</span>'
+                    : '<span class="badge badge-warning text-dark"><i class="fa-solid fa-clock mr-1"></i>Pendiente</span>');
             if (it.en_captura) {
                 badgeEstado += ' <span class="badge badge-info ml-1">En captura</span>';
             }
@@ -375,7 +607,7 @@
                     <td class="font-monospace text-xs">${escapeHtml(it.nombre)}</td>
                     <td class="text-xs">${escapeHtml(it.delegacion || '—')}</td>
                     <td class="text-center">${it.paginas || '—'}</td>
-                    <td class="text-center">${badgeEstado}</td>
+                    <td class="text-center col-estado-disco">${badgeEstado}</td>
                     <td class="text-right font-monospace text-xs">${it.en_cache ? (it.mb + ' MB') : '—'}</td>
                     <td class="text-xs text-muted">${escapeHtml(it.mtime || '—')}</td>
                     <td class="text-right px-3 text-nowrap">${btnRecache}${btnDel}</td>
@@ -538,15 +770,6 @@
         eliminar: eliminarUno
     };
 
-    document.getElementById('btnRefrescarEstado')?.addEventListener('click', () => cargarEstado(false));
-    document.getElementById('btnToggleAutoRefresh')?.addEventListener('click', () => {
-        autoRefreshActivo = !autoRefreshActivo;
-        actualizarBotonAutoRefresh();
-        if (autoRefreshActivo) cargarEstado(true);
-    });
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && autoRefreshActivo) cargarEstado(true);
-    });
     document.getElementById('selectLimiteCola')?.addEventListener('change', () => cargarEstado(false));
     document.getElementById('filtroTablaCache')?.addEventListener('input', aplicarFiltroTablas);
     document.getElementById('btnPrecargarFaltantes')?.addEventListener('click', precargarFaltantesCola);
@@ -584,7 +807,12 @@
     });
 
     cargarEstado(false);
-    iniciarAutoRefresh();
+    // Esperar al DOMContentLoaded (donde layouts/app.blade.php inicializa window.Echo)
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => setTimeout(suscribirWebSockets, 150));
+    } else {
+        setTimeout(suscribirWebSockets, 150);
+    }
 })();
 </script>
 @endsection
