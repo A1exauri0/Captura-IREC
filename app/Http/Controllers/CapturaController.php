@@ -1278,8 +1278,11 @@ class CapturaController extends Controller
         if (str_starts_with($ruta, 'stellum:')) {
             $indiceId = (int) substr($ruta, 8);
             if ($indiceId > 0) {
+                $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
+                @set_time_limit($timeout + 30);
+
                 $cache = app(PdfCacheService::class);
-                $res = $cache->asegurarEnCache($indiceId, 95);
+                $res = $cache->asegurarEnCache($indiceId, $timeout);
 
                 if (!$res['ok'] || empty($res['path'])) {
                     $status = (int) ($res['status'] ?? 502);
@@ -2030,7 +2033,9 @@ class CapturaController extends Controller
 
         $idParaCache = $indicePdfIdReq ?: ($indiceIdsGrupo[0] ?? null);
         if ($idParaCache) {
-            $resCache = $cache->asegurarEnCache((int) $idParaCache, 95);
+            $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
+            @set_time_limit($timeout + 30);
+            $resCache = $cache->asegurarEnCache((int) $idParaCache, $timeout);
             if (!empty($resCache['ok']) && !empty($resCache['path']) && is_file($resCache['path'])) {
                 $rutaFuenteFisica = $resCache['path'];
             }

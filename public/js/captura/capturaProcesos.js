@@ -494,11 +494,26 @@ const CapturaProcesos = (() => {
     /**
      * Precarga en segundo plano el 2.º PDF que trabajará el capturista (reservándolo en archivos_sesiones
      * y descargando su Blob PDF en memoria) para que el cambio al terminar el actual sea instantáneo.
+     * Aplica un retraso escalonado aleatorio (6–14 s) cuando se llama automáticamente para evitar que
+     * 15+ capturistas disparen 30 descargas simultáneas al iniciar turno.
      */
-    async function precargarSiguientePdfEnSegundoPlano(ctx, datosPrefetchExistentes = null) {
+    async function precargarSiguientePdfEnSegundoPlano(ctx, datosPrefetchExistentes = null, sinRetraso = false) {
         if (typeof window !== 'undefined' && window.MODO_OPERACION_CAPTURA === 'muestreo') return;
         if (ctx.colaPrefetch && ctx.colaPrefetch.resp) return;
         if (ctx.precargandoEnCurso) return;
+
+        if (!datosPrefetchExistentes && !sinRetraso) {
+            if (ctx.timerPrefetch) {
+                clearTimeout(ctx.timerPrefetch);
+                ctx.timerPrefetch = null;
+            }
+            const delayMs = 6000 + Math.floor(Math.random() * 8000);
+            ctx.timerPrefetch = setTimeout(() => {
+                ctx.timerPrefetch = null;
+                precargarSiguientePdfEnSegundoPlano(ctx, null, true);
+            }, delayMs);
+            return;
+        }
 
         ctx.precargandoEnCurso = true;
         try {
@@ -1549,6 +1564,11 @@ const CapturaProcesos = (() => {
             "text-red-500",
         );
         if (!seguro) return;
+
+        if (ctx.timerPrefetch) {
+            clearTimeout(ctx.timerPrefetch);
+            ctx.timerPrefetch = null;
+        }
 
         if (ctx.loteActualId) {
             try {

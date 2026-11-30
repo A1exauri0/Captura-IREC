@@ -57,91 +57,31 @@ class PrefetchPdfsCommand extends Command
             }
         }
 
-        // 1. Priorizar PDFs actualmente en_captura que aún no estén en caché
-        $candidatos = [];
-        $completadosMap = [];
-
-        if (Schema::hasTable('archivos_sesiones')) {
-            $activos = ArchivoSesion::where('estado', 'en_captura')
-                ->whereNotNull('indice_pdf_id')
-                ->orderBy('id')
-                ->pluck('indice_pdf_id');
-
-            foreach ($activos as $id) {
-                $id = (int) $id;
-                if ($id > 0) {
-                    $candidatos[$id] = true;
-                }
-            }
-
-            $completadosMap = ArchivoSesion::where('estado', 'completado')
-                ->whereNotNull('indice_pdf_id')
-                ->pluck('indice_pdf_id')
-                ->map(fn ($v) => (int) $v)
-                ->flip()
-                ->all();
+        // 1. Obtener los próximos PDFs pendientes en el MISMO orden que IndiceArchivosBridgeController
+        //    (en_captura primero + orden='reciente_sin_datos_al_final' por fases 01_01_..01_05_, 01_, resto)
+        $resCandidatos = $cache->obtenerProximosCandidatosOrdenados($buffer, $tipo);
+        if (empty($resCandidatos['ok']) && !empty($resCandidatos['error'])) {
+            $this->warn('[prefetch] Stellum no respondió al índice: ' . $resCandidatos['error']);
         }
 
-        // 2. Recorrer el índice de Stellum por cursor hasta juntar $buffer PDFs pendientes
-        $afterId = 0;
-        $maxPaginas = 20;
+        $candidatos = array_column($resCandidatos['items'] ?? [], 'id');
 
-        for ($p = 0; $p < $maxPaginas && count($candidatos) < $buffer; $p++) {
-            $resp = $bridge->listarIndice([
-                'tipo'          => $tipo,
-                'clasificacion' => 'entregable',
-                'after_id'      => $afterId,
-                'limit'         => 100,
-            ]);
-
-            if (empty($resp['ok'])) {
-                $this->warn('[prefetch] Stellum no respondió al índice: ' . ($resp['error'] ?? 'error'));
-                break;
-            }
-
-            $items = $resp['items'] ?? [];
-            if (empty($items)) {
-                break;
-            }
-
-            foreach ($items as $item) {
-                $id = isset($item['id']) ? (int) $item['id'] : 0;
-                if ($id <= 0) {
-                    continue;
-                }
-                if ($id > $afterId) {
-                    $afterId = $id;
-                }
-                if (isset($completadosMap[$id])) {
-                    continue;
-                }
-                $candidatos[$id] = true;
-                if (count($candidatos) >= $buffer) {
-                    break;
-                }
-            }
-
-            $nextAfter = (int) ($resp['next_after_id'] ?? 0);
-            if ($nextAfter > $afterId) {
-                $afterId = $nextAfter;
-            }
-            if (count($items) < 100) {
-                break;
-            }
-        }
-
-        // 3. Descargar los que faltan en caché SSD (de forma secuencial/regulada por worker)
+        // 2. Descargar los que faltan en caché SSD (de forma secuencial/regulada por worker)
         $descargados = 0;
         $yaEnCache = 0;
 
-        foreach (array_keys($candidatos) as $id) {
+        foreach ($candidatos as $id) {
+            $id = (int) $id;
+            if ($id <= 0) {
+                continue;
+            }
             if ($cache->existeEnCache($id)) {
                 $yaEnCache++;
                 continue;
             }
 
             $inicio = microtime(true);
-            $res = $cache->asegurarEnCache($id, 120);
+            $res = $cache->asegurarEnCache($id);
             $elapsed = round(microtime(true) - $inicio, 2);
 
             if ($res['ok']) {

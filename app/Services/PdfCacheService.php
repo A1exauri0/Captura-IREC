@@ -35,15 +35,70 @@ class PdfCacheService
     }
 
     /**
-     * Garantiza que el PDF exista en el caché local SSD usando bloqueo por archivo y descarga atómica.
+     * Adquiere uno de los N slots globales de descarga concurrente hacia Stellum (semáforo vía flock)
+     * para evitar que 15+ capturistas saturen el túnel simultáneamente.
+     *
+     * @return resource|null
+     */
+    private function adquirirSlotDescarga(int $maxWaitSeconds = 180)
+    {
+        $maxSlots = max(1, (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 3));
+        $dir = $this->directorio();
+        $deadline = microtime(true) + max(5, $maxWaitSeconds);
+
+        // Orden aleatorio inicial para repartir equitativamente los slots entre procesos
+        $indices = range(0, $maxSlots - 1);
+        shuffle($indices);
+
+        while (true) {
+            foreach ($indices as $slot) {
+                $slotPath = $dir . DIRECTORY_SEPARATOR . 'download_slot_' . $slot . '.lock';
+                $fp = @fopen($slotPath, 'c+');
+                if (!$fp) {
+                    continue;
+                }
+                if (@flock($fp, LOCK_EX | LOCK_NB)) {
+                    return $fp;
+                }
+                @fclose($fp);
+            }
+
+            if (microtime(true) >= $deadline) {
+                return null;
+            }
+
+            usleep(150_000); // 150 ms antes de reintentar
+        }
+    }
+
+    /**
+     * Libera un slot global de descarga previamente adquirido.
+     *
+     * @param resource|null $fp
+     */
+    private function liberarSlotDescarga($fp): void
+    {
+        if (is_resource($fp)) {
+            @flock($fp, LOCK_UN);
+            @fclose($fp);
+        }
+    }
+
+    /**
+     * Garantiza que el PDF exista en el caché local SSD usando bloqueo por archivo,
+     * semáforo global de concurrencia y descarga atómica.
      *
      * @return array{ok:bool,path:?string,cached:bool,status:int,error:?string,bytes:int}
      */
-    public function asegurarEnCache(int $indiceId, int $timeoutSeconds = 120): array
+    public function asegurarEnCache(int $indiceId, ?int $timeoutSeconds = null): array
     {
         if ($indiceId <= 0) {
             return ['ok' => false, 'path' => null, 'cached' => false, 'status' => 404, 'error' => 'ID inválido', 'bytes' => 0];
         }
+
+        $timeout = ($timeoutSeconds !== null && $timeoutSeconds > 0)
+            ? $timeoutSeconds
+            : max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
 
         $finalPath = $this->rutaArchivo($indiceId);
         if ($this->existeEnCache($indiceId)) {
@@ -65,8 +120,42 @@ class PdfCacheService
             @flock($lockFp, LOCK_EX);
         }
 
+        $slotFp = null;
+
         try {
-            // Doble verificación tras adquirir lock (otro worker pudo haberlo descargado recién)
+            // Doble verificación tras adquirir lock por ID (otro worker pudo haberlo descargado recién)
+            if ($this->existeEnCache($indiceId)) {
+                @touch($finalPath);
+
+                return [
+                    'ok'     => true,
+                    'path'   => $finalPath,
+                    'cached' => true,
+                    'status' => 200,
+                    'error'  => null,
+                    'bytes'  => (int) @filesize($finalPath),
+                ];
+            }
+
+            // Adquirir un slot global del semáforo de descargas concurrentes hacia Stellum
+            $slotFp = $this->adquirirSlotDescarga(min(180, $timeout));
+            if ($slotFp === null) {
+                Log::warning('PdfCacheService: semáforo de descargas lleno tras espera máxima', [
+                    'indice_pdf_id' => $indiceId,
+                    'max_slots'     => (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 3),
+                ]);
+
+                return [
+                    'ok'     => false,
+                    'path'   => null,
+                    'cached' => false,
+                    'status' => 504,
+                    'error'  => 'Cola de descargas hacia Stellum saturada; intente nuevamente.',
+                    'bytes'  => 0,
+                ];
+            }
+
+            // Triple verificación tras obtener el slot global
             if ($this->existeEnCache($indiceId)) {
                 @touch($finalPath);
 
@@ -83,7 +172,7 @@ class PdfCacheService
             $tmpPath = $this->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.' . getmypid() . '.tmp';
             @unlink($tmpPath);
 
-            $desc = $this->bridge->descargarPdfAArchivo($indiceId, $tmpPath, $timeoutSeconds);
+            $desc = $this->bridge->descargarPdfAArchivo($indiceId, $tmpPath, $timeout);
 
             if (!$desc['ok'] || !is_file($tmpPath)) {
                 @unlink($tmpPath);
@@ -138,6 +227,7 @@ class PdfCacheService
                 'bytes'  => $size,
             ];
         } finally {
+            $this->liberarSlotDescarga($slotFp);
             if ($lockFp) {
                 @flock($lockFp, LOCK_UN);
                 @fclose($lockFp);
@@ -167,8 +257,11 @@ class PdfCacheService
         $deleted = 0;
         $freedBytes = 0;
 
-        // 1. Limpiar .tmp y .lock huérfanos mayores a 20 min
+        // 1. Limpiar .tmp y .lock huérfanos mayores a 20 min (sin tocar los slots globales del semáforo)
         foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,lock}', GLOB_BRACE) ?: [] as $orphan) {
+            if (str_starts_with(basename($orphan), 'download_slot_')) {
+                continue;
+            }
             if (is_file($orphan) && ($ahora - (int) @filemtime($orphan)) > 1200) {
                 @unlink($orphan);
             }
@@ -264,6 +357,340 @@ class PdfCacheService
             'count'    => count($files),
             'total_mb' => round($bytes / 1048576, 2),
             'max_mb'   => (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480),
+        ];
+    }
+
+    /**
+     * Consulta los próximos PDFs pendientes en el MISMO orden operativo que IndiceArchivosBridgeController
+     * y CapturaController::buscarPdf():
+     *   1) Primero los PDFs actualmente en_captura que aún falten en caché.
+     *   2) Luego orden='reciente_sin_datos_al_final' por fases (01_01_..01_05_, 01_, resto),
+     *      omitiendo los ya completados en archivos_sesiones o ya registrados en auditoria_sellos.
+     *
+     * @return array{ok:bool,error:?string,items:array<int,array<string,mixed>>}
+     */
+    public function obtenerProximosCandidatosOrdenados(int $limite = 60, string $tipo = 'sellos'): array
+    {
+        $limite = max(1, min($limite, 500));
+        $enCapturaMap = [];
+        $completadosMap = [];
+
+        if (Schema::hasTable('archivos_sesiones')) {
+            $sesionesActivas = ArchivoSesion::where('estado', 'en_captura')
+                ->whereNotNull('indice_pdf_id')
+                ->orderBy('id')
+                ->get(['indice_pdf_id', 'archivo_nombre', 'hash_pdf', 'paginas']);
+
+            foreach ($sesionesActivas as $s) {
+                $sid = (int) $s->indice_pdf_id;
+                if ($sid > 0) {
+                    $enCapturaMap[$sid] = [
+                        'id'         => $sid,
+                        'nombre'     => (string) ($s->archivo_nombre ?? ('PDF #' . $sid)),
+                        'delegacion' => null,
+                        'paginas'    => (int) ($s->paginas ?? 0),
+                        'hash'       => $s->hash_pdf,
+                        'en_captura' => true,
+                    ];
+                }
+            }
+
+            $completadosMap = ArchivoSesion::where('estado', 'completado')
+                ->whereNotNull('indice_pdf_id')
+                ->pluck('indice_pdf_id')
+                ->map(fn ($v) => (int) $v)
+                ->flip()
+                ->all();
+        }
+
+        if (Schema::hasTable('auditoria_sellos')) {
+            $auditadosIds = \Illuminate\Support\Facades\DB::table('auditoria_sellos')
+                ->whereNotNull('indice_pdf_id')
+                ->pluck('indice_pdf_id');
+            foreach ($auditadosIds as $aid) {
+                $aid = (int) $aid;
+                if ($aid > 0) {
+                    $completadosMap[$aid] = true;
+                }
+            }
+        }
+
+        $candidatos = [];
+        $hashesVistos = [];
+
+        // 1. Priorizar activos en_captura
+        foreach ($enCapturaMap as $sid => $meta) {
+            $candidatos[$sid] = $meta;
+            $h = strtolower(trim((string) ($meta['hash'] ?? '')));
+            if ($h !== '') {
+                $hashesVistos[$h] = true;
+            }
+            if (count($candidatos) >= $limite) {
+                break;
+            }
+        }
+
+        // 2. Recorrer el índice de Stellum en el mismo orden de IndiceArchivosBridgeController + CapturaController
+        $fases = [
+            ['q' => '01_01_'],
+            ['q' => '01_02_'],
+            ['q' => '01_03_'],
+            ['q' => '01_04_'],
+            ['q' => '01_05_'],
+            ['q' => '01_'],
+            ['q' => null],
+        ];
+
+        $ultimoError = null;
+        $algunoOk = false;
+
+        foreach ($fases as $fase) {
+            if (count($candidatos) >= $limite) {
+                break;
+            }
+
+            $maxPaginasFase = 6;
+            for ($page = 0; $page < $maxPaginasFase && count($candidatos) < $limite; $page++) {
+                $params = [
+                    'tipo'          => $tipo,
+                    'clasificacion' => 'entregable',
+                    'orden'         => 'reciente_sin_datos_al_final',
+                    'page'          => $page,
+                    'limit'         => 150,
+                ];
+                if (!empty($fase['q'])) {
+                    $params['q'] = $fase['q'];
+                }
+
+                $resp = $this->bridge->listarIndice($params);
+                if (empty($resp['ok'])) {
+                    $ultimoError = $resp['error'] ?? 'Stellum no respondió al índice';
+                    break;
+                }
+                $algunoOk = true;
+
+                $items = $resp['items'] ?? [];
+                if (empty($items)) {
+                    break;
+                }
+
+                foreach ($items as $item) {
+                    $id = isset($item['id']) ? (int) $item['id'] : 0;
+                    if ($id <= 0 || isset($completadosMap[$id]) || isset($candidatos[$id])) {
+                        continue;
+                    }
+
+                    $h = strtolower(trim((string) ($item['hash'] ?? '')));
+                    if ($h !== '' && isset($hashesVistos[$h])) {
+                        continue;
+                    }
+                    if ($h !== '') {
+                        $hashesVistos[$h] = true;
+                    }
+
+                    $candidatos[$id] = [
+                        'id'         => $id,
+                        'nombre'     => (string) ($item['nombre'] ?? ('PDF #' . $id)),
+                        'delegacion' => $item['delegacion'] ?? null,
+                        'paginas'    => (int) ($item['paginas'] ?? 0),
+                        'hash'       => $item['hash'] ?? null,
+                        'en_captura' => isset($enCapturaMap[$id]),
+                    ];
+
+                    if (count($candidatos) >= $limite) {
+                        break;
+                    }
+                }
+
+                if (empty($resp['has_more']) && count($items) < 150) {
+                    break;
+                }
+            }
+        }
+
+        // Enriquecer cada candidato con su estatus real en disco SSD
+        $resultado = [];
+        $pos = 1;
+        foreach ($candidatos as $id => $meta) {
+            $path = $this->rutaArchivo($id);
+            $enCache = is_file($path) && (int) @filesize($path) > 100;
+            $bytes = $enCache ? (int) @filesize($path) : 0;
+            $mtime = $enCache ? (int) @filemtime($path) : null;
+
+            $resultado[] = [
+                'posicion'    => $pos++,
+                'id'          => $id,
+                'nombre'      => $meta['nombre'],
+                'delegacion'  => $meta['delegacion'],
+                'paginas'     => $meta['paginas'],
+                'hash'        => $meta['hash'],
+                'en_captura'  => (bool) $meta['en_captura'],
+                'en_cache'    => $enCache,
+                'bytes'       => $bytes,
+                'mb'          => round($bytes / 1048576, 2),
+                'mtime'       => $mtime ? date('Y-m-d H:i:s', $mtime) : null,
+            ];
+        }
+
+        return [
+            'ok'    => $algunoOk || !empty($resultado),
+            'error' => (!$algunoOk && empty($resultado)) ? $ultimoError : null,
+            'items' => $resultado,
+        ];
+    }
+
+    /**
+     * Inspecciona el estado en tiempo real de los slots del semáforo global de descargas.
+     *
+     * @return array{max_slots:int,ocupados:int,libres:int}
+     */
+    public function estadoSemaforo(): array
+    {
+        $maxSlots = max(1, (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 3));
+        $dir = $this->directorio();
+        $ocupados = 0;
+
+        for ($slot = 0; $slot < $maxSlots; $slot++) {
+            $slotPath = $dir . DIRECTORY_SEPARATOR . 'download_slot_' . $slot . '.lock';
+            if (!is_file($slotPath)) {
+                continue;
+            }
+            $fp = @fopen($slotPath, 'c+');
+            if (!$fp) {
+                continue;
+            }
+            if (@flock($fp, LOCK_EX | LOCK_NB)) {
+                @flock($fp, LOCK_UN);
+            } else {
+                $ocupados++;
+            }
+            @fclose($fp);
+        }
+
+        return [
+            'max_slots' => $maxSlots,
+            'ocupados'  => $ocupados,
+            'libres'    => max(0, $maxSlots - $ocupados),
+        ];
+    }
+
+    /**
+     * Lista todos los archivos PDF almacenados actualmente en el directorio de caché SSD.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function listarArchivosEnDisco(): array
+    {
+        $dir = $this->directorio();
+        $files = glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: [];
+        $ahora = time();
+
+        $sesionesMap = [];
+        if (Schema::hasTable('archivos_sesiones')) {
+            $sesiones = ArchivoSesion::whereNotNull('indice_pdf_id')
+                ->orderByDesc('id')
+                ->get(['indice_pdf_id', 'archivo_nombre', 'estado', 'paginas']);
+            foreach ($sesiones as $s) {
+                $sid = (int) $s->indice_pdf_id;
+                if ($sid > 0 && !isset($sesionesMap[$sid])) {
+                    $sesionesMap[$sid] = [
+                        'nombre'  => $s->archivo_nombre,
+                        'estado'  => $s->estado,
+                        'paginas' => (int) ($s->paginas ?? 0),
+                    ];
+                }
+            }
+        }
+
+        $lista = [];
+        foreach ($files as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            $id = (int) basename($file, '.pdf');
+            $bytes = (int) @filesize($file);
+            $mtime = (int) @filemtime($file);
+
+            $header = '';
+            $fh = @fopen($file, 'rb');
+            if ($fh) {
+                $header = (string) fread($fh, 5);
+                fclose($fh);
+            }
+            $valido = $bytes >= 100 && str_starts_with($header, '%PDF');
+            $metaSesion = $sesionesMap[$id] ?? null;
+
+            $lista[] = [
+                'id'         => $id,
+                'archivo'    => basename($file),
+                'nombre'     => $metaSesion['nombre'] ?? null,
+                'estado_bd'  => $metaSesion['estado'] ?? 'en_cache',
+                'en_captura' => ($metaSesion['estado'] ?? '') === 'en_captura',
+                'bytes'      => $bytes,
+                'mb'         => round($bytes / 1048576, 2),
+                'valido'     => $valido,
+                'mtime'      => date('Y-m-d H:i:s', $mtime),
+                'mtime_ts'   => $mtime,
+                'edad_min'   => max(0, (int) floor(($ahora - $mtime) / 60)),
+            ];
+        }
+
+        usort($lista, fn ($a, $b) => $b['mtime_ts'] <=> $a['mtime_ts']);
+
+        return $lista;
+    }
+
+    /**
+     * Elimina todos los PDFs cacheados en disco que NO estén actualmente en_captura,
+     * además de archivos .tmp y .lock huérfanos (respetando download_slot_*.lock).
+     *
+     * @return array{deleted:int,skipped_active:int,freed_mb:float}
+     */
+    public function limpiarTodosNoActivos(): array
+    {
+        $dir = $this->directorio();
+        $enCapturaIds = [];
+
+        if (Schema::hasTable('archivos_sesiones')) {
+            $enCapturaIds = ArchivoSesion::where('estado', 'en_captura')
+                ->whereNotNull('indice_pdf_id')
+                ->pluck('indice_pdf_id')
+                ->map(fn ($v) => (int) $v)
+                ->flip()
+                ->all();
+        }
+
+        $deleted = 0;
+        $skippedActive = 0;
+        $freedBytes = 0;
+
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            $id = (int) basename($file, '.pdf');
+            if (isset($enCapturaIds[$id])) {
+                $skippedActive++;
+                continue;
+            }
+            $size = (int) @filesize($file);
+            if (@unlink($file)) {
+                $deleted++;
+                $freedBytes += $size;
+            }
+        }
+
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,lock}', GLOB_BRACE) ?: [] as $orphan) {
+            if (str_starts_with(basename($orphan), 'download_slot_')) {
+                continue;
+            }
+            @unlink($orphan);
+        }
+
+        return [
+            'deleted'        => $deleted,
+            'skipped_active' => $skippedActive,
+            'freed_mb'       => round($freedBytes / 1048576, 2),
         ];
     }
 }

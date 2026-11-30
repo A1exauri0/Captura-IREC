@@ -192,18 +192,43 @@ class StellumBridgeService
 
     /**
      * Descarga un PDF desde Stellum en streaming directo a disco (sin cargar el archivo completo en RAM).
+     * Usa timeout amplio + CURLOPT_LOW_SPEED_LIMIT para no cortar descargas activas de PDFs pesados (20+ MB),
+     * abortando únicamente si el flujo se congela realmente.
      */
-    public function descargarPdfAArchivo(int $indicePdfId, string $destinoPath, int $timeoutSeconds = 120): array
+    public function descargarPdfAArchivo(int $indicePdfId, string $destinoPath, ?int $timeoutSeconds = null): array
     {
         if ($this->baseUrl === '' || !preg_match('#^https?://#i', $this->baseUrl)) {
             return ['ok' => false, 'status' => 502, 'error' => 'STELLUM_BRIDGE_URL no configurada en .env'];
+        }
+
+        $timeout = ($timeoutSeconds !== null && $timeoutSeconds > 0)
+            ? $timeoutSeconds
+            : max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
+
+        $lowSpeedLimit = max(1024, (int) config('services.stellum_bridge.pdf_low_speed_limit', 10240));
+        $lowSpeedTime  = max(15, (int) config('services.stellum_bridge.pdf_low_speed_time', 45));
+
+        $curlOptions = [
+            CURLOPT_LOW_SPEED_LIMIT => $lowSpeedLimit,
+            CURLOPT_LOW_SPEED_TIME  => $lowSpeedTime,
+        ];
+        if (defined('CURLOPT_TCP_KEEPALIVE')) {
+            $curlOptions[CURLOPT_TCP_KEEPALIVE] = 1;
+        }
+        if (defined('CURLOPT_TCP_KEEPIDLE')) {
+            $curlOptions[CURLOPT_TCP_KEEPIDLE] = 30;
+        }
+        if (defined('CURLOPT_TCP_KEEPINTVL')) {
+            $curlOptions[CURLOPT_TCP_KEEPINTVL] = 15;
         }
 
         $url = $this->baseUrl . '/indice-pdfs/' . $indicePdfId . '/stream';
 
         try {
             $response = Http::withToken($this->token)
-                ->timeout($timeoutSeconds)
+                ->connectTimeout(20)
+                ->timeout($timeout)
+                ->withOptions(['curl' => $curlOptions])
                 ->sink($destinoPath)
                 ->get($url);
 

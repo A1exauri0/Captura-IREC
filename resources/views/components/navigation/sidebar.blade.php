@@ -135,6 +135,13 @@
                 "active_routes": ["admin.equipos.*", "admin.pcs.*"]
             },
             {
+                "label": "Caché de PDFs (SSD)",
+                "icon": "fa-solid fa-hard-drive",
+                "route": "admin.cache_pdfs.index",
+                "active_routes": ["admin.cache_pdfs.*"],
+                "only_admin": true
+            },
+            {
                 "id": "submenu-catalogos",
                 "label": "Catálogos",
                 "icon": "fa-solid fa-folder-tree",
@@ -206,6 +213,12 @@ JSON;
         ];
     } elseif ($esSupervisor && !$esAdminGlobal) {
         foreach ($menuSections as &$sec) {
+            if (!empty($sec['items'])) {
+                $sec['items'] = array_values(array_filter(
+                    $sec['items'],
+                    fn ($it) => empty($it['only_admin'])
+                ));
+            }
             if (($sec['section'] ?? '') === 'Tiempo Real' && !empty($sec['items'])) {
                 foreach ($sec['items'] as &$it) {
                     if (($it['id'] ?? '') === 'submenu-supervision' && !empty($it['children'])) {
@@ -224,7 +237,7 @@ JSON;
             if (!empty($sec['items'])) {
                 $sec['items'] = array_values(array_filter(
                     $sec['items'],
-                    fn ($it) => ($it['route'] ?? '') !== 'admin.dashboard.avance'
+                    fn ($it) => ($it['route'] ?? '') !== 'admin.dashboard.avance' && empty($it['only_admin'])
                 ));
             }
         }

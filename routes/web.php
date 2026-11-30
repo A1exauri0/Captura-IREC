@@ -15,6 +15,7 @@ use App\Http\Controllers\MuestreoController;
 use App\Http\Controllers\InventarioEquiposController;
 use App\Http\Controllers\DashboardAvanceController;
 use App\Http\Controllers\PcCapturaController;
+use App\Http\Controllers\PdfCacheController;
 
 // =========================================================================
 // AUTENTICACIÓN
@@ -258,5 +259,18 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/asignar-usuario', [InventarioEquiposController::class, 'asignarUsuario'])->name('asignar_usuario');
             Route::delete('/desasignar-usuario/{userId}/{asignacionId?}', [InventarioEquiposController::class, 'desasignarUsuario'])->name('desasignar_usuario');
         });
+
+        // Control y Monitoreo de Caché SSD de PDFs (exclusivo para superadmin y administrador)
+        Route::middleware(['role:superadmin|administrador'])
+            ->name('admin.cache_pdfs.')
+            ->prefix('cache-pdfs')
+            ->group(function () {
+                Route::get('/', [PdfCacheController::class, 'index'])->name('index');
+                Route::get('/estado', [PdfCacheController::class, 'estado'])->name('estado');
+                Route::post('/recachear/{id}', [PdfCacheController::class, 'recachear'])->name('recachear');
+                Route::delete('/archivo/{id}', [PdfCacheController::class, 'eliminarArchivo'])->name('eliminar');
+                Route::post('/purgar', [PdfCacheController::class, 'purgar'])->name('purgar');
+                Route::post('/limpiar-todo', [PdfCacheController::class, 'limpiarTodo'])->name('limpiar_todo');
+            });
     });
 });

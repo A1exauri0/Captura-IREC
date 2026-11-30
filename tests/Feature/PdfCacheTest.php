@@ -159,4 +159,138 @@ class PdfCacheTest extends TestCase
         $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '11.pdf');
         $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '12.pdf');
     }
+
+    public function test_semaforo_global_crea_libera_slot_y_purga_no_elimina_slots(): void
+    {
+        config([
+            'services.stellum_bridge.pdf_cache_max_concurrent' => 2,
+            'services.stellum_bridge.pdf_download_timeout'     => 180,
+        ]);
+
+        $user = $this->crearUsuario();
+        $pdfBytes = $this->pdfValidoBytes();
+
+        Http::fake([
+            'https://stellum.test/api/captura-bridge/indice-pdfs/55/stream' => Http::response($pdfBytes, 200, [
+                'Content-Type' => 'application/pdf',
+            ]),
+        ]);
+
+        $res = $this->actingAs($user)->get('/captura/ver-pdf?ruta=stellum:55');
+        $res->assertOk();
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '55.pdf');
+
+        // Debe existir al menos un archivo download_slot_*.lock y estar desbloqueado tras concluir la descarga
+        $slotFiles = glob($this->tempCacheDir . DIRECTORY_SEPARATOR . 'download_slot_*.lock') ?: [];
+        $this->assertNotEmpty($slotFiles);
+
+        foreach ($slotFiles as $slotFile) {
+            $fp = fopen($slotFile, 'c+');
+            $this->assertNotFalse($fp);
+            $this->assertTrue(flock($fp, LOCK_EX | LOCK_NB), 'El slot global debe quedar liberado tras la descarga.');
+            flock($fp, LOCK_UN);
+            fclose($fp);
+
+            // Simular antigüedad > 20 min para confirmar que purgarExcedentes() NO borra los slots
+            touch($slotFile, time() - 3600);
+        }
+
+        $cache = app(\App\Services\PdfCacheService::class);
+        $cache->purgarExcedentes();
+
+        foreach ($slotFiles as $slotFile) {
+            $this->assertFileExists($slotFile);
+        }
+    }
+
+    public function test_prefetch_usa_orden_reciente_sin_datos_al_final_de_indice_bridge(): void
+    {
+        $pdfBytes = $this->pdfValidoBytes();
+
+        Http::fake([
+            'https://stellum.test/api/captura-bridge/indice-pdfs/201/stream' => Http::response($pdfBytes, 200),
+            'https://stellum.test/api/captura-bridge/indice-pdfs*' => Http::response([
+                'ok'       => true,
+                'has_more' => false,
+                'items'    => [
+                    ['id' => 201, 'nombre' => '01_01_01_01_00_00_2025_0001_00.pdf', 'delegacion' => 'TUXTLA GUTIERREZ', 'paginas' => 3],
+                ],
+            ], 200),
+        ]);
+
+        $this->artisan('pdfs:prefetch', ['--buffer' => 1])
+            ->assertExitCode(0);
+
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '201.pdf');
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), '/indice-pdfs?')
+                && str_contains($request->url(), 'orden=reciente_sin_datos_al_final');
+        });
+    }
+
+    public function test_panel_cache_pdfs_solo_administrador_y_acciones_de_control(): void
+    {
+        \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'administrador', 'guard_name' => 'web']);
+        \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Supervisor - IREC', 'guard_name' => 'web']);
+
+        $admin = $this->crearUsuario();
+        $admin->assignRole('administrador');
+
+        $supervisor = $this->crearUsuario();
+        $supervisor->assignRole('Supervisor - IREC');
+
+        // Supervisor NO tiene acceso (solo superadmin / administrador)
+        $this->actingAs($supervisor)->get('/admin/cache-pdfs')->assertStatus(403);
+        $this->actingAs($supervisor)->getJson('/admin/cache-pdfs/estado')->assertStatus(403);
+
+        // Administrador SÍ tiene acceso a la vista y al estado JSON
+        $this->actingAs($admin)->get('/admin/cache-pdfs')->assertOk();
+
+        $pdfBytes = $this->pdfValidoBytes();
+        Http::fake([
+            'https://stellum.test/api/captura-bridge/indice-pdfs/301/stream' => Http::response($pdfBytes, 200),
+            'https://stellum.test/api/captura-bridge/indice-pdfs*' => Http::response([
+                'ok'       => true,
+                'has_more' => false,
+                'items'    => [
+                    ['id' => 301, 'nombre' => '01_01_01_01_00_00_2025_0010_00.pdf', 'delegacion' => 'TUXTLA GUTIERREZ', 'paginas' => 2],
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)->getJson('/admin/cache-pdfs/estado?limite=10')
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('proximos.0.id', 301)
+            ->assertJsonPath('proximos.0.en_cache', false);
+
+        // Re-cachear PDF #301
+        $this->actingAs($admin)->postJson('/admin/cache-pdfs/recachear/301', ['forzar' => true])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('id', 301);
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '301.pdf');
+
+        // Proteger PDF en_captura al limpiar todo
+        file_put_contents($this->tempCacheDir . DIRECTORY_SEPARATOR . '302.pdf', $pdfBytes);
+        ArchivoSesion::create([
+            'user_id'        => $admin->id,
+            'indice_pdf_id'  => 302,
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => 'activo_302.pdf',
+            'ruta_origen'    => 'stellum:302',
+            'ruta_hash'      => hash('sha256', 'stellum:302'),
+            'estado'         => 'en_captura',
+            'tomado_en'      => now(),
+        ]);
+
+        $this->actingAs($admin)->postJson('/admin/cache-pdfs/limpiar-todo')
+            ->assertOk()
+            ->assertJsonPath('resultado.deleted', 1)
+            ->assertJsonPath('resultado.skipped_active', 1);
+
+        $this->assertFileDoesNotExist($this->tempCacheDir . DIRECTORY_SEPARATOR . '301.pdf');
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '302.pdf');
+    }
 }

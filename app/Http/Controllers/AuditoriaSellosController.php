@@ -2148,8 +2148,11 @@ class AuditoriaSellosController extends Controller
         // 1. Si proviene de indice_archivos_pdfs (Stellum), servir desde el caché local SSD / Stellum Bridge
         $indicePdfId = (int) ($registro->indice_pdf_id ?? 0);
         if ($indicePdfId > 0) {
+            $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
+            @set_time_limit($timeout + 30);
+
             $cache = app(\App\Services\PdfCacheService::class);
-            $res = $cache->asegurarEnCache($indicePdfId, 95);
+            $res = $cache->asegurarEnCache($indicePdfId, $timeout);
             if (!empty($res['ok']) && !empty($res['path']) && is_file($res['path'])) {
                 $nombreDescarga = ($registro->archivo_nuevo ?: $registro->archivo_original ?: ('documento_' . $indicePdfId));
                 if (!str_ends_with(strtolower($nombreDescarga), '.pdf')) {
