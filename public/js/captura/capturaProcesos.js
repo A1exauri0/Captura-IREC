@@ -64,7 +64,9 @@ const CapturaProcesos = (() => {
         if (ctx.loteActualId) {
             const selloDel = document.getElementById('selloDel');
             const selloSecc = document.getElementById('selloSecc');
-            if (selloDel && selloDel.readOnly && selloSecc) selloSecc.focus();
+            const selloLibro = document.getElementById('selloLibro');
+            if (selloDel && selloDel.readOnly && selloSecc && selloSecc.readOnly && selloLibro) selloLibro.focus();
+            else if (selloDel && selloDel.readOnly && selloSecc) selloSecc.focus();
             else if (selloDel) selloDel.focus();
             else ctx.txtNombre.focus();
         }
@@ -196,7 +198,7 @@ const CapturaProcesos = (() => {
         indicesALlenar.forEach(idx => {
             const inputEl = document.getElementById(IDS_INPUTS_SELLOS[idx]);
             if (!inputEl) return;
-            if (idx === 5 && inputEl.readOnly) return;
+            if ((idx === 1 || idx === 5) && inputEl.readOnly) return;
             let valorCampo = '';
             if (segsActual && segsActual[idx] !== undefined) {
                 valorCampo = segsActual[idx];
@@ -1151,7 +1153,9 @@ const CapturaProcesos = (() => {
 
             const selloDel = document.getElementById('selloDel');
             const selloSecc = document.getElementById('selloSecc');
-            if (selloDel && selloDel.readOnly && selloSecc) selloSecc.focus();
+            const selloLibro = document.getElementById('selloLibro');
+            if (selloDel && selloDel.readOnly && selloSecc && selloSecc.readOnly && selloLibro) selloLibro.focus();
+            else if (selloDel && selloDel.readOnly && selloSecc) selloSecc.focus();
             else if (selloDel) selloDel.focus();
             else ctx.txtNombre.focus();
             const btnDup = document.getElementById("btnDuplicar");

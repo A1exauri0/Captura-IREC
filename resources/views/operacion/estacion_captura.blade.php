@@ -1466,6 +1466,9 @@
                 if (typeof window.ajustarAnchoInputDinamico === 'function') {
                     window.ajustarAnchoInputDinamico(campo);
                 }
+                if (idx === 3 && (opcion.toUpperCase().includes('ACTOS_Y_CONTRATOS') || opcion.toUpperCase().includes('CREDITO_AGRICOLA')) && campos[1]) {
+                    campos[1].value = '02';
+                }
                 cerrarMenuCatalogo(idx);
                 construirNombreSellos();
                 campos[idx + 1]?.focus();
@@ -1644,6 +1647,11 @@
                         }
                     }
                     if (campo.value !== limpio) campo.value = limpio;
+
+                    // Si en Tomo (idx 3) se escribe ACTOS_Y_CONTRATOS o CREDITO_AGRICOLA, forzar Sección = 02
+                    if (idx === 3 && (limpio.includes('ACTOS_Y_CONTRATOS') || limpio.includes('CREDITO_AGRICOLA')) && campos[1]) {
+                        campos[1].value = '02';
+                    }
 
                     /*
                      * DETECCIÓN AUTOMÁTICA DE FRACCIONAMIENTOS Y COLONIAS POR LIBRO:
@@ -1918,8 +1926,25 @@
                 construirNombreSellos();
             };
 
+            const inputSecc = campos[1];
             const inputFracc = campos[5];
             const btnToggleMenuFracc = document.getElementById('btnToggleMenuFracc');
+
+            function establecerBloqueoSeccion02(bloqueado) {
+                window._seccionBloqueada02 = !!bloqueado;
+                if (!inputSecc) return;
+                inputSecc.readOnly = !!bloqueado;
+                if (bloqueado) {
+                    inputSecc.value = '02';
+                    inputSecc.classList.remove('bg-gray-50', 'dark:bg-gray-800', 'border-gray-300', 'dark:border-gray-600', 'focus:bg-white', 'dark:focus:bg-gray-700');
+                    inputSecc.classList.add('bg-sky-50/80', 'dark:bg-sky-950/40', 'border-sky-300', 'dark:border-sky-700', 'cursor-not-allowed');
+                    inputSecc.title = 'Sección 02 asignada automáticamente para ACTOS_Y_CONTRATOS / CREDITO_AGRICOLA (no modificable)';
+                } else {
+                    inputSecc.classList.remove('bg-sky-50/80', 'dark:bg-sky-950/40', 'border-sky-300', 'dark:border-sky-700', 'cursor-not-allowed');
+                    inputSecc.classList.add('bg-gray-50', 'dark:bg-gray-800', 'border-gray-300', 'dark:border-gray-600', 'focus:bg-white', 'dark:focus:bg-gray-700');
+                    inputSecc.title = '';
+                }
+            }
 
             function extraerSegmentosNombreSellosLocal(nombre) {
                 const limpio = String(nombre || '').replace(/\.pdf$/i, '').trim().replace(/-/g, '_');
@@ -1969,7 +1994,16 @@
             window.aplicarReglaFraccionamientoOriginal = function(ctxRef) {
                 const pdf = (ctxRef && ctxRef.listaPdfs && ctxRef.indiceActual >= 0) ? ctxRef.listaPdfs[ctxRef.indiceActual] : null;
                 const nombreOrig = pdf ? (pdf.nombre || pdf.nombre_base_pdf || '') : '';
+                const nombreOrigUpper = String(nombreOrig).toUpperCase().replace(/-/g, '_');
                 const segs = extraerSegmentosNombreSellosLocal(nombreOrig);
+
+                // Regla: si el PDF dice ACTOS_Y_CONTRATOS o CREDITO_AGRICOLA, la sección SIEMPRE debe ser 02
+                const esActosOCredito = nombreOrigUpper.includes('ACTOS_Y_CONTRATOS') || nombreOrigUpper.includes('CREDITO_AGRICOLA');
+                if (ctxRef) {
+                    ctxRef.seccionForzada02 = esActosOCredito;
+                }
+                establecerBloqueoSeccion02(esActosOCredito);
+
                 const esFraccYColonias = !!(segs && String(segs[5] || '').toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS');
 
                 if (ctxRef) {

@@ -16,7 +16,6 @@ const CapturaMuestreoApp = (function () {
         'AUXILIAR_ACTOS_Y_CONTRATOS',
         'AUXILIAR_CREDITO_AGRICOLA',
         'AUXILIAR_DOCUMENTOS_PRIVADOS',
-        'CANCELACION'
     ];
 
     const CATALOGO_FRACC = [
@@ -195,7 +194,7 @@ const CapturaMuestreoApp = (function () {
             if (document.fullscreenElement) {
                 document.exitFullscreen();
             } else {
-                document.documentElement.requestFullscreen().catch(() => {});
+                document.documentElement.requestFullscreen().catch(() => { });
             }
         });
 
@@ -1742,11 +1741,10 @@ const CapturaMuestreoApp = (function () {
             fila.type = 'button';
             fila.dataset.valor = item.valor;
             fila.dataset.indice = idx;
-            fila.className = `w-full text-left px-4 py-2 text-sm font-semibold border-b border-gray-100 dark:border-gray-700 transition-colors ${
-                idx === 0
+            fila.className = `w-full text-left px-4 py-2 text-sm font-semibold border-b border-gray-100 dark:border-gray-700 transition-colors ${idx === 0
                     ? 'bg-brand text-white'
                     : 'text-gray-800 dark:text-gray-200 hover:bg-blue-50 dark:hover:bg-gray-700'
-            }`;
+                }`;
             fila.innerText = item.texto;
             fila.addEventListener('click', () => {
                 seleccionarValorCatalogo(item.valor);
@@ -1834,11 +1832,10 @@ const CapturaMuestreoApp = (function () {
             const btn = document.createElement('button');
             btn.type = 'button';
             const activo = del.clave === estado.delegacionClave;
-            btn.className = `w-full text-left px-3 py-2 rounded text-sm font-semibold flex items-center justify-between transition-colors ${
-                activo
+            btn.className = `w-full text-left px-3 py-2 rounded text-sm font-semibold flex items-center justify-between transition-colors ${activo
                     ? 'bg-brand text-white'
                     : 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200'
-            }`;
+                }`;
             btn.innerHTML = `<span><strong>${del.clave}</strong> - ${del.nombre}</span>${activo ? '<i class="fa-solid fa-check"></i>' : ''}`;
             btn.addEventListener('click', () => {
                 estado.delegacionClave = del.clave;

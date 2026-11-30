@@ -18,6 +18,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'role'                  => RoleMiddleware::class,
             'permission'            => PermissionMiddleware::class,
@@ -27,5 +29,15 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        $exceptions->render(function (\Illuminate\Session\TokenMismatchException $e, \Illuminate\Http\Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'ok'      => false,
+                    'mensaje' => 'Tu sesión expiró. Recarga la página e intenta de nuevo.',
+                ], 419);
+            }
+
+            return redirect()->route('login')
+                ->withErrors(['login' => 'La página de inicio de sesión expiró. Intenta ingresar nuevamente.']);
+        });
     })->create();

@@ -13,7 +13,6 @@ const CapturaReglas = (() => {
         'AUXILIAR_ACTOS_Y_CONTRATOS',
         'AUXILIAR_CREDITO_AGRICOLA',
         'AUXILIAR_DOCUMENTOS_PRIVADOS',
-        'CANCELACION',
     ];
 
     const CATALOGO_FRACCIONAMIENTO = [
@@ -109,23 +108,23 @@ const CapturaReglas = (() => {
             }
 
             const cfg = (typeof window !== 'undefined' && window.REGLAS_DIGITOS_SELLOS) ? window.REGLAS_DIGITOS_SELLOS : {};
-            const rDel   = cfg.delegacion      || { min: 2, max: 2 };
-            const rSecc  = cfg.seccion         || { min: 2, max: 3 };
-            const rLibro = cfg.libro           || { min: 2, max: 6 };
-            const rTomo  = cfg.tomo            || { min: 1, max: 30 };
-            const rVol   = cfg.volumen         || { min: 2, max: 3 };
+            const rDel = cfg.delegacion || { min: 2, max: 2 };
+            const rSecc = cfg.seccion || { min: 2, max: 3 };
+            const rLibro = cfg.libro || { min: 2, max: 6 };
+            const rTomo = cfg.tomo || { min: 1, max: 30 };
+            const rVol = cfg.volumen || { min: 2, max: 3 };
             const rFracc = cfg.fraccionamiento || { min: 1, max: 55 };
-            const rAnio  = cfg.anio            || { min: 4, max: 4 };
-            const rInscr = cfg.inscripcion     || { min: 4, max: 4 };
-            const rBis   = cfg.bis             || { min: 2, max: 2 };
+            const rAnio = cfg.anio || { min: 4, max: 4 };
+            const rInscr = cfg.inscripcion || { min: 4, max: 4 };
+            const rBis = cfg.bis || { min: 2, max: 2 };
 
-            const reDel   = new RegExp(`^\\d{${rDel.min},${rDel.max}}$`);
-            const reSecc  = new RegExp(`^\\d{${rSecc.min},${rSecc.max}}$`);
+            const reDel = new RegExp(`^\\d{${rDel.min},${rDel.max}}$`);
+            const reSecc = new RegExp(`^\\d{${rSecc.min},${rSecc.max}}$`);
             const reLibro = new RegExp(`^\\d{${rLibro.min},${rLibro.max}}$`);
-            const reVol   = new RegExp(`^\\d{${rVol.min},${rVol.max}}$`);
-            const reAnio  = new RegExp(`^\\d{${rAnio.min},${rAnio.max}}$`);
+            const reVol = new RegExp(`^\\d{${rVol.min},${rVol.max}}$`);
+            const reAnio = new RegExp(`^\\d{${rAnio.min},${rAnio.max}}$`);
             const reInscr = new RegExp(`^\\d{${rInscr.min},${rInscr.max}}$`);
-            const reBis   = new RegExp(`^(\\d{${rBis.min},${rBis.max}}|BIS)$`);
+            const reBis = new RegExp(`^(\\d{${rBis.min},${rBis.max}}|BIS)$`);
 
             // Bloque 1 (Delegación)
             if (!reDel.test(partes[0])) {
@@ -195,6 +194,10 @@ const CapturaReglas = (() => {
             }
 
             // Validar palabras reservadas de Tomo (igual que ServicioReglas.vb)
+            const tomoUpper = tomoStr.toUpperCase();
+            if ((tomoUpper.includes('ACTOS_Y_CONTRATOS') || tomoUpper.includes('CREDITO_AGRICOLA')) && partes[1] !== '02') {
+                return { valido: false, mensaje: 'Bloque 2 (Sección) debe ser 02 cuando el Tomo es ACTOS_Y_CONTRATOS o CREDITO_AGRICOLA' };
+            }
             const tomoBase = extraerTextoBaseTomo(tomoStr);
             if (tomoBase.startsWith('F')) {
                 return { valido: false, mensaje: 'Tomo inválido: no puede iniciar con F (reservado a Fraccionamiento)' };
