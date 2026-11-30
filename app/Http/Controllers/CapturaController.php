@@ -719,29 +719,37 @@ class CapturaController extends Controller
             }
         }
 
-        $delFiltro = $delegacionId ? Delegaciones::find($delegacionId) : null;
+        // Solo respetar una delegación fija si el usuario tiene una asignación explícita activa en BD.
+        // Ignorar delegacion_id residuales de localStorage para garantizar que SIEMPRE se trabaje primero TODO Tuxtla Gutiérrez (de cualquier entrega).
+        $asignacionActiva = $userId
+            ? AsignacionCapturaUsuario::where('user_id', $userId)->where('activo', true)->first()
+            : null;
+        $delFiltro = ($asignacionActiva && $asignacionActiva->delegacion_id)
+            ? Delegaciones::find($asignacionActiva->delegacion_id)
+            : null;
 
-        // 2. Consultar EXCLUSIVAMENTE indice_archivos_pdfs en Stellum
+        // 2. Consultar EXCLUSIVAMENTE indice_archivos_pdfs en Stellum (todas las entregas)
         // Orden operativo obligatorio:
-        //   1) Primero nombres CON datos; los nombres SIN datos (ej. 01_00_00_00_00_00_1992_0514_00.pdf) van al último.
-        //   2) Del año más reciente al más antiguo.
-        //   3) Prioridad operativa para Tuxtla Gutiérrez cuando no hay delegación fija.
+        //   1) SIEMPRE primero TODOS los PDFs de Tuxtla Gutiérrez (clave 01_ / delegación Tuxtla Gutiérrez), sea de la entrega que sea.
+        //   2) Primero nombres CON datos; los nombres SIN datos (ej. 01_00_00_00_00_00_1992_0514_00.pdf) van al último.
+        //   3) Del año más reciente al más antiguo.
         try {
             $bridge = app(StellumBridgeService::class);
             $skipCursorInicial = $request->session()->pull('admin_skip_cursor', null);
             $skipAfterIdInicial = (int) $request->session()->pull('admin_skip_after_id', 0);
-            $maxPaginas = 20; // hasta 2,000 registros por ciclo sin OFFSET
+            $maxPaginas = 40; // hasta 10,000 registros por fase sin saltar a otra delegación
 
             $fasesBusqueda = [];
             if ($delFiltro) {
                 $claveDel = str_pad((string) ($delFiltro->clave ?? $delFiltro->id), 2, '0', STR_PAD_LEFT);
-                // 1 sola consulta por prefijo de delegación sobre el covering index idx_clasif_nombre (ya ordena con datos primero y año DESC)
-                $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_"];
-                $fasesBusqueda[] = ['delegacion' => $delFiltro->nombre, 'q' => null];
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_", 'es_tuxtla' => ($claveDel === '01')];
+                $fasesBusqueda[] = ['delegacion' => $delFiltro->nombre, 'q' => null, 'es_tuxtla' => ($claveDel === '01')];
             } else {
-                // Fase 1: Prioridad Tuxtla (01_) completo en una sola consulta, luego resto
-                $fasesBusqueda[] = ['delegacion' => null, 'q' => '01_'];
-                $fasesBusqueda[] = ['delegacion' => null, 'q' => null];
+                // Prioridad absoluta: TODO Tuxtla Gutiérrez (todas las entregas) antes que cualquier otra delegación
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => '01_', 'es_tuxtla' => true];
+                $fasesBusqueda[] = ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null, 'es_tuxtla' => true];
+                // Solo cuando ya NO quede ningún PDF libre en Tuxtla, pasar al resto de delegaciones
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => null, 'es_tuxtla' => false];
             }
 
             foreach ($fasesBusqueda as $idxFase => $fase) {
@@ -772,14 +780,14 @@ class CapturaController extends Controller
                     $respStellum = $bridge->listarIndice($paramsStellum);
 
                     if (empty($respStellum['ok'])) {
-                        // Si una subfase puntual falla o hace timeout, continuar con la siguiente fase en lugar de romper la captura
-                        if ($idxFase < count($fasesBusqueda) - 1) {
-                            break;
+                        // Nunca saltar a otra delegación (ej. Motozintla) por un error/timeout temporal en la fase de Tuxtla
+                        if (!empty($fase['es_tuxtla']) || $idxFase >= count($fasesBusqueda) - 1) {
+                            return response()->json([
+                                'ok'      => false,
+                                'mensaje' => 'No se pudo consultar indice_archivos_pdfs en Stellum: ' . ($respStellum['error'] ?? ('HTTP ' . ($respStellum['status'] ?? 'error'))),
+                            ]);
                         }
-                        return response()->json([
-                            'ok'      => false,
-                            'mensaje' => 'No se pudo consultar indice_archivos_pdfs en Stellum: ' . ($respStellum['error'] ?? ('HTTP ' . ($respStellum['status'] ?? 'error'))),
-                        ]);
+                        break;
                     }
 
                     $items = $respStellum['items'] ?? [];
