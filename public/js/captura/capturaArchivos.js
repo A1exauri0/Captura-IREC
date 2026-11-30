@@ -218,7 +218,38 @@ const CapturaArchivos = (() => {
      * @param {object} extra       - Metadatos del PDF y del grupo con el mismo hash.
      * @returns {Promise<{ ok, mensaje, hash_anterior, hash_nuevo, total_grupo }>}
      */
-    async function rotar(disco, rutaArchivo, pagina, grados, extra = {}) {
+    async function rotar(disco, rutaArchivo, pagina, grados, extra = {}, pdfBlob = null) {
+        if (pdfBlob instanceof Blob) {
+            const fd = new FormData();
+            fd.append('disco', disco || 'irec');
+            fd.append('ruta_archivo', rutaArchivo || '');
+            fd.append('pagina', String(pagina));
+            fd.append('grados', String(grados));
+            Object.entries(extra || {}).forEach(([k, v]) => {
+                if (v === undefined || v === null) return;
+                if (typeof v === 'object') {
+                    fd.append(k, JSON.stringify(v));
+                } else {
+                    fd.append(k, String(v));
+                }
+            });
+            fd.append('pdf_file', pdfBlob, 'documento_vpn.pdf');
+
+            const resp = await fetch('/captura/rotar', {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': csrfToken(),
+                    'Accept': 'application/json',
+                },
+                body: fd,
+            });
+            const data = await resp.json().catch(() => null);
+            if (!resp.ok || !data) {
+                throw new Error((data && data.mensaje) || `HTTP ${resp.status}`);
+            }
+            return data;
+        }
+
         return postJSON('/captura/rotar', {
             disco,
             ruta_archivo: rutaArchivo,

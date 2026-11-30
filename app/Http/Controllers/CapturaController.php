@@ -18,6 +18,7 @@ use App\Models\Localidades;
 use App\Models\AsignacionCapturaUsuario;
 use App\Models\CatalogoInconsistencia;
 use App\Models\FraccionamientoColonia;
+use App\Models\SolicitudRotacion;
 use App\Services\PdfCacheService;
 use App\Services\PdfService;
 use App\Services\RutaPropuestaService;
@@ -86,6 +87,26 @@ class CapturaController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * Verifica en <= 150 ms (con caché de 60 s) si un host SMB UNC (ej. \\172.40.5.84\...) es alcanzable
+     * antes de llamar is_file(), evitando que Windows congele PHP 21 segundos cuando la VPN no está activa.
+     */
+    private function rutaUncAccesibleRapida(string $ruta): bool
+    {
+        if (!preg_match('/^\\\\\\\\([^\\\\]+)\\\\/', $ruta, $m)) {
+            return true;
+        }
+        $host = $m[1];
+        return (bool) \Illuminate\Support\Facades\Cache::remember('smb_reachable_' . md5($host), 60, function () use ($host) {
+            $fp = @fsockopen($host, 445, $errno, $errstr, 0.15);
+            if ($fp) {
+                fclose($fp);
+                return true;
+            }
+            return false;
+        });
     }
 
     private function esDispositivoMovil(Request $request): bool
@@ -1340,7 +1361,7 @@ class CapturaController extends Controller
 
                 $rutaDirectaEncontrada = null;
                 if ($rutaOrigenLocal && !str_starts_with((string) $rutaOrigenLocal, 'stellum:')) {
-                    if (@is_file($rutaOrigenLocal) && @is_readable($rutaOrigenLocal)) {
+                    if ($this->rutaUncAccesibleRapida((string) $rutaOrigenLocal) && @is_file($rutaOrigenLocal) && @is_readable($rutaOrigenLocal)) {
                         $rutaDirectaEncontrada = $rutaOrigenLocal;
                     } else {
                         $vpnRoot = rtrim((string) env('VPN_PDF_ROOT', ''), '/\\');
@@ -2035,7 +2056,13 @@ class CapturaController extends Controller
             : (str_starts_with($rutaArchivo, 'stellum:') ? (int) substr($rutaArchivo, 8) : null);
         $hashReq         = trim((string) $request->input('hash', ''));
         $hashAnteriorReq = trim((string) $request->input('hash_anterior', ''));
-        $archivosGrupo   = is_array($request->input('archivos_grupo')) ? $request->input('archivos_grupo') : [];
+        $rawGrupo        = $request->input('archivos_grupo');
+        if (is_string($rawGrupo) && $rawGrupo !== '') {
+            $decodedGrupo = json_decode($rawGrupo, true);
+            $archivosGrupo = is_array($decodedGrupo) ? $decodedGrupo : [];
+        } else {
+            $archivosGrupo = is_array($rawGrupo) ? $rawGrupo : [];
+        }
 
         // 1. Localizar la sesión activa del archivo y todas las sesiones del mismo grupo de hash
         $sesionBase = null;
@@ -2112,32 +2139,166 @@ class CapturaController extends Controller
         }
         $indiceIdsGrupo = array_values(array_unique(array_filter($indiceIdsGrupo)));
 
-        // 2. Resolver archivo físico fuente para leer y rotar (desde caché SSD Stellum o disco local)
+        // =========================================================================
+        // FLUJO DE CAPTURA: SOLO REGISTRAR SOLICITUD DE ROTACIÓN PARA CALIDAD
+        // No se modifica ningún archivo físico durante la captura; Calidad revisará
+        // y ejecutará la rotación física (1 PDF -> reemplaza todo el grupo de mismo hash)
+        // guardando hash_anterior y hash_nuevo.
+        // =========================================================================
+        $soloSolicitud = $request->boolean('solo_solicitud', true);
+        if ($soloSolicitud) {
+            $hashAnteriorSolicitud = $hashAnteriorReq !== ''
+                ? $hashAnteriorReq
+                : ($sesionBase?->hash_anterior ?: ($hashGrupoActual !== '' ? $hashGrupoActual : null));
+
+            // Construir lista consolidada de todos los PDFs que comparten el mismo hash
+            $mapaGrupo = [];
+            foreach ($sesionesGrupo as $sg) {
+                $key = $sg->indice_pdf_id ? ('id_' . $sg->indice_pdf_id) : ('nom_' . $sg->archivo_nombre);
+                $mapaGrupo[$key] = [
+                    'indice_pdf_id' => $sg->indice_pdf_id ? (int) $sg->indice_pdf_id : null,
+                    'nombre'        => preg_replace('/\.pdf$/i', '', (string) $sg->archivo_nombre),
+                    'ruta_origen'   => (string) ($sg->ruta_origen ?? ''),
+                ];
+            }
+            foreach ($archivosGrupo as $ag) {
+                if (!empty($ag['es_sello_agregado'])) {
+                    continue;
+                }
+                $idAg  = !empty($ag['indice_pdf_id']) ? (int) $ag['indice_pdf_id'] : null;
+                $nomAg = preg_replace('/\.pdf$/i', '', trim((string) ($ag['nombre'] ?? '')));
+                if ($nomAg === '' && !$idAg) {
+                    continue;
+                }
+                $key = $idAg ? ('id_' . $idAg) : ('nom_' . $nomAg);
+                if (!isset($mapaGrupo[$key])) {
+                    $mapaGrupo[$key] = [
+                        'indice_pdf_id' => $idAg,
+                        'nombre'        => $nomAg ?: $lote,
+                        'ruta_origen'   => (string) ($ag['ruta_origen'] ?? ''),
+                    ];
+                }
+            }
+            $listaGrupoFinal = array_values($mapaGrupo);
+            $archivoPrincipal = !empty($listaGrupoFinal[0]['nombre'])
+                ? $listaGrupoFinal[0]['nombre']
+                : preg_replace('/\.pdf$/i', '', (string) ($sesionBase?->archivo_nombre ?: $lote));
+            $rutaPrincipal = !empty($listaGrupoFinal[0]['ruta_origen'])
+                ? $listaGrupoFinal[0]['ruta_origen']
+                : ($rutaOrigenReq ?: (string) ($sesionBase?->ruta_origen ?? ''));
+            $totalPaginasReq = max($pagina, (int) ($request->input('total_paginas') ?: ($sesionBase?->paginas ?: 1)));
+            $totalPdfsGrupo  = max(1, count($listaGrupoFinal));
+
+            // Si ya existe una solicitud pendiente para la misma página de este mismo hash/PDF, actualizar el ángulo sugerido
+            $existenteSol = SolicitudRotacion::where('estado', 'pendiente')
+                ->where('pagina', $pagina)
+                ->where(function ($q) use ($hashAnteriorSolicitud, $indicePdfIdReq, $archivoPrincipal) {
+                    if ($hashAnteriorSolicitud) {
+                        $q->where('hash_anterior', $hashAnteriorSolicitud);
+                    } elseif ($indicePdfIdReq) {
+                        $q->where('indice_pdf_id', $indicePdfIdReq);
+                    } else {
+                        $q->where('archivo_original', $archivoPrincipal);
+                    }
+                })
+                ->first();
+
+            if ($existenteSol) {
+                $existenteSol->update([
+                    'grados'           => $grados,
+                    'total_paginas'    => max((int) $existenteSol->total_paginas, $totalPaginasReq),
+                    'total_pdfs_grupo' => max((int) $existenteSol->total_pdfs_grupo, $totalPdfsGrupo),
+                    'archivos_grupo'   => !empty($listaGrupoFinal) ? $listaGrupoFinal : $existenteSol->archivos_grupo,
+                    'solicitado_por'   => $usuario?->id ?: $existenteSol->solicitado_por,
+                ]);
+                $sol = $existenteSol;
+            } else {
+                $sol = SolicitudRotacion::create([
+                    'indice_pdf_id'    => $indicePdfIdReq,
+                    'delegacion_id'    => $delegacionId ?: $sesionBase?->delegacion_id,
+                    'archivo_original' => $archivoPrincipal,
+                    'ruta_origen'      => $rutaPrincipal,
+                    'hash_anterior'    => $hashAnteriorSolicitud,
+                    'pagina'           => $pagina,
+                    'grados'           => $grados,
+                    'total_paginas'    => $totalPaginasReq,
+                    'total_pdfs_grupo' => $totalPdfsGrupo,
+                    'archivos_grupo'   => !empty($listaGrupoFinal) ? $listaGrupoFinal : null,
+                    'estado'           => 'pendiente',
+                    'solicitado_por'   => $usuario?->id,
+                ]);
+            }
+
+            // Renovar vigencia de sesiones activas del capturista
+            if ($usuario) {
+                ArchivoSesion::where('user_id', $usuario->id)
+                    ->where('estado', 'en_captura')
+                    ->update(['expira_en' => now()->addMinutes(45)]);
+            }
+
+            $dirTxt = $grados === -90 ? '-90° (izquierda)' : ($grados === 180 ? '180° (invertir)' : '+90° (derecha)');
+            return response()->json([
+                'ok'             => true,
+                'solo_solicitud' => true,
+                'solicitud_id'   => $sol->id,
+                'pagina'         => $pagina,
+                'grados'         => $grados,
+                'total_grupo'    => $totalPdfsGrupo,
+                'mensaje'        => "Página {$pagina} marcada ({$dirTxt}) para rotación física por Calidad"
+                    . ($totalPdfsGrupo > 1 ? " ({$totalPdfsGrupo} PDFs con el mismo hash)." : '.'),
+            ]);
+        }
+
+        // 2. Resolver archivo físico fuente para leer y rotar:
+        //    a) Archivo enviado directamente desde VPN Directo del navegador (pdf_file)
+        //    b) Ya existente en caché SSD local (instantáneo)
+        //    c) Ruta directa VPN/red local en el servidor (UNC o VPN_PDF_ROOT)
+        //    d) Como último respaldo, descargar desde Stellum al caché SSD
         $cache = app(PdfCacheService::class);
         $rutaFuenteFisica = null;
-
         $idParaCache = $indicePdfIdReq ?: ($indiceIdsGrupo[0] ?? null);
-        if ($idParaCache) {
-            $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
-            @set_time_limit($timeout + 30);
-            $resCache = $cache->asegurarEnCache((int) $idParaCache, $timeout);
-            if (!empty($resCache['ok']) && !empty($resCache['path']) && is_file($resCache['path'])) {
-                $rutaFuenteFisica = $resCache['path'];
+
+        if ($request->hasFile('pdf_file') && $request->file('pdf_file')->isValid()) {
+            $uploadedPath = $request->file('pdf_file')->getRealPath();
+            if ($uploadedPath && is_file($uploadedPath) && @filesize($uploadedPath) > 100) {
+                $rutaFuenteFisica = $uploadedPath;
             }
         }
 
+        if (!$rutaFuenteFisica && $idParaCache && $cache->existeEnCache((int) $idParaCache)) {
+            $rutaFuenteFisica = $cache->rutaArchivo((int) $idParaCache);
+        }
+
         if (!$rutaFuenteFisica) {
-            // Intentar con ruta_origen directa si existe en este mismo servidor
+            // Intentar con ruta_origen directa (Windows UNC o montaje Linux VPN_PDF_ROOT) si existe en este servidor
             $posiblesRutas = array_filter([
                 $rutaOrigenReq,
                 $sesionBase?->ruta_origen,
                 !str_starts_with($rutaArchivo, 'stellum:') ? $rutaArchivo : null,
             ]);
+            $vpnRoot = rtrim((string) env('VPN_PDF_ROOT', ''), '/\\');
             foreach ($posiblesRutas as $pr) {
-                if ($pr && is_file($pr) && is_readable($pr)) {
+                if ($pr && @is_file($pr) && @is_readable($pr)) {
                     $rutaFuenteFisica = $pr;
                     break;
                 }
+                if ($pr && $vpnRoot !== '') {
+                    $rel = preg_replace('#^\\\\\\\\[^\\\\]+\\\\[^\\\\]+\\\\?#', '', (string) $pr);
+                    $candMount = $vpnRoot . DIRECTORY_SEPARATOR . str_replace(['\\', '/'], DIRECTORY_SEPARATOR, ltrim((string) $rel, '\\/'));
+                    if (@is_file($candMount) && @is_readable($candMount)) {
+                        $rutaFuenteFisica = $candMount;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!$rutaFuenteFisica && $idParaCache) {
+            $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
+            @set_time_limit($timeout + 30);
+            $resCache = $cache->asegurarEnCache((int) $idParaCache, $timeout);
+            if (!empty($resCache['ok']) && !empty($resCache['path']) && is_file($resCache['path'])) {
+                $rutaFuenteFisica = $resCache['path'];
             }
         }
 

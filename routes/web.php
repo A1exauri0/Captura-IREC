@@ -16,6 +16,7 @@ use App\Http\Controllers\InventarioEquiposController;
 use App\Http\Controllers\DashboardAvanceController;
 use App\Http\Controllers\PcCapturaController;
 use App\Http\Controllers\PdfCacheController;
+use App\Http\Controllers\RotacionesCalidadController;
 
 // =========================================================================
 // AUTENTICACIÓN
@@ -221,6 +222,14 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/generar', [MuestreoController::class, 'generar'])->name('generar');
             Route::get('/{id}/detalle', [MuestreoController::class, 'detalle'])->name('detalle');
             Route::delete('/{id}', [MuestreoController::class, 'destroy'])->name('destroy');
+        });
+
+        // Rotaciones de páginas marcadas por capturistas para ejecución física por Calidad
+        Route::name('admin.rotaciones.')->prefix('rotaciones')->group(function () {
+            Route::get('/', [RotacionesCalidadController::class, 'index'])->name('index');
+            Route::get('/{id}/ver-pdf', [RotacionesCalidadController::class, 'verPdf'])->name('ver_pdf');
+            Route::post('/{id}/aplicar', [RotacionesCalidadController::class, 'aplicar'])->name('aplicar');
+            Route::post('/{id}/descartar', [RotacionesCalidadController::class, 'descartar'])->name('descartar');
         });
 
         // Flujo Solo-BD + Stellum: Inconsistencias (R01-R09), Colisiones (revisar=1), Aprobación Masiva y Asignaciones

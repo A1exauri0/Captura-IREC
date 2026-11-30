@@ -47,6 +47,7 @@
                 "icon": "fa-solid fa-list-check",
                 "children": [
                     { "label": "Gestión de Muestreo", "icon": "fa-solid fa-vial-circle-check", "route": "admin.muestreo.index" },
+                    { "label": "Rotaciones de Páginas", "icon": "fa-solid fa-rotate", "route": "admin.rotaciones.index" },
                     { "label": "Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.inconsistencias.index" },
                     { "label": "Archivos por revisar", "icon": "fa-solid fa-code-compare", "route": "admin.colisiones.index" },
                     { "label": "Aprobación de Renombres", "icon": "fa-solid fa-check-double", "route": "admin.aprobacion.index" }
@@ -203,6 +204,12 @@ JSON;
                         'active_routes' => ['admin.muestreo.*'],
                     ],
                     [
+                        'label'         => 'Rotaciones de Páginas',
+                        'icon'          => 'fa-solid fa-rotate',
+                        'route'         => 'admin.rotaciones.index',
+                        'active_routes' => ['admin.rotaciones.*'],
+                    ],
+                    [
                         'label'         => 'Inconsistencias',
                         'icon'          => 'fa-solid fa-triangle-exclamation',
                         'route'         => 'admin.inconsistencias.index',
@@ -224,7 +231,7 @@ JSON;
                     if (($it['id'] ?? '') === 'submenu-supervision' && !empty($it['children'])) {
                         $it['children'] = array_values(array_filter(
                             $it['children'],
-                            fn ($ch) => ($ch['route'] ?? '') === 'admin.inconsistencias.index'
+                            fn ($ch) => in_array($ch['route'] ?? '', ['admin.inconsistencias.index', 'admin.rotaciones.index'], true)
                         ));
                     }
                 }

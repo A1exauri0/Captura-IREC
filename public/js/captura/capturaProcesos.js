@@ -664,6 +664,12 @@ const CapturaProcesos = (() => {
         ctx.abortPdfFetch = abortCtrl;
 
         const obtenerBlobPdf = async () => {
+            // Si este PDF fue rotado en esta sesión, usar primero el Blob rotado en memoria
+            const claveRot = pdf.indice_pdf_id ? String(pdf.indice_pdf_id) : (pdf.ruta || '');
+            if (claveRot && vpnBlobsRotados.has(claveRot)) {
+                console.log('🔌 [Conexión PDF] Conectado a: Memoria local (PDF rotado en sesión)');
+                return vpnBlobsRotados.get(claveRot);
+            }
             if ((vpnDirHandle || vpnArchivosMapa) && pdf.ruta_origen) {
                 const blobVpn = await leerPdfDesdeCarpetaVpn(pdf.ruta_origen);
                 if (blobVpn) {
@@ -1539,10 +1545,11 @@ const CapturaProcesos = (() => {
         }
 
         try {
-            mostrarCargando(`Rotando físicamente la página ${pagina}...`);
-            ctx.lblEstado.innerHTML = `<span class="text-blue-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Rotando página ${pagina} (${grados > 0 ? '+' + grados : grados}°)...</span>`;
+            ctx.lblEstado.innerHTML = `<span class="text-blue-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Enviando indicación de rotación a Calidad...</span>`;
 
             const extraMeta = {
+                solo_solicitud: true,
+                total_paginas: pdf.paginas || 1,
                 sesion_id: pdf.sesion_id || ctx.loteActualId || null,
                 indice_pdf_id: pdf.indice_pdf_id || null,
                 ruta_origen: pdf.ruta_origen || pdf.ruta || '',
@@ -1570,54 +1577,16 @@ const CapturaProcesos = (() => {
             );
 
             if (resp && resp.ok) {
-                const hashAnt = resp.hash_anterior || pdf.hash_anterior || pdf.hash || '';
-                const hashNue = resp.hash_nuevo || pdf.hash || '';
                 const totalGrupo = resp.total_grupo || ctx.listaPdfs.length || 1;
-
-                // Actualizar hash_anterior, hash_nuevo y hash en TODOS los PDFs del grupo con el mismo hash
-                ctx.listaPdfs.forEach(item => {
-                    item.hash_anterior = item.hash_anterior || hashAnt || item.hash || null;
-                    item.hash_nuevo = hashNue || item.hash || null;
-                    item.hash = hashNue || item.hash || null;
-                    if (resp.total_paginas) {
-                        item.paginas = resp.total_paginas;
-                    }
-                });
-
-                if (ctx.nudPagina) {
-                    ctx.nudPagina.value = String(pagina);
-                }
-
-                ctx.lblEstado.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 font-bold">Página ${pagina} rotada correctamente ✅</span>`;
-
-                // Recargar el Blob del PDF rotado y posicionar el visor en la página que se acaba de rotar
-                const visor = document.getElementById("pdfViewer");
-                if (visor) {
-                    const urlFresca = CapturaArchivos.urlVerPdf(ctx.dirSeleccionado.id, pdf.ruta) + `&_t=${Date.now()}`;
-                    mostrarCargando("Actualizando visor con PDF rotado...");
-                    const rBlob = await fetch(urlFresca, { credentials: 'same-origin', cache: 'no-store' });
-                    if (rBlob.ok) {
-                        const nuevoBlob = await rBlob.blob();
-                        if (visor.dataset.blobUrl) {
-                            URL.revokeObjectURL(visor.dataset.blobUrl);
-                        }
-                        const nuevoBlobUrl = URL.createObjectURL(nuevoBlob);
-                        visor.dataset.blobUrl = nuevoBlobUrl;
-                        visor.style.transform = "none";
-                        visor.dataset.rotation = "0";
-                        visor.src = pagina > 1 ? `${nuevoBlobUrl}#page=${pagina}` : nuevoBlobUrl;
-                    }
-                }
-
+                const sufGrupo = totalGrupo > 1 ? ` (${totalGrupo} PDFs con mismo hash)` : '';
+                ctx.lblEstado.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 font-bold">Marcado para rotación por Calidad${sufGrupo} ✅ Puedes continuar capturando.</span>`;
                 return resp;
             } else {
-                throw new Error((resp && resp.mensaje) || 'No se pudo rotar la página físicamente.');
+                throw new Error((resp && resp.mensaje) || 'No se pudo registrar la marca de rotación.');
             }
         } catch (err) {
             ctx.lblEstado.innerHTML = `<span class="text-red-500 font-bold">Error: ${err.message}</span>`;
             return null;
-        } finally {
-            ocultarCargando();
         }
     }
 
@@ -1797,6 +1766,7 @@ const CapturaProcesos = (() => {
     let vpnDirHandle = null;
     let vpnHandlePendientePermiso = null;
     let vpnArchivosMapa = null; // Fallback universal (<input webkitdirectory>) para navegadores sin showDirectoryPicker
+    const vpnBlobsRotados = new Map(); // Conserva en memoria los PDFs rotados durante la sesión VPN
     let vpnServidorDirecto = false;
     let vpnForzarStellum = false;
     let vpnInputFallbackVinculado = false;

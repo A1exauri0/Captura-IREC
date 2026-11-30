@@ -125,7 +125,7 @@
                     </button>
 
                     <button id="btnRotarPagina" type="button"
-                        title="Abrir vista previa para rotar físicamente la página actual (aplica a todos los PDFs con el mismo hash)"
+                        title="Marcar este PDF para que Calidad revise y rote las páginas mal orientadas"
                         class="ml-1 px-2.5 py-0.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
                         <i class="fa-solid fa-rotate"></i> Rotar página
                     </button>
@@ -1344,7 +1344,35 @@
                 await renderizarVistaPreviaCanvas();
             }
 
-            document.getElementById('btnRotarPagina')?.addEventListener('click', abrirModalRotarPagina);
+            // En captura: al pulsar "Rotar página", pedir confirmación simple y enviar la indicación a Calidad sin abrir vista previa
+            document.getElementById('btnRotarPagina')?.addEventListener('click', async () => {
+                if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
+                const btn = document.getElementById('btnRotarPagina');
+                if (btn && btn.disabled) return;
+
+                const confirmado = await ctx.solicitarConfirmacion(
+                    'Marcar PDF para rotación',
+                    '¿Deseas indicar que se debe rotar alguna página de este PDF para que Calidad lo revise?',
+                    'fa-rotate',
+                    'text-amber-500'
+                );
+                if (!confirmado) return;
+
+                const htmlOrig = btn ? btn.innerHTML : '';
+                if (btn) {
+                    btn.disabled = true;
+                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Marcando...';
+                }
+                try {
+                    const pagActual = detectarPaginaActualUsuario();
+                    await CapturaProcesos.rotarPagina(ctx, 90, pagActual);
+                } finally {
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.innerHTML = htmlOrig;
+                    }
+                }
+            });
 
             // Vincular los botones del modal una vez que el DOM completo esté cargado (el modal está al final del <body>)
             window.addEventListener('DOMContentLoaded', () => {
@@ -2522,8 +2550,8 @@
                         <i class="fa-solid fa-rotate"></i>
                     </div>
                     <div>
-                        <h3 class="font-extrabold text-sm sm:text-base text-gray-900 dark:text-white leading-tight">Rotar Página del PDF</h3>
-                        <p class="text-[11px] text-gray-500 dark:text-slate-400">Selecciona la página y hacia qué lado deseas girarla.</p>
+                        <h3 class="font-extrabold text-sm sm:text-base text-gray-900 dark:text-white leading-tight">Marcar Página para Rotar</h3>
+                        <p class="text-[11px] text-gray-500 dark:text-slate-400">Indica qué página está mal orientada; Calidad aplicará la rotación física después.</p>
                     </div>
                 </div>
                 <button type="button" id="btnCerrarModalRotar" class="w-8 h-8 rounded-lg bg-gray-200/80 hover:bg-gray-300 text-gray-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 flex items-center justify-center transition">
@@ -2616,7 +2644,7 @@
                 </button>
                 <button type="button" id="btnConfirmarModalRotar"
                     class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-md flex items-center gap-1.5 transition">
-                    <i class="fa-solid fa-rotate"></i> Rotar Página
+                    <i class="fa-solid fa-flag"></i> Marcar para Rotar
                 </button>
             </div>
         </div>
