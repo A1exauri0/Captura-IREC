@@ -573,31 +573,42 @@ class CapturaController extends Controller
 
         $delFiltro = $delegacionId ? Delegaciones::find($delegacionId) : null;
 
-        // 2. Consultar EXCLUSIVAMENTE indice_archivos_pdfs en Stellum (paginación por cursor after_id)
-        // Prioridad operativa: cuando no hay delegación fija, buscar primero PDFs de Tuxtla (clave 01_)
-        // y solo si ya no hay disponibles en Tuxtla continuar con el resto de delegaciones.
+        // 2. Consultar EXCLUSIVAMENTE indice_archivos_pdfs en Stellum
+        // Orden operativo obligatorio:
+        //   1) Primero nombres CON datos; los nombres SIN datos (ej. 01_00_00_00_00_00_1992_0514_00.pdf) van al último.
+        //   2) Del año más reciente al más antiguo.
+        //   3) Prioridad operativa para Tuxtla Gutiérrez cuando no hay delegación fija.
         try {
             $bridge = app(StellumBridgeService::class);
+            $skipCursorInicial = $request->session()->pull('admin_skip_cursor', null);
             $skipAfterIdInicial = (int) $request->session()->pull('admin_skip_after_id', 0);
             $maxPaginas = 20; // hasta 2,000 registros por ciclo sin OFFSET
 
             $fasesBusqueda = $delFiltro
                 ? [['delegacion' => $delFiltro->nombre, 'q' => null]]
                 : [
-                    ['delegacion' => null, 'q' => '01_'], // Fase 1: Prioridad Tuxtla (01_)
-                    ['delegacion' => null, 'q' => null],  // Fase 2: Resto de delegaciones
+                    ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null], // Fase 1: Prioridad Tuxtla (usa índice compuesto)
+                    ['delegacion' => null, 'q' => null],               // Fase 2: Resto de delegaciones
                 ];
 
             foreach ($fasesBusqueda as $idxFase => $fase) {
-                $afterId = ($idxFase === 0) ? $skipAfterIdInicial : 0;
+                $afterId       = ($idxFase === 0 && is_array($skipCursorInicial)) ? (int) ($skipCursorInicial['id'] ?? 0) : (($idxFase === 0) ? $skipAfterIdInicial : 0);
+                $afterSinDatos = ($idxFase === 0 && is_array($skipCursorInicial)) ? ($skipCursorInicial['sin_datos'] ?? null) : null;
+                $afterAnio     = ($idxFase === 0 && is_array($skipCursorInicial)) ? ($skipCursorInicial['anio'] ?? null) : null;
 
                 for ($paginaCursor = 0; $paginaCursor < $maxPaginas; $paginaCursor++) {
                     $paramsStellum = [
                         'tipo'          => $tipoDoc,
                         'clasificacion' => 'entregable',
+                        'orden'         => 'reciente_sin_datos_al_final',
                         'after_id'      => $afterId,
+                        'page'          => $paginaCursor,
                         'limit'         => 100,
                     ];
+                    if ($afterSinDatos !== null && $afterAnio !== null) {
+                        $paramsStellum['after_sin_datos'] = $afterSinDatos;
+                        $paramsStellum['after_anio']      = $afterAnio;
+                    }
                     if (!empty($fase['delegacion'])) {
                         $paramsStellum['delegacion'] = $fase['delegacion'];
                     }
@@ -618,6 +629,29 @@ class CapturaController extends Controller
                     if (empty($items)) {
                         break;
                     }
+
+                    // Respaldo de ordenamiento en PHP por si Stellum aún no desplegó el parámetro orden:
+                    // 1) Nombres con datos primero (sin_datos = 0), nombres sin datos al último (sin_datos = 1)
+                    // 2) Del año más reciente al más antiguo
+                    usort($items, function (array $a, array $b): int {
+                        $nomA = (string) ($a['nombre'] ?? '');
+                        $nomB = (string) ($b['nombre'] ?? '');
+                        $sinA = isset($a['sin_datos_nombre'])
+                            ? (int) $a['sin_datos_nombre']
+                            : (preg_match('/^\d{2}_(?:0+_){4,6}\d{4}_/', $nomA) ? 1 : 0);
+                        $sinB = isset($b['sin_datos_nombre'])
+                            ? (int) $b['sin_datos_nombre']
+                            : (preg_match('/^\d{2}_(?:0+_){4,6}\d{4}_/', $nomB) ? 1 : 0);
+                        if ($sinA !== $sinB) {
+                            return $sinA <=> $sinB;
+                        }
+                        $anioA = isset($a['anio_nombre']) ? (int) $a['anio_nombre'] : (preg_match('/_((?:18|19|20)\d{2})_[^_]+_[^_]+(?:\.pdf)?$/i', $nomA, $mA) ? (int) $mA[1] : 0);
+                        $anioB = isset($b['anio_nombre']) ? (int) $b['anio_nombre'] : (preg_match('/_((?:18|19|20)\d{2})_[^_]+_[^_]+(?:\.pdf)?$/i', $nomB, $mB) ? (int) $mB[1] : 0);
+                        if ($anioA !== $anioB) {
+                            return $anioB <=> $anioA;
+                        }
+                        return ((int) ($a['id'] ?? 0)) <=> ((int) ($b['id'] ?? 0));
+                    });
 
                     foreach ($items as $item) {
                         $indiceId = isset($item['id']) ? (int) $item['id'] : null;
@@ -803,6 +837,12 @@ class CapturaController extends Controller
                         break;
                     }
                     $afterId = (int) ($respStellum['last_id'] ?? $afterId);
+                    if (array_key_exists('last_sin_datos', $respStellum) && $respStellum['last_sin_datos'] !== null) {
+                        $afterSinDatos = (int) $respStellum['last_sin_datos'];
+                    }
+                    if (array_key_exists('last_anio', $respStellum) && $respStellum['last_anio'] !== null) {
+                        $afterAnio = (int) $respStellum['last_anio'];
+                    }
                 }
             }
         } catch (\Throwable $e) {
@@ -835,9 +875,18 @@ class CapturaController extends Controller
                 ->filter(fn ($s) => $hashPrimera !== '' ? strcasecmp(trim((string) $s->hash_pdf), $hashPrimera) === 0 : $s->id === $primera->id)
                 ->pluck('id');
             $maxIdGrupo = (int) $sesiones->whereIn('id', $idsEliminar)->max('indice_pdf_id');
+            $nombreRef  = (string) ($primera->archivo_nombre ?? '');
+            $sinDatosRef = preg_match('/^\d{2}_(?:0+_){4,6}\d{4}_/', $nombreRef) ? 1 : 0;
+            $anioRef     = preg_match('/_((?:18|19|20)\d{2})_[^_]+_[^_]+(?:\.pdf)?$/i', $nombreRef, $mAnio) ? (int) $mAnio[1] : 0;
+
             ArchivoSesion::whereIn('id', $idsEliminar)->delete();
             if ($maxIdGrupo > 0) {
                 $request->session()->put('admin_skip_after_id', $maxIdGrupo);
+                $request->session()->put('admin_skip_cursor', [
+                    'sin_datos' => $sinDatosRef,
+                    'anio'      => $anioRef,
+                    'id'        => $maxIdGrupo,
+                ]);
             }
         }
 
