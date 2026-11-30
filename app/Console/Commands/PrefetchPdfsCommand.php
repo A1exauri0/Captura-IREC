@@ -82,51 +82,51 @@ class PrefetchPdfsCommand extends Command
                 ->all();
         }
 
-        // 2. Recorrer el índice de Stellum por cursor hasta juntar $buffer PDFs pendientes
-        $afterId = 0;
-        $maxPaginas = 20;
+        // 2. Recorrer el índice de Stellum en el MISMO orden prioritario (año más reciente primero, sin datos al final)
+        // para que los PDFs que asigna buscarPdf() ya estén pre-descargados en storage/app/pdf-cache/
+        $maxPaginas = 10;
 
-        for ($p = 0; $p < $maxPaginas && count($candidatos) < $buffer; $p++) {
-            $resp = $bridge->listarIndice([
-                'tipo'          => $tipo,
-                'clasificacion' => 'entregable',
-                'after_id'      => $afterId,
-                'limit'         => 100,
-            ]);
-
-            if (empty($resp['ok'])) {
-                $this->warn('[prefetch] Stellum no respondió al índice: ' . ($resp['error'] ?? 'error'));
+        foreach (['01_', '10_', null] as $prefijoQ) {
+            if (count($candidatos) >= $buffer) {
                 break;
             }
+            for ($p = 0; $p < $maxPaginas && count($candidatos) < $buffer; $p++) {
+                $paramsPrefetch = [
+                    'tipo'          => $tipo,
+                    'clasificacion' => 'entregable',
+                    'orden'         => 'reciente_sin_datos_al_final',
+                    'page'          => $p,
+                    'limit'         => 100,
+                ];
+                if ($prefijoQ !== null) {
+                    $paramsPrefetch['q'] = $prefijoQ;
+                }
+                $resp = $bridge->listarIndice($paramsPrefetch);
 
-            $items = $resp['items'] ?? [];
-            if (empty($items)) {
-                break;
-            }
-
-            foreach ($items as $item) {
-                $id = isset($item['id']) ? (int) $item['id'] : 0;
-                if ($id <= 0) {
-                    continue;
-                }
-                if ($id > $afterId) {
-                    $afterId = $id;
-                }
-                if (isset($completadosMap[$id])) {
-                    continue;
-                }
-                $candidatos[$id] = true;
-                if (count($candidatos) >= $buffer) {
+                if (empty($resp['ok'])) {
+                    $this->warn('[prefetch] Stellum no respondió al índice: ' . ($resp['error'] ?? 'error'));
                     break;
                 }
-            }
 
-            $nextAfter = (int) ($resp['next_after_id'] ?? 0);
-            if ($nextAfter > $afterId) {
-                $afterId = $nextAfter;
-            }
-            if (count($items) < 100) {
-                break;
+                $items = $resp['items'] ?? [];
+                if (empty($items)) {
+                    break;
+                }
+
+                foreach ($items as $item) {
+                    $id = isset($item['id']) ? (int) $item['id'] : 0;
+                    if ($id <= 0 || isset($completadosMap[$id])) {
+                        continue;
+                    }
+                    $candidatos[$id] = true;
+                    if (count($candidatos) >= $buffer) {
+                        break;
+                    }
+                }
+
+                if (empty($resp['has_more']) || count($items) < 100) {
+                    break;
+                }
             }
         }
 

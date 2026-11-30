@@ -1310,24 +1310,18 @@ class CapturaController extends Controller
      */
     public function verPdf(Request $request)
     {
+        // Liberar bloqueo de sesión inmediatamente para no bloquear otras peticiones del mismo usuario mientras descarga el PDF
+        if ($request->hasSession()) {
+            $request->session()->save();
+        }
+        @set_time_limit(180);
+
         $ruta = (string) $request->query('ruta', '');
 
         if (str_starts_with($ruta, 'stellum:')) {
             $indiceId = (int) substr($ruta, 8);
             if ($indiceId > 0) {
                 $cache = app(PdfCacheService::class);
-                $res = $cache->asegurarEnCache($indiceId, 95);
-
-                if (!$res['ok'] || empty($res['path'])) {
-                    $status = (int) ($res['status'] ?? 502);
-                    if ($status === 404) {
-                        abort(404, 'PDF no encontrado en Stellum.');
-                    }
-                    if ($status === 504) {
-                        abort(504, 'Tiempo de espera agotado al obtener el PDF desde Stellum.');
-                    }
-                    abort(502, 'No se pudo obtener el PDF desde Stellum.');
-                }
 
                 $headers = [
                     'Content-Type'        => 'application/pdf',
@@ -1335,13 +1329,107 @@ class CapturaController extends Controller
                     'Cache-Control'       => 'private, max-age=300',
                 ];
 
-                if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
-                    $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
+                // 1. Si ya está en el caché SSD local, servirlo al instante (< 2 ms)
+                if ($cache->existeEnCache($indiceId)) {
+                    $finalPath = $cache->rutaArchivo($indiceId);
+                    @touch($finalPath);
 
-                    return response('', 200, $headers);
+                    if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
+                        $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
+                        return response('', 200, $headers);
+                    }
+
+                    return response()->file($finalPath, $headers);
                 }
 
-                return response()->file($res['path'], $headers);
+                // 2. Si NO está aún en caché SSD, hacer streaming en vivo por bloques de 64 KB hacia el navegador
+                //    (con X-Accel-Buffering: no para que Nginx reciba bytes desde el primer segundo y NUNCA arroje 502/504)
+                //    mientras se guarda simultáneamente en storage/app/pdf-cache/{id}.pdf.
+                $baseUrl = rtrim((string) config('services.stellum_bridge.url', ''), '/');
+                $token   = (string) config('services.stellum_bridge.token', '');
+                if ($baseUrl === '') {
+                    abort(502, 'STELLUM_BRIDGE_URL no configurada.');
+                }
+
+                try {
+                    $upstream = \Illuminate\Support\Facades\Http::withToken($token)
+                        ->withOptions(['stream' => true])
+                        ->connectTimeout(15)
+                        ->timeout(180)
+                        ->get($baseUrl . '/indice-pdfs/' . $indiceId . '/stream');
+                } catch (\Throwable $e) {
+                    abort(504, 'Tiempo de espera agotado al conectar con Stellum para obtener el PDF.');
+                }
+
+                if (!$upstream->successful()) {
+                    $st = $upstream->status();
+                    if ($st === 404) {
+                        abort(404, 'PDF no encontrado en Stellum.');
+                    }
+                    abort(502, "No se pudo obtener el PDF desde Stellum (HTTP {$st}).");
+                }
+
+                $psrBody   = $upstream->toPsrResponse()->getBody();
+                $finalPath = $cache->rutaArchivo($indiceId);
+                $tmpPath   = $cache->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.' . uniqid('', true) . '.tmp';
+
+                $streamHeaders = array_merge($headers, [
+                    'X-Accel-Buffering' => 'no',
+                ]);
+                $contentLength = $upstream->header('Content-Length');
+                if ($contentLength && is_numeric($contentLength) && (int) $contentLength > 0) {
+                    $streamHeaders['Content-Length'] = (string) (int) $contentLength;
+                }
+
+                return response()->stream(function () use ($psrBody, $tmpPath, $finalPath) {
+                    $tmpFp = @fopen($tmpPath, 'wb');
+                    $totalWritten = 0;
+                    $primerChunk = '';
+                    $completo = false;
+
+                    try {
+                        while (!$psrBody->eof()) {
+                            $chunk = $psrBody->read(65536);
+                            if ($chunk === '') {
+                                break;
+                            }
+                            if ($primerChunk === '') {
+                                $primerChunk = substr($chunk, 0, 5);
+                            }
+                            if ($tmpFp) {
+                                @fwrite($tmpFp, $chunk);
+                            }
+                            $totalWritten += strlen($chunk);
+
+                            echo $chunk;
+                            if (function_exists('ob_get_level') && ob_get_level() > 0) {
+                                @ob_flush();
+                            }
+                            @flush();
+                        }
+                        $completo = $psrBody->eof();
+                    } catch (\Throwable $eStream) {
+                        $completo = false;
+                    } finally {
+                        if ($tmpFp) {
+                            @fclose($tmpFp);
+                        }
+                        try {
+                            $psrBody->close();
+                        } catch (\Throwable $eClose) {
+                        }
+                    }
+
+                    if ($completo && $totalWritten > 100 && str_starts_with($primerChunk, '%PDF')) {
+                        if (!@rename($tmpPath, $finalPath)) {
+                            @copy($tmpPath, $finalPath);
+                            @unlink($tmpPath);
+                        }
+                        @chmod($finalPath, 0664);
+                    } else {
+                        @unlink($tmpPath);
+                    }
+                }, 200, $streamHeaders);
             }
         }
 
