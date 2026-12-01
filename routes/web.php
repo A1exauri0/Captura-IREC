@@ -17,6 +17,7 @@ use App\Http\Controllers\DashboardAvanceController;
 use App\Http\Controllers\PcCapturaController;
 use App\Http\Controllers\PdfCacheController;
 use App\Http\Controllers\RotacionesCalidadController;
+use App\Http\Controllers\ReporteErrorController;
 
 // =========================================================================
 // AUTENTICACIÓN
@@ -65,6 +66,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/rotar', [CapturaController::class, 'rotar'])->name('rotar');
             Route::post('/liberar-lote', [CapturaController::class, 'liberarLote'])->name('liberarLote');
             Route::post('/auditoria', [CapturaController::class, 'auditoria'])->name('auditoria');
+            Route::post('/reportar-error', [ReporteErrorController::class, 'store'])->name('reportarError');
         });
 
         // Peticiones de autorización enviadas desde la estación del capturista
@@ -222,6 +224,12 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/generar', [MuestreoController::class, 'generar'])->name('generar');
             Route::get('/{id}/detalle', [MuestreoController::class, 'detalle'])->name('detalle');
             Route::delete('/{id}', [MuestreoController::class, 'destroy'])->name('destroy');
+        });
+
+        // Reportes de errores informados por capturistas
+        Route::name('admin.reportes_errores.')->prefix('reportes-errores')->group(function () {
+            Route::get('/', [ReporteErrorController::class, 'index'])->name('index');
+            Route::post('/{id}', [ReporteErrorController::class, 'actualizar'])->name('actualizar');
         });
 
         // Rotaciones de páginas marcadas por capturistas para ejecución física por Calidad
