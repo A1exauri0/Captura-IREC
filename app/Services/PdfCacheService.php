@@ -762,11 +762,17 @@ class PdfCacheService
     }
 
     /**
-     * Consulta los próximos PDFs pendientes en el MISMO orden operativo que IndiceArchivosBridgeController
-     * y CapturaController::buscarPdf():
-     *   1) Primero los PDFs actualmente en_captura que aún falten en caché.
-     *   2) Luego orden='reciente_sin_datos_al_final' por fases (01_01_..01_05_, 01_, resto),
-     *      omitiendo los ya completados en archivos_sesiones o ya registrados en auditoria_sellos.
+     * Consulta los próximos PDFs pendientes usando EXACTAMENTE el mismo criterio operativo que CapturaController::buscarPdf():
+     *   1) Primero los PDFs actualmente en_captura (por orden de toma) que aún falten en disco.
+     *   2) Luego las mismas fases de buscarPdf():
+     *      - Fase 0: q = '01_' (TODO Tuxtla Gutiérrez, todas las entregas, clave requerida '01')
+     *      - Fase 1: delegacion = 'Tuxtla Gutiérrez' (clave requerida '01')
+     *      - Fase 2: resto de delegaciones (solo cuando ya no queda nada libre en Tuxtla)
+     *      con orden = 'reciente_sin_datos_al_final', limit = 250, hasta 200 páginas (50,000 filas),
+     *      descartando en bloque completados/pospuestos/auditoria_sellos por ID y por hash,
+     *      y omitiendo boletas con 'N-' (que buscarPdf envía automáticamente a inconsistencias).
+     *   3) Guarda un puntero ligero de página por fase en caché (10 min) para arrancar directo
+     *      donde empiezan los pendientes reales sin re-escanear miles de registros ya completados.
      *
      * @return array{ok:bool,error:?string,items:array<int,array<string,mixed>>}
      */
@@ -774,7 +780,6 @@ class PdfCacheService
     {
         $limite = max(1, min($limite, 500));
         $enCapturaMap = [];
-        $completadosMap = [];
 
         if (Schema::hasTable('archivos_sesiones')) {
             $sesionesActivas = ArchivoSesion::where('estado', 'en_captura')
@@ -784,7 +789,7 @@ class PdfCacheService
 
             foreach ($sesionesActivas as $s) {
                 $sid = (int) $s->indice_pdf_id;
-                if ($sid > 0) {
+                if ($sid > 0 && !isset($enCapturaMap[$sid])) {
                     $enCapturaMap[$sid] = [
                         'id'         => $sid,
                         'nombre'     => (string) ($s->archivo_nombre ?? ('PDF #' . $sid)),
@@ -795,70 +800,89 @@ class PdfCacheService
                     ];
                 }
             }
-
-            $completadosMap = ArchivoSesion::where('estado', 'completado')
-                ->whereNotNull('indice_pdf_id')
-                ->pluck('indice_pdf_id')
-                ->map(fn ($v) => (int) $v)
-                ->flip()
-                ->all();
-        }
-
-        if (Schema::hasTable('auditoria_sellos')) {
-            $auditadosIds = \Illuminate\Support\Facades\DB::table('auditoria_sellos')
-                ->whereNotNull('indice_pdf_id')
-                ->pluck('indice_pdf_id');
-            foreach ($auditadosIds as $aid) {
-                $aid = (int) $aid;
-                if ($aid > 0) {
-                    $completadosMap[$aid] = true;
-                }
-            }
         }
 
         $candidatos = [];
         $hashesVistos = [];
 
-        // 1. Priorizar activos en_captura
+        // 1. Priorizar activos en_captura (deduplicados por hash para no descargar 2 veces el mismo archivo)
         foreach ($enCapturaMap as $sid => $meta) {
-            $candidatos[$sid] = $meta;
             $h = strtolower(trim((string) ($meta['hash'] ?? '')));
+            if ($h !== '' && isset($hashesVistos[$h])) {
+                continue;
+            }
             if ($h !== '') {
                 $hashesVistos[$h] = true;
             }
+            $candidatos[$sid] = $meta;
             if (count($candidatos) >= $limite) {
                 break;
             }
         }
 
-        // 2. Recorrer el índice de Stellum en el mismo orden de IndiceArchivosBridgeController + CapturaController
+        // 2. Mismas fases exactas que CapturaController::buscarPdf()
         $fases = [
-            ['q' => '01_01_'],
-            ['q' => '01_02_'],
-            ['q' => '01_03_'],
-            ['q' => '01_04_'],
-            ['q' => '01_05_'],
-            ['q' => '01_'],
-            ['q' => null],
+            ['delegacion' => null,               'q' => '01_', 'clave_requerida' => '01'],
+            ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null,  'clave_requerida' => '01'],
+            ['delegacion' => null,               'q' => null,  'clave_requerida' => null],
         ];
+
+        // Si existen delegaciones explícitamente asignadas activas en asignaciones_captura_usuarios, incluirlas también
+        if (Schema::hasTable('asignaciones_captura_usuarios') && Schema::hasTable('delegaciones')) {
+            $delIdsAsig = \Illuminate\Support\Facades\DB::table('asignaciones_captura_usuarios')
+                ->where('activo', true)
+                ->whereNotNull('delegacion_id')
+                ->distinct()
+                ->pluck('delegacion_id');
+
+            foreach ($delIdsAsig as $dId) {
+                $delObj = \Illuminate\Support\Facades\DB::table('delegaciones')->where('id', $dId)->first(['id', 'clave', 'nombre']);
+                if ($delObj) {
+                    $claveDel = str_pad((string) ($delObj->clave ?? $delObj->id), 2, '0', STR_PAD_LEFT);
+                    if ($claveDel !== '01') {
+                        array_splice($fases, 2, 0, [[
+                            'delegacion'      => null,
+                            'q'               => $claveDel . '_',
+                            'clave_requerida' => $claveDel,
+                        ]]);
+                    }
+                }
+            }
+        }
+
+        $tablaAud = match ($tipo) {
+            'sellos'   => 'auditoria_sellos',
+            'notarias' => 'auditoria_notarias',
+            'catastro' => 'auditoria_catastro',
+            default    => 'auditoria_registros',
+        };
+        $tieneSesiones = Schema::hasTable('archivos_sesiones');
+        $tieneAuditoria = Schema::hasTable($tablaAud);
 
         $ultimoError = null;
         $algunoOk = false;
+        $maxPaginasFase = 200; // Igual que CapturaController::buscarPdf() (200 * 250 = 50,000 filas)
 
-        foreach ($fases as $fase) {
+        foreach ($fases as $idxFase => $fase) {
             if (count($candidatos) >= $limite) {
                 break;
             }
 
-            $maxPaginasFase = 6;
-            for ($page = 0; $page < $maxPaginasFase && count($candidatos) < $limite; $page++) {
+            $cursorKey = 'pdf_prefetch_page_cursor_v2_' . md5($tipo . '|' . ($fase['q'] ?? '') . '|' . ($fase['delegacion'] ?? ''));
+            $paginaInicio = max(0, ((int) \Illuminate\Support\Facades\Cache::get($cursorKey, 0)) - 1);
+            $primeraPaginaConPendiente = null;
+
+            for ($page = $paginaInicio; $page < $maxPaginasFase && count($candidatos) < $limite; $page++) {
                 $params = [
                     'tipo'          => $tipo,
                     'clasificacion' => 'entregable',
                     'orden'         => 'reciente_sin_datos_al_final',
                     'page'          => $page,
-                    'limit'         => 150,
+                    'limit'         => 250,
                 ];
+                if (!empty($fase['delegacion'])) {
+                    $params['delegacion'] = $fase['delegacion'];
+                }
                 if (!empty($fase['q'])) {
                     $params['q'] = $fase['q'];
                 }
@@ -875,26 +899,140 @@ class PdfCacheService
                     break;
                 }
 
+                // Mismo ordenamiento de respaldo en PHP que CapturaController::buscarPdf()
+                usort($items, static function (array $a, array $b): int {
+                    $nomA = (string) ($a['nombre'] ?? '');
+                    $nomB = (string) ($b['nombre'] ?? '');
+                    $sinA = isset($a['sin_datos_nombre'])
+                        ? (int) $a['sin_datos_nombre']
+                        : (preg_match('/^\d{2}_(?:0+_){4,6}\d{4}_/', $nomA) ? 1 : 0);
+                    $sinB = isset($b['sin_datos_nombre'])
+                        ? (int) $b['sin_datos_nombre']
+                        : (preg_match('/^\d{2}_(?:0+_){4,6}\d{4}_/', $nomB) ? 1 : 0);
+                    if ($sinA !== $sinB) {
+                        return $sinA <=> $sinB;
+                    }
+                    $anioA = isset($a['anio_nombre'])
+                        ? (int) $a['anio_nombre']
+                        : (preg_match('/_((?:18|19|20)\d{2})_[^_]+_[^_]+(?:\.pdf)?$/i', $nomA, $mA) ? (int) $mA[1] : 0);
+                    $anioB = isset($b['anio_nombre'])
+                        ? (int) $b['anio_nombre']
+                        : (preg_match('/_((?:18|19|20)\d{2})_[^_]+_[^_]+(?:\.pdf)?$/i', $nomB, $mB) ? (int) $mB[1] : 0);
+                    if ($anioA !== $anioB) {
+                        return $anioB <=> $anioA;
+                    }
+                    return ((int) ($a['id'] ?? 0)) <=> ((int) ($b['id'] ?? 0));
+                });
+
+                // Pre-filtrar en bloque exacto igual que CapturaController::buscarPdf() (O(1) en memoria)
+                $batchIds = [];
+                $batchHashes = [];
+                foreach ($items as $itPre) {
+                    if (!empty($itPre['id'])) {
+                        $batchIds[] = (int) $itPre['id'];
+                    }
+                    $hPre = trim((string) ($itPre['hash'] ?? ''));
+                    if ($hPre !== '') {
+                        $batchHashes[] = $hPre;
+                    }
+                }
+
+                $idsOcupadosSesion = ($tieneSesiones && !empty($batchIds))
+                    ? ArchivoSesion::whereIn('indice_pdf_id', $batchIds)
+                        ->whereIn('estado', ['completado', 'pospuesto'])
+                        ->pluck('indice_pdf_id')
+                        ->flip()
+                        ->all()
+                    : [];
+
+                $hashesOcupadosSesion = ($tieneSesiones && !empty($batchHashes))
+                    ? ArchivoSesion::whereIn('hash_pdf', array_unique($batchHashes))
+                        ->whereIn('estado', ['completado', 'pospuesto'])
+                        ->pluck('hash_pdf')
+                        ->flip()
+                        ->all()
+                    : [];
+
+                $idsOcupadosAuditoria = ($tieneAuditoria && !empty($batchIds))
+                    ? \Illuminate\Support\Facades\DB::table($tablaAud)
+                        ->whereIn('indice_pdf_id', $batchIds)
+                        ->where('accion', '!=', 'rotar_pagina')
+                        ->pluck('indice_pdf_id')
+                        ->flip()
+                        ->all()
+                    : [];
+
+                $hashesOcupadosAuditoria = [];
+                if ($tieneAuditoria && !empty($batchHashes)) {
+                    $uHashes = array_values(array_unique($batchHashes));
+                    $rowsHashAud = \Illuminate\Support\Facades\DB::table($tablaAud)
+                        ->where('accion', '!=', 'rotar_pagina')
+                        ->where(function ($q) use ($uHashes) {
+                            $q->whereIn('hash', $uHashes)
+                              ->orWhereIn('hash_anterior', $uHashes)
+                              ->orWhereIn('hash_nuevo', $uHashes);
+                        })
+                        ->get(['hash', 'hash_anterior', 'hash_nuevo']);
+
+                    foreach ($rowsHashAud as $rha) {
+                        foreach (['hash', 'hash_anterior', 'hash_nuevo'] as $colH) {
+                            $hv = trim((string) ($rha->$colH ?? ''));
+                            if ($hv !== '') {
+                                $hashesOcupadosAuditoria[$hv] = true;
+                            }
+                        }
+                    }
+                }
+
+                $claveReq = $fase['clave_requerida'] ?? null;
+
                 foreach ($items as $item) {
                     $id = isset($item['id']) ? (int) $item['id'] : 0;
-                    if ($id <= 0 || isset($completadosMap[$id]) || isset($candidatos[$id])) {
+                    if ($id <= 0 || isset($candidatos[$id])) {
                         continue;
                     }
 
-                    $h = strtolower(trim((string) ($item['hash'] ?? '')));
-                    if ($h !== '' && isset($hashesVistos[$h])) {
+                    $hashItem = trim((string) ($item['hash'] ?? ''));
+
+                    if (
+                        isset($idsOcupadosSesion[$id]) ||
+                        isset($idsOcupadosAuditoria[$id]) ||
+                        ($hashItem !== '' && (isset($hashesOcupadosSesion[$hashItem]) || isset($hashesOcupadosAuditoria[$hashItem])))
+                    ) {
                         continue;
                     }
-                    if ($h !== '') {
-                        $hashesVistos[$h] = true;
+
+                    $nombreRaw = (string) ($item['nombre'] ?? ('PDF #' . $id));
+                    $nombreSinExt = preg_replace('/\.pdf$/i', '', $nombreRaw);
+
+                    // Mismo filtro estricto de clave de delegación que CapturaController::buscarPdf()
+                    if ($claveReq !== null && !preg_match('/^' . preg_quote($claveReq, '/') . '[_-]/', $nombreSinExt)) {
+                        continue;
+                    }
+
+                    // Mismo descarte de posibles boletas de inscripción (N-) que buscarPdf() envía a inconsistencias
+                    if (preg_match('/(?:^|_)N-/i', $nombreSinExt)) {
+                        continue;
+                    }
+
+                    if ($primeraPaginaConPendiente === null) {
+                        $primeraPaginaConPendiente = $page;
+                    }
+
+                    $hKey = strtolower($hashItem);
+                    if ($hKey !== '' && isset($hashesVistos[$hKey])) {
+                        continue;
+                    }
+                    if ($hKey !== '') {
+                        $hashesVistos[$hKey] = true;
                     }
 
                     $candidatos[$id] = [
                         'id'         => $id,
-                        'nombre'     => (string) ($item['nombre'] ?? ('PDF #' . $id)),
+                        'nombre'     => $nombreRaw,
                         'delegacion' => $item['delegacion'] ?? null,
                         'paginas'    => (int) ($item['paginas'] ?? 0),
-                        'hash'       => $item['hash'] ?? null,
+                        'hash'       => $hashItem !== '' ? $hashItem : null,
                         'en_captura' => isset($enCapturaMap[$id]),
                     ];
 
@@ -903,9 +1041,13 @@ class PdfCacheService
                     }
                 }
 
-                if (empty($resp['has_more']) && count($items) < 150) {
+                if (empty($resp['has_more']) && count($items) < 250) {
                     break;
                 }
+            }
+
+            if ($primeraPaginaConPendiente !== null) {
+                \Illuminate\Support\Facades\Cache::put($cursorKey, $primeraPaginaConPendiente, 600);
             }
         }
 
