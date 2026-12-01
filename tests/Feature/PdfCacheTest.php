@@ -322,4 +322,23 @@ class PdfCacheTest extends TestCase
             fn ($e) => $e->accion === 'eliminado' && ($e->datos['id'] ?? null) === 405
         );
     }
+
+    public function test_calcular_rangos_multiparte_cubre_todos_los_bytes_sin_solapes(): void
+    {
+        $total = 40007356;
+        $rangos = \App\Services\StellumBridgeService::calcularRangosMultiparte($total, 4);
+
+        $this->assertCount(4, $rangos);
+        $this->assertSame(0, $rangos[0][0]);
+        $this->assertSame($total - 1, $rangos[3][1]);
+
+        $suma = 0;
+        for ($i = 0; $i < count($rangos); $i++) {
+            $suma += ($rangos[$i][1] - $rangos[$i][0]) + 1;
+            if ($i > 0) {
+                $this->assertSame($rangos[$i - 1][1] + 1, $rangos[$i][0]);
+            }
+        }
+        $this->assertSame($total, $suma);
+    }
 }

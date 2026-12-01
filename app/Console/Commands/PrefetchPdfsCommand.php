@@ -81,7 +81,7 @@ class PrefetchPdfsCommand extends Command
             }
 
             $inicio = microtime(true);
-            $res = $cache->asegurarEnCache($id);
+            $res = $cache->asegurarEnCache($id, null, false);
             $elapsed = round(microtime(true) - $inicio, 2);
 
             if ($res['ok']) {

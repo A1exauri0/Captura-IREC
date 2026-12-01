@@ -37,39 +37,82 @@ class PdfCacheService
 
     /**
      * Adquiere uno de los N slots globales de descarga concurrente hacia Stellum (semáforo vía flock)
-     * para evitar que 15+ capturistas saturen el túnel simultáneamente.
+     * priorizando peticiones en vivo de capturistas ($prioridadAlta = true) sobre el prefetch en segundo plano.
      *
      * @return resource|null
      */
-    private function adquirirSlotDescarga(int $maxWaitSeconds = 180)
+    private function adquirirSlotDescarga(int $maxWaitSeconds = 180, bool $prioridadAlta = true)
     {
-        $maxSlots = max(1, (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 3));
+        $maxSlots = max(1, (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 1));
         $dir = $this->directorio();
         $deadline = microtime(true) + max(5, $maxWaitSeconds);
+
+        // Bandera por proceso para indicar al prefetch que hay un capturista en vivo esperando turno
+        $prioFlag = $prioridadAlta
+            ? ($dir . DIRECTORY_SEPARATOR . 'priority_wait_' . getmypid() . '_' . uniqid() . '.flag')
+            : null;
+        if ($prioFlag !== null) {
+            @touch($prioFlag);
+        }
 
         // Orden aleatorio inicial para repartir equitativamente los slots entre procesos
         $indices = range(0, $maxSlots - 1);
         shuffle($indices);
 
-        while (true) {
-            foreach ($indices as $slot) {
-                $slotPath = $dir . DIRECTORY_SEPARATOR . 'download_slot_' . $slot . '.lock';
-                $fp = @fopen($slotPath, 'c+');
-                if (!$fp) {
+        try {
+            while (true) {
+                // Si es prefetch en segundo plano y hay al menos un capturista esperando, ceder el paso
+                if (!$prioridadAlta && $this->hayCapturistaEsperando()) {
+                    if (microtime(true) >= $deadline) {
+                        return null;
+                    }
+                    usleep(350_000);
                     continue;
                 }
-                if (@flock($fp, LOCK_EX | LOCK_NB)) {
-                    return $fp;
+
+                foreach ($indices as $slot) {
+                    $slotPath = $dir . DIRECTORY_SEPARATOR . 'download_slot_' . $slot . '.lock';
+                    $fp = @fopen($slotPath, 'c+');
+                    if (!$fp) {
+                        continue;
+                    }
+                    if (@flock($fp, LOCK_EX | LOCK_NB)) {
+                        return $fp;
+                    }
+                    @fclose($fp);
                 }
-                @fclose($fp);
-            }
 
-            if (microtime(true) >= $deadline) {
-                return null;
-            }
+                if (microtime(true) >= $deadline) {
+                    return null;
+                }
 
-            usleep(150_000); // 150 ms antes de reintentar
+                usleep($prioridadAlta ? 100_000 : 250_000);
+            }
+        } finally {
+            if ($prioFlag !== null) {
+                @unlink($prioFlag);
+            }
         }
+    }
+
+    /**
+     * Indica si hay algún capturista en vivo esperando adquirir slot (bandera activa < 5 min).
+     */
+    private function hayCapturistaEsperando(): bool
+    {
+        $dir = $this->directorio();
+        $ahora = time();
+        foreach (glob($dir . DIRECTORY_SEPARATOR . 'priority_wait_*.flag') ?: [] as $flag) {
+            if (!is_file($flag)) {
+                continue;
+            }
+            if (($ahora - (int) @filemtime($flag)) > 300) {
+                @unlink($flag);
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -112,7 +155,7 @@ class PdfCacheService
      *
      * @return array{ok:bool,path:?string,cached:bool,status:int,error:?string,bytes:int}
      */
-    public function asegurarEnCache(int $indiceId, ?int $timeoutSeconds = null): array
+    public function asegurarEnCache(int $indiceId, ?int $timeoutSeconds = null, bool $prioridadAlta = true): array
     {
         if ($indiceId <= 0) {
             return ['ok' => false, 'path' => null, 'cached' => false, 'status' => 404, 'error' => 'ID inválido', 'bytes' => 0];
@@ -160,11 +203,11 @@ class PdfCacheService
             }
 
             // Adquirir un slot global del semáforo de descargas concurrentes hacia Stellum
-            $slotFp = $this->adquirirSlotDescarga(min(180, $timeout));
+            $slotFp = $this->adquirirSlotDescarga(min(180, $timeout), $prioridadAlta);
             if ($slotFp === null) {
                 Log::warning('PdfCacheService: semáforo de descargas lleno tras espera máxima', [
                     'indice_pdf_id' => $indiceId,
-                    'max_slots'     => (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 3),
+                    'max_slots'     => (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 1),
                 ]);
 
                 return [
@@ -329,8 +372,8 @@ class PdfCacheService
         $deleted = 0;
         $freedBytes = 0;
 
-        // 1. Limpiar .tmp y .lock huérfanos mayores a 20 min (sin tocar los slots globales del semáforo)
-        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,lock}', GLOB_BRACE) ?: [] as $orphan) {
+        // 1. Limpiar .tmp, .part*, .flag y .lock huérfanos mayores a 20 min (sin tocar los slots globales del semáforo)
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,lock,flag,part*}', GLOB_BRACE) ?: [] as $orphan) {
             if (str_starts_with(basename($orphan), 'download_slot_')) {
                 continue;
             }
@@ -624,7 +667,7 @@ class PdfCacheService
      */
     public function estadoSemaforo(): array
     {
-        $maxSlots = max(1, (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 3));
+        $maxSlots = max(1, (int) config('services.stellum_bridge.pdf_cache_max_concurrent', 1));
         $dir = $this->directorio();
         $ocupados = 0;
 
