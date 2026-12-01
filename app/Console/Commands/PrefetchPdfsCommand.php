@@ -94,7 +94,13 @@ class PrefetchPdfsCommand extends Command
                     $yaEnCache++;
                 }
             } else {
-                $this->warn("[prefetch] id={$id} falló (HTTP {$res['status']}): {$res['error']}");
+                $statusErr = (int) ($res['status'] ?? 0);
+                $this->warn("[prefetch] id={$id} falló (HTTP {$statusErr}): {$res['error']}");
+                if ($statusErr === 429) {
+                    $this->warn('[prefetch] Stellum devolvió HTTP 429 (rate-limit); pausando 15s antes del siguiente ciclo.');
+                    sleep(15);
+                    break;
+                }
             }
         }
 
