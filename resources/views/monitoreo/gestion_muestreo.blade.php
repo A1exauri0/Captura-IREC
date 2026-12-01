@@ -3,7 +3,7 @@
 @section('titulo', 'Gestión de Muestreo de Calidad')
 @section('crud_modulo', 'Control de Calidad y Muestreo')
 @section('crud_titulo', 'Gestión de Muestreos por Fecha y Turno (Sellos)')
-@section('crud_subtitulo', 'Genera y supervisa los muestreos sobre lo trabajado en auditoria_sellos aplicando las reglas oficiales (96% Confianza, 30% Muestra o 50% Muestra). Hasta que un muestreo no se genere aquí, no podrá trabajarse en Modo Muestreo.')
+@section('crud_subtitulo', 'Genera y supervisa los muestreos sobre lo trabajado en auditoria_sellos aplicando las reglas oficiales (95% Confianza / 4% Error — 591 PDFs, 96% Confianza, 30% Muestra o 50% Muestra).')
 
 @section('contenido')
     @if(session('success'))
@@ -38,6 +38,7 @@
                 <tbody>
                     @forelse($muestreosPorHacer as $idx => $item)
                         @php
+                            $p95 = $item['preview_reglas']['confianza_95_e4'];
                             $p96 = $item['preview_reglas']['confianza_96'];
                             $p30 = $item['preview_reglas']['porcentaje_30'];
                             $p50 = $item['preview_reglas']['porcentaje_50'];
@@ -70,9 +71,11 @@
                                     <input type="hidden" name="turno" value="{{ $item['turno'] }}">
                                     <select name="regla" class="form-control form-control-sm selector-regla-muestreo"
                                             data-target="#previewMetricas_{{ $idx }}"
+                                            data-m95="{{ $p95['muestra'] }}" data-e95="{{ $p95['errores_permitidos'] }}"
                                             data-m96="{{ $p96['muestra'] }}" data-e96="{{ $p96['errores_permitidos'] }}"
                                             data-m30="{{ $p30['muestra'] }}" data-e30="{{ $p30['errores_permitidos'] }}"
                                             data-m50="{{ $p50['muestra'] }}" data-e50="{{ $p50['errores_permitidos'] }}">
+                                        <option value="confianza_95_e4">95% Confianza / 4% Error (Muestra 591)</option>
                                         <option value="confianza_96">Estándar: 96% Confianza (5% Error)</option>
                                         <option value="porcentaje_30">Muestreo 30% (20% Margen Error)</option>
                                         <option value="porcentaje_50">Muestreo 50% (10% Margen Error)</option>
@@ -80,8 +83,8 @@
                                 </form>
                             </td>
                             <td class="text-center" id="previewMetricas_{{ $idx }}">
-                                <span class="badge badge-primary px-2 py-1">Muestra: {{ number_format($p96['muestra']) }}</span>
-                                <span class="badge badge-danger px-2 py-1">Máx. Error: {{ number_format($p96['errores_permitidos']) }}</span>
+                                <span class="badge badge-primary px-2 py-1">Muestra: {{ number_format($p95['muestra']) }}</span>
+                                <span class="badge badge-danger px-2 py-1">Máx. Error: {{ number_format($p95['errores_permitidos']) }}</span>
                             </td>
                             <td class="text-right px-3">
                                 <button type="submit" form="formGenerarMuestreo_{{ $idx }}" class="btn btn-sm btn-success font-weight-bold shadow-sm">
@@ -131,9 +134,10 @@
                         @php
                             $pct = $m->muestra > 0 ? round(($m->revisados / $m->muestra) * 100) : 0;
                             $etiquetaRegla = match($m->regla) {
-                                'porcentaje_30' => '30% Muestra (20% Error)',
-                                'porcentaje_50' => '50% Muestra (10% Error)',
-                                default         => '96% Confianza (5% Error)',
+                                'confianza_95_e4' => '95% Confianza / 4% Error (591)',
+                                'porcentaje_30'   => '30% Muestra (20% Error)',
+                                'porcentaje_50'   => '50% Muestra (10% Error)',
+                                default           => '96% Confianza (5% Error)',
                             };
                             $badgeEstado = match($m->estado) {
                                 'aprobado'  => 'badge-success',
@@ -209,10 +213,10 @@
                                 <tr>
                                     <th class="px-3">#</th>
                                     <th>Nombre Capturado (Capturista)</th>
-                                    <th>Nombre Muestreo (Calidad)</th>
+                                    <th>Motivo / Detalle Muestreo</th>
                                     <th>Acción Muestreo</th>
                                     <th>Capturista</th>
-                                    <th>Revisor Calidad</th>
+                                    <th>Validador / Calidad</th>
                                     <th>Estado</th>
                                 </tr>
                             </thead>
@@ -232,6 +236,7 @@
             const target = document.querySelector(this.dataset.target);
             if (!target) return;
             let m = this.dataset.m96, e = this.dataset.e96;
+            if (this.value === 'confianza_95_e4') { m = this.dataset.m95; e = this.dataset.e95; }
             if (this.value === 'porcentaje_30') { m = this.dataset.m30; e = this.dataset.e30; }
             if (this.value === 'porcentaje_50') { m = this.dataset.m50; e = this.dataset.e50; }
             target.innerHTML = `<span class="badge badge-primary px-2 py-1">Muestra: ${m}</span> <span class="badge badge-danger px-2 py-1">Máx. Error: ${e}</span>`;
@@ -250,13 +255,19 @@
                 if (!data.ok) throw new Error('Error al cargar detalle');
                 titulo.textContent = `Detalle Muestreo #${data.control.id} — ${data.control.fecha_laboral} (${data.control.turno})`;
                 tbody.innerHTML = data.archivos.map((a, i) => {
-                    const badgeAcc = a.accion_muestreo === 'validado'
-                        ? '<span class="badge badge-success">VALIDADO</span>'
-                        : (a.accion_muestreo === 'renombrado' ? '<span class="badge badge-danger">RENOMBRADO (ERROR)</span>' : '<span class="badge badge-secondary">PENDIENTE</span>');
+                    let badgeAcc = '<span class="badge badge-secondary">PENDIENTE</span>';
+                    if (a.accion_muestreo === 'validado') {
+                        badgeAcc = '<span class="badge badge-success">✅ VALIDADO</span>';
+                    } else if (a.accion_muestreo === 'rechazado') {
+                        badgeAcc = '<span class="badge badge-danger">❌ RECHAZADO (ERROR)</span>';
+                    } else if (a.accion_muestreo === 'renombrado') {
+                        badgeAcc = '<span class="badge badge-danger">RENOMBRADO (ERROR)</span>';
+                    }
+                    const detalleTxt = a.detalles || a.archivo_muestreo || '—';
                     return `<tr>
                         <td class="px-3">${i + 1}</td>
                         <td class="font-mono font-weight-bold">${a.archivo_capturado || '-'}</td>
-                        <td class="font-mono ${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${a.archivo_muestreo || '—'}</td>
+                        <td class="${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${detalleTxt}</td>
                         <td>${badgeAcc}</td>
                         <td>${a.capturista ? a.capturista.name : '-'}</td>
                         <td>${a.revisor_calidad ? a.revisor_calidad.name : 'Libre'}</td>

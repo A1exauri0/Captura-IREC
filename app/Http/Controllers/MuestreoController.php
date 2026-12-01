@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\ArchivoMuestreo;
+use App\Models\CatalogoInconsistencia;
 use App\Models\ControlMuestreo;
 use App\Models\User;
+use App\Services\PdfCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class MuestreoController extends Controller
@@ -89,6 +92,27 @@ class MuestreoController extends Controller
     }
 
     /**
+     * Fórmula de tamaño de muestra con 95% de confianza (Z = 1.96) y 4% de margen de error,
+     * con muestra representativa tope de 591 archivos PDF.
+     */
+    public static function calcularTamanoMuestra95E4(int $universo): int
+    {
+        if ($universo <= 0) {
+            return 0;
+        }
+        $z = 1.96;
+        $p = 0.5;
+        $q = 0.5;
+        $error = 0.04;
+
+        $numerador = $universo * ($z * $z) * $p * $q;
+        $denominador = (($error * $error) * ($universo - 1)) + (($z * $z) * $p * $q);
+        $muestra = $denominador > 0 ? (int) ceil($numerador / $denominador) : 1;
+
+        return min($universo, min(591, max(1, $muestra)));
+    }
+
+    /**
      * Calcula tamaño de muestra y errores permitidos según la regla seleccionada.
      */
     public static function calcularMetricasRegla(int $universo, string $regla): array
@@ -98,6 +122,13 @@ class MuestreoController extends Controller
         }
 
         return match ($regla) {
+            'confianza_95_e4' => (function () use ($universo) {
+                $m = self::calcularTamanoMuestra95E4($universo);
+                return [
+                    'muestra'            => $m,
+                    'errores_permitidos' => (int) floor($m * 0.04),
+                ];
+            })(),
             'porcentaje_30' => [
                 'muestra'            => max(1, (int) ceil($universo * 0.30)),
                 'errores_permitidos' => (int) ceil(max(1, (int) ceil($universo * 0.30)) * 0.20),
@@ -181,15 +212,18 @@ class MuestreoController extends Controller
             $univ = $g['universo'];
             $g['capturistas'] = array_keys($g['capturistas']);
             $g['preview_reglas'] = [
-                'confianza_96'  => self::calcularMetricasRegla($univ, 'confianza_96'),
-                'porcentaje_30' => self::calcularMetricasRegla($univ, 'porcentaje_30'),
-                'porcentaje_50' => self::calcularMetricasRegla($univ, 'porcentaje_50'),
+                'confianza_95_e4' => self::calcularMetricasRegla($univ, 'confianza_95_e4'),
+                'confianza_96'    => self::calcularMetricasRegla($univ, 'confianza_96'),
+                'porcentaje_30'   => self::calcularMetricasRegla($univ, 'porcentaje_30'),
+                'porcentaje_50'   => self::calcularMetricasRegla($univ, 'porcentaje_50'),
             ];
             $muestreosPorHacer[] = $g;
         }
 
-        // Usuarios con rol Calidad (para asignación opcional de carga 100% o 50%)
-        $usuariosCalidad = User::role('Calidad')->where('estatus', 1)->orderBy('name')->get();
+        // Usuarios con rol Calidad o Validador - IREC (para asignación opcional de carga 100% o 50%)
+        $usuariosCalidad = User::whereHas('roles', function ($q) {
+            $q->whereIn('name', ['Calidad', 'Validador - IREC']);
+        })->where('estatus', 1)->orderBy('name')->get();
 
         return view('monitoreo.gestion_muestreo', compact(
             'muestreosPorHacer',
@@ -207,7 +241,7 @@ class MuestreoController extends Controller
         $data = $request->validate([
             'fecha_laboral'     => 'required|date_format:Y-m-d',
             'turno'             => 'required|string|max:60',
-            'regla'             => 'required|in:confianza_96,porcentaje_30,porcentaje_50',
+            'regla'             => 'required|in:confianza_95_e4,confianza_96,porcentaje_30,porcentaje_50',
             'usuarios_normales' => 'nullable|array',
             'usuarios_medios'   => 'nullable|array',
         ]);
@@ -278,6 +312,14 @@ class MuestreoController extends Controller
             $tamanoMuestra = count($seleccionados);
             $margenError = ($regla === 'porcentaje_30') ? 0.20 : 0.10;
             $erroresPermitidos = (int) ceil($tamanoMuestra * $margenError);
+        } elseif ($regla === 'confianza_95_e4') {
+            // 95% de confianza (Z = 1.96) y 4% de margen de error (muestra representativa tope 591 PDFs)
+            $tamanoMuestra = self::calcularTamanoMuestra95E4($universoTotal);
+            $copia = $candidatos;
+            shuffle($copia);
+            $seleccionados = array_slice($copia, 0, $tamanoMuestra);
+            usort($seleccionados, fn ($a, $b) => $a->id <=> $b->id);
+            $erroresPermitidos = (int) floor($tamanoMuestra * 0.04);
         } else {
             // confianza_96: Reservoir / muestra aleatoria uniforme con Z=2.0537489, E=0.05
             $tamanoMuestra = self::calcularTamanoMuestra96($universoTotal);
@@ -445,5 +487,310 @@ class MuestreoController extends Controller
         }
 
         return $resultado;
+    }
+
+    /**
+     * Vista minimalista de "Trabajar muestreo" (✅ / ❌) para Validador - IREC, Calidad y Administradores.
+     */
+    public function vistaValidador()
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403,
+            'Acceso exclusivo para Validador - IREC, Calidad y Administración.'
+        );
+
+        $catalogoMotivos = CatalogoInconsistencia::where('activo', true)
+            ->orderBy('codigo')
+            ->get(['codigo', 'motivo_rechazo', 'accion_correctiva']);
+
+        return view('calidad.validador_muestreo', compact('catalogoMotivos'));
+    }
+
+    /**
+     * Asigna de forma atómica y concurrente el siguiente ArchivoMuestreo pendiente al validador en sesión.
+     * Permite que varios usuarios trabajen el mismo muestreo a la vez sin colisionar en el mismo PDF.
+     */
+    public function siguienteArchivoValidador(Request $request)
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403
+        );
+
+        $userId = (int) $usuario->id;
+
+        // Liberar archivos tomados que lleven más de 30 minutos inactivos para que otro validador pueda tomarlos
+        ArchivoMuestreo::where('estado', 'en_captura')
+            ->whereNotNull('tomado_en')
+            ->where('tomado_en', '<', now()->subMinutes(30))
+            ->update([
+                'estado'          => 'pendiente',
+                'calidad_user_id' => null,
+                'tomado_en'       => null,
+            ]);
+
+        $lock = Cache::lock('validador_muestreo_asignar_lock', 10);
+        $item = $lock->block(6, function () use ($userId) {
+            return DB::transaction(function () use ($userId) {
+                // 1. Reanudar si este validador ya tiene un archivo en_captura
+                $actual = ArchivoMuestreo::with(['controlMuestreo', 'delegacion:id,nombre'])
+                    ->where('calidad_user_id', $userId)
+                    ->where('estado', 'en_captura')
+                    ->lockForUpdate()
+                    ->orderBy('id')
+                    ->first();
+
+                if ($actual) {
+                    $actual->update(['tomado_en' => now()]);
+                    return $actual;
+                }
+
+                // 2. Tomar el siguiente pendiente (priorizando los asignados a este usuario y luego libres)
+                $siguiente = ArchivoMuestreo::with(['controlMuestreo', 'delegacion:id,nombre'])
+                    ->where('estado', 'pendiente')
+                    ->whereHas('controlMuestreo', function ($q) {
+                        $q->whereIn('estado', ['pendiente', 'en_proceso']);
+                    })
+                    ->where(function ($q) use ($userId) {
+                        $q->where('calidad_user_id', $userId)
+                          ->orWhereNull('calidad_user_id');
+                    })
+                    ->orderByRaw('CASE WHEN calidad_user_id = ? THEN 0 ELSE 1 END', [$userId])
+                    ->orderBy('id', 'asc')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$siguiente) {
+                    return null;
+                }
+
+                $siguiente->update([
+                    'estado'          => 'en_captura',
+                    'calidad_user_id' => $userId,
+                    'tomado_en'       => now(),
+                ]);
+
+                if ($siguiente->controlMuestreo && $siguiente->controlMuestreo->estado === 'pendiente') {
+                    $siguiente->controlMuestreo->update(['estado' => 'en_proceso']);
+                }
+
+                return $siguiente->fresh(['controlMuestreo', 'delegacion:id,nombre']);
+            });
+        });
+
+        if (!$item) {
+            return response()->json([
+                'ok'      => false,
+                'vacio'   => true,
+                'mensaje' => 'No hay archivos pendientes de muestreo en este momento.',
+            ]);
+        }
+
+        $ctrl = $item->controlMuestreo;
+        $validadoresActivos = ArchivoMuestreo::where('control_muestreo_id', $item->control_muestreo_id)
+            ->where('estado', 'en_captura')
+            ->distinct('calidad_user_id')
+            ->count('calidad_user_id');
+
+        return response()->json([
+            'ok'      => true,
+            'archivo' => [
+                'id'                 => $item->id,
+                'indice_pdf_id'      => $item->indice_pdf_id,
+                'ruta_origen'        => $item->ruta_origen,
+                'archivo_original'   => $item->archivo_original,
+                'archivo_capturado'  => $item->archivo_capturado,
+                'delegacion'         => $item->delegacion?->nombre ?? 'Sin delegación',
+                'paginas'            => (int) ($item->paginas ?: 1),
+                'url_pdf'            => route('validador.muestreo.ver_pdf', $item->id),
+            ],
+            'muestreo' => $ctrl ? [
+                'id'                  => $ctrl->id,
+                'fecha_laboral'       => $ctrl->fecha_laboral,
+                'turno'               => $ctrl->turno,
+                'regla'               => $ctrl->regla,
+                'muestra'             => (int) $ctrl->muestra,
+                'revisados'           => (int) $ctrl->revisados,
+                'errores_detectados'  => (int) $ctrl->errores_detectados,
+                'errores_permitidos'  => (int) $ctrl->errores_permitidos,
+                'validadores_activos' => $validadoresActivos,
+            ] : null,
+        ]);
+    }
+
+    /**
+     * Registra el dictamen ✅ (correcto) o ❌ (incorrecto + motivo del catálogo) de un ArchivoMuestreo.
+     */
+    public function dictaminarArchivoValidador(Request $request, int $id)
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403
+        );
+
+        $data = $request->validate([
+            'resultado'     => 'required|in:correcto,incorrecto',
+            'motivo_codigo' => 'required_if:resultado,incorrecto|nullable|string|max:30',
+        ]);
+
+        $esCorrecto = ($data['resultado'] === 'correcto');
+        $motivoTexto = null;
+        if (!$esCorrecto) {
+            $codigo = strtoupper(trim((string) ($data['motivo_codigo'] ?? '')));
+            $cat = CatalogoInconsistencia::where('codigo', $codigo)->first();
+            $motivoTexto = $cat
+                ? "{$cat->codigo} — {$cat->motivo_rechazo}"
+                : $codigo;
+        }
+
+        $resumenCtrl = DB::transaction(function () use ($id, $usuario, $esCorrecto, $motivoTexto) {
+            $item = ArchivoMuestreo::with('controlMuestreo')->lockForUpdate()->findOrFail($id);
+
+            $item->update([
+                'archivo_muestreo' => $item->archivo_capturado,
+                'accion_muestreo'  => $esCorrecto ? 'validado' : 'rechazado',
+                'calidad_user_id'  => $usuario->id,
+                'estado'           => 'completado',
+                'es_correcto'      => $esCorrecto,
+                'detalles'         => $esCorrecto
+                    ? 'Validación de Muestreo (Validador - IREC): Correcto.'
+                    : "Validación de Muestreo (Validador - IREC): Incorrecto — Motivo: {$motivoTexto}",
+                'completado_en'    => now(),
+            ]);
+
+            if (!$esCorrecto && $item->auditoria_sello_id) {
+                $selloRow = DB::table('auditoria_sellos')->where('id', $item->auditoria_sello_id)->first();
+                if ($selloRow) {
+                    $detActual = trim((string) $selloRow->detalles);
+                    $notaVal = "[RECHAZADO EN MUESTREO ({$usuario->name}): {$motivoTexto}]";
+                    DB::table('auditoria_sellos')
+                        ->where('id', $item->auditoria_sello_id)
+                        ->update([
+                            'revisar'           => true,
+                            'decision_revision' => 'pendiente',
+                            'detalles'          => trim($detActual . ' ' . $notaVal),
+                            'updated_at'        => now(),
+                        ]);
+                }
+            }
+
+            $ctrl = $item->controlMuestreo;
+            if ($ctrl) {
+                $revisados = ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
+                    ->where('estado', 'completado')
+                    ->count();
+                $errores = ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
+                    ->where('estado', 'completado')
+                    ->where('es_correcto', false)
+                    ->count();
+
+                $nuevoEstado = 'en_proceso';
+                if ($revisados >= $ctrl->muestra) {
+                    $nuevoEstado = ($errores > $ctrl->errores_permitidos) ? 'rechazado' : 'aprobado';
+                }
+
+                $ctrl->update([
+                    'revisados'          => $revisados,
+                    'errores_detectados' => $errores,
+                    'estado'             => $nuevoEstado,
+                ]);
+
+                return [
+                    'revisados'          => $revisados,
+                    'muestra'            => (int) $ctrl->muestra,
+                    'errores_detectados' => $errores,
+                    'errores_permitidos' => (int) $ctrl->errores_permitidos,
+                    'estado'             => $nuevoEstado,
+                ];
+            }
+
+            return null;
+        });
+
+        return response()->json([
+            'ok'       => true,
+            'correcto' => $esCorrecto,
+            'muestreo' => $resumenCtrl,
+            'mensaje'  => $esCorrecto ? 'Archivo validado como correcto.' : 'Archivo marcado con error.',
+        ]);
+    }
+
+    /**
+     * Sirve el PDF del ArchivoMuestreo para el visor de la vista Validador - IREC
+     * (intenta ruta directa VPN en servidor -> caché SSD / Stellum -> ruta física local).
+     */
+    public function verPdfValidador(int $id)
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403
+        );
+
+        $item = ArchivoMuestreo::findOrFail($id);
+        $nombre = ($item->archivo_capturado ?: $item->archivo_original ?: ('muestreo_' . $item->id));
+        if (!str_ends_with(strtolower($nombre), '.pdf')) {
+            $nombre .= '.pdf';
+        }
+        $headers = [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . basename($nombre) . '"',
+            'Cache-Control'       => 'private, max-age=300',
+        ];
+
+        // 1. Intentar ruta directa del servidor (VPN SMB con verificación rápida 150ms o ruta local)
+        $rutaDirecta = $this->resolverRutaDirectaServidor($item->ruta_origen);
+        if ($rutaDirecta) {
+            $headers['X-Pdf-Origen'] = 'vpn-directo-servidor';
+            return response()->file($rutaDirecta, $headers);
+        }
+
+        // 2. Intentar desde caché local SSD / Stellum Bridge
+        $indiceId = (int) ($item->indice_pdf_id ?? 0);
+        if ($indiceId > 0) {
+            $cache = app(PdfCacheService::class);
+            $res = $cache->asegurarEnCache($indiceId, 180);
+            if (!empty($res['ok']) && !empty($res['path']) && is_file($res['path'])) {
+                $headers['X-Pdf-Origen'] = 'stellum-cache';
+                if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
+                    $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
+                    return response('', 200, $headers);
+                }
+                return response()->file($res['path'], $headers);
+            }
+        }
+
+        abort(404, 'No se pudo cargar el archivo PDF del muestreo. Conecta VPN Directo en la barra superior.');
+    }
+
+    /**
+     * Resuelve una ruta física local o UNC (\\172.40.5.84\...) sin congelar Windows cuando la VPN está apagada.
+     */
+    private function resolverRutaDirectaServidor(?string $rutaOrigen): ?string
+    {
+        $ruta = trim((string) $rutaOrigen);
+        if ($ruta === '' || str_starts_with($ruta, 'stellum:')) {
+            return null;
+        }
+        if (preg_match('/^\\\\\\\\([^\\\\]+)\\\\/', $ruta, $m)) {
+            $host = $m[1];
+            $key = 'smb_host_reachable_' . md5($host);
+            $alcanzable = Cache::remember($key, 60, function () use ($host) {
+                $fp = @fsockopen($host, 445, $errno, $errstr, 0.15);
+                if ($fp) {
+                    @fclose($fp);
+                    return true;
+                }
+                return false;
+            });
+            if (!$alcanzable) {
+                return null;
+            }
+        }
+        return (@is_file($ruta) && @filesize($ruta) > 100) ? $ruta : null;
     }
 }

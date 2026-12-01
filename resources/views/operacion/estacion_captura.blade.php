@@ -2597,9 +2597,15 @@
 
             document.getElementById('btnConfirmarIncCatalogo')?.addEventListener('click', async () => {
                 const codigo = document.getElementById('selectCodigoInconsistencia')?.value || 'P';
+                const autorizoEl = document.getElementById('selectAutorizoInconsistencia');
+                const autorizo = (autorizoEl?.value || '').trim();
                 const comentarioLibre = esInconsistenciaConComentario() && txtComentarioInc
                     ? txtComentarioInc.value.trim()
                     : '';
+                const partesComentario = [];
+                if (autorizo) partesComentario.push(`Autorizó: ${autorizo}`);
+                if (comentarioLibre) partesComentario.push(comentarioLibre);
+                const comentarioFinal = partesComentario.join(' | ');
                 const pdfActual = (typeof ctx !== 'undefined' && ctx.listaPdfs && ctx.listaPdfs[ctx.indiceActual]) ? ctx.listaPdfs[ctx.indiceActual] : null;
                 try {
                     const resp = await fetch("{{ route('admin.captura.inconsistencia') }}", {
@@ -2619,11 +2625,12 @@
                             paginas: pdfActual?.paginas || 1,
                             hash: pdfActual?.hash || null,
                             inconsistencia_codigo: codigo,
-                            inconsistencia_comentario: comentarioLibre,
+                            inconsistencia_comentario: comentarioFinal,
                         })
                     });
                     const data = await resp.json();
                     if (txtComentarioInc) txtComentarioInc.value = '';
+                    if (autorizoEl) autorizoEl.value = '';
                     modalInc?.classList.add('hidden');
                     if (data.ok && typeof CapturaProcesos !== 'undefined' && typeof ctx !== 'undefined') {
                         if (data.fuera_horario_despues_de_guardar) {
@@ -2789,6 +2796,16 @@
                 <textarea id="txtComentarioInconsistencia" rows="3" maxlength="500"
                     placeholder="Escribe libremente el detalle o comentario de la inconsistencia..."
                     class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+            </div>
+            <div class="mb-4">
+                <label for="selectAutorizoInconsistencia" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Personal del IREC que autorizó (opcional)</label>
+                <select id="selectAutorizoInconsistencia" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded">
+                    <option value="">-- Sin especificar (opcional) --</option>
+                    <option value="Jonatan Christopher Soriano Arévalo">Jonatan Christopher Soriano Arévalo (Editor)</option>
+                    <option value="Isaac Eduardo Jiménez Gómez">Isaac Eduardo Jiménez Gómez (Editor)</option>
+                    <option value="Rosa Ileana Constantino Durán">Rosa Ileana Constantino Durán (Editor)</option>
+                    <option value="Pedro Barragán Gordillo">Pedro Barragán Gordillo (Editor)</option>
+                </select>
             </div>
             <div class="flex justify-end gap-2">
                 <button type="button" id="btnCancelarIncCatalogo" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 rounded font-semibold text-sm">Cancelar</button>

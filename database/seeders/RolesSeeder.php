@@ -18,6 +18,7 @@ class RolesSeeder extends Seeder
             'administrador',
             'Supervisor - IREC',
             'Supervisor - CIS',
+            'Validador - IREC',
             'Calidad',
             'Auditor',
             'Captura',

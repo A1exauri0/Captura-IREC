@@ -29,6 +29,20 @@ class RestringirCapturistaMiddleware
             return redirect()->route('admin.captura.index');
         }
 
+        // Validador - IREC: solo puede acceder al módulo de Muestreo (/admin/muestreo* y /validador-muestreo*)
+        if ($user && $user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
+            $esRutaMuestreo = $request->is('admin/muestreo') || $request->is('admin/muestreo/*');
+            if (!$esRutaMuestreo) {
+                if ($request->expectsJson() || $request->ajax() || !$request->isMethod('GET')) {
+                    return response()->json([
+                        'ok'    => false,
+                        'error' => 'Acceso denegado. Tu perfil Validador - IREC solo tiene permiso para el módulo de Muestreo.',
+                    ], 403);
+                }
+                return redirect()->route('validador.muestreo.index');
+            }
+        }
+
         return $next($request);
     }
 }

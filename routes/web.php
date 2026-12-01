@@ -36,6 +36,9 @@ Route::middleware(['auth'])->group(function () {
         if ($user && $user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
             return redirect()->route('admin.dashboard.avance');
         }
+        if ($user && $user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
+            return redirect()->route('validador.muestreo.index');
+        }
         if ($user && $user->hasRole('Calidad')) {
             return redirect()->route('admin.muestreo.index');
         }
@@ -74,6 +77,16 @@ Route::middleware(['auth'])->group(function () {
             ->name('admin.autorizaciones.solicitar');
         Route::get('/autorizaciones/{id}/estado', [PeticionAutorizacionController::class, 'estado'])
             ->name('admin.autorizaciones.estado');
+    });
+
+    // =========================================================================
+    // SECCIÓN 1.5: ESTACIÓN DE VALIDACIÓN DE MUESTREO (Validador - IREC / Calidad / Admin)
+    // =========================================================================
+    Route::prefix('validador-muestreo')->name('validador.muestreo.')->group(function () {
+        Route::get('/', [MuestreoController::class, 'vistaValidador'])->name('index');
+        Route::get('/siguiente', [MuestreoController::class, 'siguienteArchivoValidador'])->name('siguiente');
+        Route::post('/{id}/dictaminar', [MuestreoController::class, 'dictaminarArchivoValidador'])->name('dictaminar');
+        Route::get('/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
     });
 
     // =========================================================================

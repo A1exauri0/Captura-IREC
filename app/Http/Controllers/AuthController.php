@@ -20,6 +20,9 @@ class AuthController extends Controller
             if ($user->hasRole('Captura') && !$user->hasAnyRole(['superadmin', 'administrador'])) {
                 return redirect()->route('admin.captura.index');
             }
+            if ($user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador'])) {
+                return redirect()->route('validador.muestreo.index');
+            }
             if ($user->hasAnyRole(['superadmin', 'administrador'])) {
                 return redirect()->route('admin.dashboard.avance');
             }
@@ -55,6 +58,7 @@ class AuthController extends Controller
             }
 
             $esCapturista = $user->hasRole('Captura') && !$user->hasAnyRole(['superadmin', 'administrador']);
+            $esValidadorIrec = $user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador']);
 
             if (!empty($user->remember_token)) {
                 $user->forceFill(['remember_token' => null])->save();
@@ -68,6 +72,10 @@ class AuthController extends Controller
             // Los capturistas siempre van directo a la Estación de Captura (donde el modal pide su número de PC)
             if ($esCapturista) {
                 return redirect()->route('admin.captura.index');
+            }
+
+            if ($esValidadorIrec) {
+                return redirect()->route('validador.muestreo.index');
             }
 
             if ($user->hasAnyRole(['superadmin', 'administrador'])) {
