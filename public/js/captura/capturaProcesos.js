@@ -1087,6 +1087,7 @@ const CapturaProcesos = (() => {
      * @param {object} ctx - Contexto de ejecución.
      */
     async function procesarRenombrar(ctx) {
+        if (ctx.guardandoCaptura) return;
         if (ctx.accionEnEspera === "Duplicar") return;
         if (ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
         const pdf = ctx.listaPdfs[ctx.indiceActual];
@@ -1174,6 +1175,12 @@ const CapturaProcesos = (() => {
                     ? 'Validado en segunda captura (coincide con nombre original)'
                     : 'Validado en primera captura');
 
+            const btnRenVal = document.getElementById("btnRenombrar");
+            if (btnRenVal) {
+                btnRenVal.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Validando...';
+                btnRenVal.disabled = true;
+            }
+            ctx.guardandoCaptura = true;
             mostrarCargando("Validando captura...");
             ctx.lblEstado.innerHTML =
                 '<span class="text-green-600 dark:text-green-400 font-bold">Validando... ✅</span>';
@@ -1207,11 +1214,17 @@ const CapturaProcesos = (() => {
                     return;
                 }
 
-                avanzarSiguiente(ctx);
+                await avanzarSiguiente(ctx);
             } catch (err) {
                 ocultarCargando();
                 console.error("Error al validar: " + err.message);
                 ctx.lblEstado.innerHTML = `<span class="text-red-500 font-bold">Error: ${err.message}</span>`;
+            } finally {
+                ctx.guardandoCaptura = false;
+                ocultarCargando();
+                if (btnRenVal) {
+                    btnRenVal.innerHTML = '<i class="fa-solid fa-check mr-1"></i> Renombrar';
+                }
             }
             return;
         }
@@ -1267,6 +1280,7 @@ const CapturaProcesos = (() => {
                     btnRen.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Guardando...';
                     btnRen.disabled = true;
                 }
+                ctx.guardandoCaptura = true;
                 mostrarCargando("Guardando captura...");
                 ctx.lblEstado.innerHTML =
                     '<span class="text-green-600 dark:text-green-400 font-bold"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Guardando...</span>';
@@ -1276,7 +1290,7 @@ const CapturaProcesos = (() => {
                 const payloadExtra = {
                     ...metaPdf,
                     archivo_original: pdf.nombre_base_pdf || pdf.nombre || nuevoNombre,
-                    quedan_pendientes_en_pdf: ctx.listaPdfs.length > 1,
+                    quedan_pendientes_en_pdf: ctx.listaPdfs.some((p, i) => i !== ctx.indiceActual && !p.capturado),
                     detalles: esAgregado
                         ? 'Sello adicional agregado desde el mismo PDF en doble captura'
                         : 'Renombrado y validado en doble captura',
@@ -1310,7 +1324,7 @@ const CapturaProcesos = (() => {
                                 }
                                 return;
                             }
-                            avanzarSiguiente(ctx);
+                            await avanzarSiguiente(ctx);
                         }
                     })
                     .catch((err) => {
@@ -1318,6 +1332,7 @@ const CapturaProcesos = (() => {
                         ctx.lblEstado.innerHTML = `<span class="text-red-500 font-bold">Error: ${err.message}</span>`;
                     })
                     .finally(() => {
+                        ctx.guardandoCaptura = false;
                         ocultarCargando();
                         if (btnRen) {
                             btnRen.innerHTML = '<i class="fa-solid fa-check mr-1"></i> Renombrar';
