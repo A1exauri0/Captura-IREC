@@ -160,8 +160,9 @@ class PdfCacheService
     }
 
     /**
-     * Registra un archivo recién descargado en by_hash/{sha256}.pdf y vincula automáticamente
-     * otros indice_pdf_id en sesión activa que compartan exactamente el mismo hash.
+     * Registra un archivo recién descargado en by_hash/{sha256}.pdf usando directamente el hash
+     * ya existente en Stellum / archivos_sesiones (sin recalcular SHA-256 del archivo salvo que venga vacío),
+     * y vincula automáticamente otros indice_pdf_id en sesión que compartan ese mismo hash.
      */
     public function registrarPorHash(int $indiceId, string $finalPath, ?string $hashConocido = null): ?string
     {
@@ -169,8 +170,11 @@ class PdfCacheService
             return null;
         }
 
-        $hashReal = $this->normalizarHash(@hash_file('sha256', $finalPath) ?: null);
-        $hashNorm = $hashReal ?: $this->normalizarHash($hashConocido);
+        // Priorizar el hash que ya traen los PDFs desde Stellum / archivos_sesiones (0 ms, sin re-hashear)
+        $hashNorm = $this->resolverHashConocido($indiceId, $hashConocido);
+        if ($hashNorm === null) {
+            $hashNorm = $this->normalizarHash(@hash_file('sha256', $finalPath) ?: null);
+        }
         if ($hashNorm === null) {
             return null;
         }
@@ -180,19 +184,9 @@ class PdfCacheService
             $this->vincularArchivoFisico($finalPath, $hashPath);
         }
 
-        // También indexar bajo el hash conocido de BD si difiere (por compatibilidad)
-        $hashBd = $this->normalizarHash($hashConocido);
-        if ($hashBd && $hashBd !== $hashNorm) {
-            $hashBdPath = $this->rutaPorHash($hashBd);
-            if ($hashBdPath && (!is_file($hashBdPath) || (int) @filesize($hashBdPath) <= 100)) {
-                $this->vincularArchivoFisico($finalPath, $hashBdPath);
-            }
-        }
-
         // Propagar al instante (hard-link 0 ms) a otros PDFs en sesión activa que compartan exactamente el mismo hash
         if (Schema::hasTable('archivos_sesiones')) {
-            $hashesBuscar = array_values(array_unique(array_filter([$hashNorm, $hashBd])));
-            $hermanos = ArchivoSesion::whereIn('hash_pdf', $hashesBuscar)
+            $hermanos = ArchivoSesion::where('hash_pdf', $hashNorm)
                 ->whereNotNull('indice_pdf_id')
                 ->where('indice_pdf_id', '!=', $indiceId)
                 ->distinct()
