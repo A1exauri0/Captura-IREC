@@ -237,6 +237,7 @@ Route::middleware(['auth'])->group(function () {
             Route::get('/', [MuestreoController::class, 'index'])->name('index');
             Route::post('/generar', [MuestreoController::class, 'generar'])->name('generar');
             Route::get('/{id}/detalle', [MuestreoController::class, 'detalle'])->name('detalle');
+            Route::get('/archivo/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
             Route::delete('/{id}', [MuestreoController::class, 'destroy'])->name('destroy');
         });
 

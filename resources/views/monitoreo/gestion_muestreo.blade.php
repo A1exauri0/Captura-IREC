@@ -225,7 +225,7 @@
                                 <tr>
                                     <th class="px-3">#</th>
                                     <th>Nombre Capturado (Capturista)</th>
-                                    <th>Ruta ssdirec</th>
+                                    <th class="text-center">PDF</th>
                                     <th>Motivo / Detalle Muestreo</th>
                                     <th>Acción Muestreo</th>
                                     <th>Capturista</th>
@@ -261,23 +261,6 @@
                     .replace(/'/g, '&#39;');
             }
 
-            async function copiarTextoPortapapeles(texto) {
-                if (navigator.clipboard && window.isSecureContext) {
-                    await navigator.clipboard.writeText(texto);
-                    return true;
-                }
-                const ta = document.createElement('textarea');
-                ta.value = texto;
-                ta.setAttribute('readonly', '');
-                ta.style.position = 'fixed';
-                ta.style.opacity = '0';
-                document.body.appendChild(ta);
-                ta.select();
-                const ok = document.execCommand('copy');
-                document.body.removeChild(ta);
-                return ok;
-            }
-
             function renderTablaDetalle() {
                 const filtro = filtroAccion ? filtroAccion.value : '';
                 const q = (inputBuscar ? inputBuscar.value : '').trim().toLowerCase();
@@ -299,7 +282,6 @@
                         const haystack = [
                             a.archivo_capturado,
                             a.archivo_original,
-                            a.ruta_ssdirec,
                             a.ruta_origen,
                             a.detalles,
                             a.capturista ? a.capturista.name : '',
@@ -333,22 +315,20 @@
                         badgeAcc = '<span class="badge badge-danger">RENOMBRADO (ERROR)</span>';
                     }
 
-                    const rutaCompleta = a.ruta_ssdirec || a.ruta_origen || '';
                     const detalleTxt = escaparHtml(a.detalles || a.archivo_muestreo || '—');
-                    const rutaCelda = rutaCompleta
-                        ? `<div class="d-flex align-items-center" style="gap: 6px; max-width: 280px;">
-                               <button type="button" class="btn btn-xs btn-outline-primary btn-copiar-ruta-muestreo text-nowrap"
-                                   data-ruta="${escaparHtml(rutaCompleta)}" title="Copiar ruta completa: ${escaparHtml(rutaCompleta)}">
-                                   <i class="fa-regular fa-copy mr-1"></i>Copiar ruta
-                               </button>
-                               <span class="font-mono text-muted text-truncate" style="max-width: 170px;" title="${escaparHtml(rutaCompleta)}">${escaparHtml(rutaCompleta)}</span>
-                           </div>`
+                    const urlPdf = a.url_pdf || '';
+                    const pdfCelda = urlPdf
+                        ? `<a href="${escaparHtml(urlPdf)}" target="_blank" rel="noopener"
+                               class="btn btn-xs btn-outline-danger text-nowrap"
+                               title="Abrir PDF en otra pestaña">
+                               <i class="fa-solid fa-file-pdf mr-1"></i>Ver PDF
+                           </a>`
                         : '<span class="text-muted">—</span>';
 
                     return `<tr>
                             <td class="px-3">${i + 1}</td>
                             <td class="font-mono font-weight-bold">${escaparHtml(a.archivo_capturado || '-')}</td>
-                            <td>${rutaCelda}</td>
+                            <td class="text-center">${pdfCelda}</td>
                             <td class="${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${detalleTxt}</td>
                             <td>${badgeAcc}</td>
                             <td>${escaparHtml(a.capturista ? a.capturista.name : '-')}</td>
@@ -357,27 +337,6 @@
                         </tr>`;
                 }).join('');
             }
-
-            tbody.addEventListener('click', async function (e) {
-                const btn = e.target.closest('.btn-copiar-ruta-muestreo');
-                if (!btn) return;
-                const ruta = btn.dataset.ruta || '';
-                if (!ruta) return;
-                try {
-                    await copiarTextoPortapapeles(ruta);
-                    const originalHtml = btn.innerHTML;
-                    btn.classList.remove('btn-outline-primary');
-                    btn.classList.add('btn-success');
-                    btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i>Copiada';
-                    setTimeout(() => {
-                        btn.classList.remove('btn-success');
-                        btn.classList.add('btn-outline-primary');
-                        btn.innerHTML = originalHtml;
-                    }, 1500);
-                } catch (err) {
-                    console.error('No se pudo copiar la ruta:', err);
-                }
-            });
 
             filtroAccion?.addEventListener('change', renderTablaDetalle);
             inputBuscar?.addEventListener('input', renderTablaDetalle);
