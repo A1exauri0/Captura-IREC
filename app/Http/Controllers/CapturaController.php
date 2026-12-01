@@ -290,6 +290,7 @@ class CapturaController extends Controller
                 ['codigo' => 'II', 'motivo_rechazo' => 'IMPOSIBLE INDEXAR',                                     'accion_correctiva' => 'Revisar con supervisor para indexación'],
                 ['codigo' => 'RS', 'motivo_rechazo' => 'REQUIERE SEPARADO',                                     'accion_correctiva' => 'Separar documentos en archivos individuales'],
                 ['codigo' => 'SS', 'motivo_rechazo' => 'SIN SELLO',                                             'accion_correctiva' => 'Verificar sello en libro físico'],
+                ['codigo' => 'EI', 'motivo_rechazo' => 'ERROR DE INDEXACIÓN',                                   'accion_correctiva' => 'Corregir captura / reindexar documento'],
             ];
             foreach ($baseInc as $rowInc) {
                 CatalogoInconsistencia::firstOrCreate(

@@ -106,20 +106,14 @@ class MuestreoController extends Controller
     /**
      * Calcula tamaño de muestra y errores permitidos según la regla seleccionada.
      */
-    public static function calcularMetricasRegla(int $universo, string $regla): array
+    public static function calcularMetricasRegla(int $universo, string $regla = 'confianza_95_e4'): array
     {
         if ($universo <= 0) {
             return ['muestra' => 0, 'errores_permitidos' => 0];
         }
 
         return match ($regla) {
-            'confianza_95_e4' => (function () use ($universo) {
-                $m = self::calcularTamanoMuestra95E4($universo);
-                return [
-                    'muestra'            => $m,
-                    'errores_permitidos' => (int) floor($m * 0.04),
-                ];
-            })(),
+            /* Reglas anteriores deshabilitadas temporalmente (se deja por default 95% / 4% — 591 PDFs):
             'porcentaje_30' => [
                 'muestra'            => max(1, (int) ceil($universo * 0.30)),
                 'errores_permitidos' => (int) ceil(max(1, (int) ceil($universo * 0.30)) * 0.20),
@@ -128,10 +122,18 @@ class MuestreoController extends Controller
                 'muestra'            => max(1, (int) ceil($universo * 0.50)),
                 'errores_permitidos' => (int) ceil(max(1, (int) ceil($universo * 0.50)) * 0.10),
             ],
-            default => [ // confianza_96
+            'confianza_96' => [
                 'muestra'            => self::calcularTamanoMuestra96($universo),
                 'errores_permitidos' => (int) floor(self::calcularTamanoMuestra96($universo) * 0.05),
             ],
+            */
+            default => (function () use ($universo) { // confianza_95_e4
+                $m = self::calcularTamanoMuestra95E4($universo);
+                return [
+                    'muestra'            => $m,
+                    'errores_permitidos' => (int) floor($m * 0.04),
+                ];
+            })(),
         };
     }
 
@@ -204,9 +206,9 @@ class MuestreoController extends Controller
             $g['capturistas'] = array_keys($g['capturistas']);
             $g['preview_reglas'] = [
                 'confianza_95_e4' => self::calcularMetricasRegla($univ, 'confianza_95_e4'),
-                'confianza_96'    => self::calcularMetricasRegla($univ, 'confianza_96'),
-                'porcentaje_30'   => self::calcularMetricasRegla($univ, 'porcentaje_30'),
-                'porcentaje_50'   => self::calcularMetricasRegla($univ, 'porcentaje_50'),
+                // 'confianza_96'    => self::calcularMetricasRegla($univ, 'confianza_96'),
+                // 'porcentaje_30'   => self::calcularMetricasRegla($univ, 'porcentaje_30'),
+                // 'porcentaje_50'   => self::calcularMetricasRegla($univ, 'porcentaje_50'),
             ];
             $muestreosPorHacer[] = $g;
         }
@@ -232,14 +234,19 @@ class MuestreoController extends Controller
         $data = $request->validate([
             'fecha_laboral'     => 'required|date_format:Y-m-d',
             'turno'             => 'required|string|max:60',
-            'regla'             => 'required|in:confianza_95_e4,confianza_96,porcentaje_30,porcentaje_50',
+            'regla'             => 'nullable|in:confianza_95_e4', // ,confianza_96,porcentaje_30,porcentaje_50
             'usuarios_normales' => 'nullable|array',
             'usuarios_medios'   => 'nullable|array',
         ]);
 
         $fechaObjetivo = $data['fecha_laboral'];
         $turnoObjetivo = self::normalizarTurno($data['turno']);
-        $regla = $data['regla'];
+        $regla = $data['regla'] ?? 'confianza_95_e4';
+
+        // Bloquear generación de muestreos del día en curso o fechas futuras: solo días anteriores
+        if ($fechaObjetivo >= date('Y-m-d')) {
+            return back()->with('error', "No se puede generar el muestreo del día en curso ({$fechaObjetivo}). Solo se permiten lotes de días anteriores.");
+        }
 
         $existente = ControlMuestreo::where('fecha_laboral', $fechaObjetivo)
             ->whereRaw('LOWER(turno) = ?', [strtolower($turnoObjetivo)])
@@ -287,8 +294,9 @@ class MuestreoController extends Controller
             return back()->with('error', "No se encontraron registros capturados para {$fechaObjetivo} ({$turnoObjetivo}).");
         }
 
-        // Selección aleatoria según la regla elegida (replicando los 3 algoritmos de Stellum)
+        // Selección aleatoria según la regla activa por default (95% Confianza / 4% Error — 591 PDFs)
         $seleccionados = [];
+        /* Reglas anteriores comentadas temporalmente:
         if ($regla === 'porcentaje_30' || $regla === 'porcentaje_50') {
             $porcentaje = ($regla === 'porcentaje_30') ? 0.30 : 0.50;
             foreach (array_chunk($candidatos, 100) as $bloque) {
@@ -303,15 +311,7 @@ class MuestreoController extends Controller
             $tamanoMuestra = count($seleccionados);
             $margenError = ($regla === 'porcentaje_30') ? 0.20 : 0.10;
             $erroresPermitidos = (int) ceil($tamanoMuestra * $margenError);
-        } elseif ($regla === 'confianza_95_e4') {
-            // 95% de confianza (Z = 1.96) y 4% de margen de error (muestra representativa tope 591 PDFs)
-            $tamanoMuestra = self::calcularTamanoMuestra95E4($universoTotal);
-            $copia = $candidatos;
-            shuffle($copia);
-            $seleccionados = array_slice($copia, 0, $tamanoMuestra);
-            usort($seleccionados, fn ($a, $b) => $a->id <=> $b->id);
-            $erroresPermitidos = (int) floor($tamanoMuestra * 0.04);
-        } else {
+        } elseif ($regla === 'confianza_96') {
             // confianza_96: Reservoir / muestra aleatoria uniforme con Z=2.0537489, E=0.05
             $tamanoMuestra = self::calcularTamanoMuestra96($universoTotal);
             $copia = $candidatos;
@@ -319,7 +319,16 @@ class MuestreoController extends Controller
             $seleccionados = array_slice($copia, 0, $tamanoMuestra);
             usort($seleccionados, fn ($a, $b) => $a->id <=> $b->id);
             $erroresPermitidos = (int) floor($tamanoMuestra * 0.05);
-        }
+        } else {
+        */
+        // 95% de confianza / 4% de margen de error (muestra representativa fija de 591 PDFs)
+        $tamanoMuestra = self::calcularTamanoMuestra95E4($universoTotal);
+        $copia = $candidatos;
+        shuffle($copia);
+        $seleccionados = array_slice($copia, 0, $tamanoMuestra);
+        usort($seleccionados, fn ($a, $b) => $a->id <=> $b->id);
+        $erroresPermitidos = (int) floor($tamanoMuestra * 0.04);
+        // }
 
         // Distribución entre usuarios de Calidad (100% y 50% carga) o libre (null) si no se seleccionaron
         $usuariosNormales = array_values(array_filter(array_map('intval', $data['usuarios_normales'] ?? [])));
@@ -492,11 +501,14 @@ class MuestreoController extends Controller
             'Acceso exclusivo para Validador - IREC, Calidad y Administración.'
         );
 
-        $catalogoMotivos = CatalogoInconsistencia::where('activo', true)
+        $todosMotivos = CatalogoInconsistencia::where('activo', true)
             ->orderBy('codigo')
-            ->get(['codigo', 'motivo_rechazo', 'accion_correctiva']);
+            ->get(['codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
 
-        return view('calidad.validador_muestreo', compact('catalogoMotivos'));
+        $motivosIndexacion = $todosMotivos->where('tipo', 'indexacion')->values();
+        $motivosImagenes   = $todosMotivos->where('tipo', 'imagenes')->values();
+
+        return view('calidad.validador_muestreo', compact('motivosIndexacion', 'motivosImagenes'));
     }
 
     /**
@@ -526,8 +538,31 @@ class MuestreoController extends Controller
         $lock = Cache::lock('validador_muestreo_asignar_lock', 10);
         $item = $lock->block(6, function () use ($userId) {
             return DB::transaction(function () use ($userId) {
-                // 1. Reanudar si este validador ya tiene un archivo en_captura
+                // 0. Liberar cualquier sesión en_captura de muestreos que ya finalizaron (aprobado / rechazado)
+                ArchivoMuestreo::where('estado', 'en_captura')
+                    ->whereHas('controlMuestreo', function ($q) {
+                        $q->whereNotIn('estado', ['pendiente', 'en_proceso']);
+                    })
+                    ->update([
+                        'estado'    => 'pendiente',
+                        'tomado_en' => null,
+                    ]);
+
+                // 1. Determinar estrictamente el PRIMER muestreo activo más antiguo (por fecha_laboral ASC, id ASC).
+                // Ningún validador pasa al siguiente muestreo hasta que éste termine o alcance el máximo de errores.
+                $primerControlActivo = ControlMuestreo::whereIn('estado', ['pendiente', 'en_proceso'])
+                    ->orderBy('fecha_laboral', 'asc')
+                    ->orderBy('id', 'asc')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$primerControlActivo) {
+                    return null;
+                }
+
+                // 2. Reanudar si este validador ya tiene un archivo en_captura dentro de ESTE primer muestreo activo
                 $actual = ArchivoMuestreo::with(['controlMuestreo', 'delegacion:id,nombre'])
+                    ->where('control_muestreo_id', $primerControlActivo->id)
                     ->where('calidad_user_id', $userId)
                     ->where('estado', 'en_captura')
                     ->lockForUpdate()
@@ -539,12 +574,10 @@ class MuestreoController extends Controller
                     return $actual;
                 }
 
-                // 2. Tomar el siguiente pendiente (priorizando los asignados a este usuario y luego libres)
+                // 3. Tomar el siguiente archivo pendiente exclusivamente de ESTE primer muestreo activo
                 $siguiente = ArchivoMuestreo::with(['controlMuestreo', 'delegacion:id,nombre'])
+                    ->where('control_muestreo_id', $primerControlActivo->id)
                     ->where('estado', 'pendiente')
-                    ->whereHas('controlMuestreo', function ($q) {
-                        $q->whereIn('estado', ['pendiente', 'en_proceso']);
-                    })
                     ->where(function ($q) use ($userId) {
                         $q->where('calidad_user_id', $userId)
                           ->orWhereNull('calidad_user_id');
@@ -564,8 +597,8 @@ class MuestreoController extends Controller
                     'tomado_en'       => now(),
                 ]);
 
-                if ($siguiente->controlMuestreo && $siguiente->controlMuestreo->estado === 'pendiente') {
-                    $siguiente->controlMuestreo->update(['estado' => 'en_proceso']);
+                if ($primerControlActivo->estado === 'pendiente') {
+                    $primerControlActivo->update(['estado' => 'en_proceso']);
                 }
 
                 return $siguiente->fresh(['controlMuestreo', 'delegacion:id,nombre']);
@@ -600,6 +633,7 @@ class MuestreoController extends Controller
             ],
             'muestreo' => $ctrl ? [
                 'id'                  => $ctrl->id,
+                'folio'               => $ctrl->folio,
                 'fecha_laboral'       => $ctrl->fecha_laboral,
                 'turno'               => $ctrl->turno,
                 'regla'               => $ctrl->regla,
@@ -613,7 +647,7 @@ class MuestreoController extends Controller
     }
 
     /**
-     * Registra el dictamen ✅ (correcto) o ❌ (incorrecto + motivo del catálogo) de un ArchivoMuestreo.
+     * Registra el dictamen dual (Indexación: ✅/❌ + campos mal | Imágenes: ✅/❌ + errores por página) de un ArchivoMuestreo.
      */
     public function dictaminarArchivoValidador(Request $request, int $id)
     {
@@ -624,21 +658,60 @@ class MuestreoController extends Controller
         );
 
         $data = $request->validate([
-            'resultado'     => 'required|in:correcto,incorrecto',
-            'motivo_codigo' => 'required_if:resultado,incorrecto|nullable|string|max:30',
+            'indexacion_estado'         => 'required|in:correcto,incorrecto',
+            'indexacion_motivo'         => 'required_if:indexacion_estado,incorrecto|nullable|string|max:30',
+            'indexacion_campos_mal'     => 'nullable|array',
+            'indexacion_campos_mal.*'   => 'string|max:40',
+            'imagenes_estado'           => 'required|in:correcto,incorrecto',
+            'imagenes_motivo'           => 'nullable|string|max:30',
+            'imagenes_errores'          => 'nullable|array',
+            'imagenes_errores.*.pagina' => 'required_with:imagenes_errores|integer|min:1|max:9999',
+            'imagenes_errores.*.codigo' => 'required_with:imagenes_errores|string|max:30',
         ]);
 
-        $esCorrecto = ($data['resultado'] === 'correcto');
-        $motivoTexto = null;
-        if (!$esCorrecto) {
-            $codigo = strtoupper(trim((string) ($data['motivo_codigo'] ?? '')));
-            $cat = CatalogoInconsistencia::where('codigo', $codigo)->first();
-            $motivoTexto = $cat
-                ? "{$cat->codigo} — {$cat->motivo_rechazo}"
-                : $codigo;
+        $idxOk = ($data['indexacion_estado'] === 'correcto');
+        $imgOk = ($data['imagenes_estado'] === 'correcto');
+        $esCorrecto = ($idxOk && $imgOk);
+
+        $imagenesErrores = $data['imagenes_errores'] ?? [];
+        if (!$imgOk && empty($imagenesErrores) && empty($data['imagenes_motivo'])) {
+            return response()->json([
+                'ok'      => false,
+                'mensaje' => 'Debes indicar al menos una página y su motivo de error en Imágenes.',
+            ], 422);
         }
 
-        $resumenCtrl = DB::transaction(function () use ($id, $usuario, $esCorrecto, $motivoTexto) {
+        $resolverMotivo = static function (?string $codigo): string {
+            $cod = strtoupper(trim((string) $codigo));
+            $cat = CatalogoInconsistencia::where('codigo', $cod)->first();
+            return $cat ? "{$cat->codigo} — {$cat->motivo_rechazo}" : $cod;
+        };
+
+        if ($idxOk) {
+            $txtIdx = '✅ Correcto';
+        } else {
+            $motIdx = $resolverMotivo($data['indexacion_motivo'] ?? 'EI');
+            $camposMal = array_values(array_unique(array_filter(array_map('trim', $data['indexacion_campos_mal'] ?? []))));
+            $txtIdx = '❌ ' . $motIdx . (!empty($camposMal) ? (' (Campos mal: ' . implode(', ', $camposMal) . ')') : '');
+        }
+
+        if ($imgOk) {
+            $txtImg = '✅ Correcto';
+        } elseif (!empty($imagenesErrores)) {
+            $partesImg = [];
+            foreach ($imagenesErrores as $errImg) {
+                $pag = (int) ($errImg['pagina'] ?? 1);
+                $mot = $resolverMotivo($errImg['codigo'] ?? '');
+                $partesImg[] = "Pág. {$pag}: {$mot}";
+            }
+            $txtImg = '❌ ' . implode('; ', $partesImg);
+        } else {
+            $txtImg = '❌ ' . $resolverMotivo($data['imagenes_motivo'] ?? '');
+        }
+
+        $detalleFinal = "Indexación: {$txtIdx} | Imágenes: {$txtImg}";
+
+        $resumenCtrl = DB::transaction(function () use ($id, $usuario, $esCorrecto, $detalleFinal) {
             $item = ArchivoMuestreo::with('controlMuestreo')->lockForUpdate()->findOrFail($id);
 
             $item->update([
@@ -647,9 +720,7 @@ class MuestreoController extends Controller
                 'calidad_user_id'  => $usuario->id,
                 'estado'           => 'completado',
                 'es_correcto'      => $esCorrecto,
-                'detalles'         => $esCorrecto
-                    ? 'Validación de Muestreo (Validador - IREC): Correcto.'
-                    : "Validación de Muestreo (Validador - IREC): Incorrecto — Motivo: {$motivoTexto}",
+                'detalles'         => $detalleFinal,
                 'completado_en'    => now(),
             ]);
 
@@ -657,7 +728,7 @@ class MuestreoController extends Controller
                 $selloRow = DB::table('auditoria_sellos')->where('id', $item->auditoria_sello_id)->first();
                 if ($selloRow) {
                     $detActual = trim((string) $selloRow->detalles);
-                    $notaVal = "[RECHAZADO EN MUESTREO ({$usuario->name}): {$motivoTexto}]";
+                    $notaVal = "[RECHAZADO EN MUESTREO ({$usuario->name}): {$detalleFinal}]";
                     DB::table('auditoria_sellos')
                         ->where('id', $item->auditoria_sello_id)
                         ->update([
@@ -679,9 +750,15 @@ class MuestreoController extends Controller
                     ->where('es_correcto', false)
                     ->count();
 
+                $alcanzoMaxErrores = ($ctrl->errores_permitidos > 0)
+                    ? ($errores >= $ctrl->errores_permitidos)
+                    : ($errores > 0);
+
                 $nuevoEstado = 'en_proceso';
-                if ($revisados >= $ctrl->muestra) {
-                    $nuevoEstado = ($errores > $ctrl->errores_permitidos) ? 'rechazado' : 'aprobado';
+                if ($alcanzoMaxErrores) {
+                    $nuevoEstado = 'rechazado';
+                } elseif ($revisados >= $ctrl->muestra) {
+                    $nuevoEstado = 'aprobado';
                 }
 
                 $ctrl->update([
@@ -690,12 +767,26 @@ class MuestreoController extends Controller
                     'estado'             => $nuevoEstado,
                 ]);
 
+                // Si el muestreo finalizó (aprobado o rechazado por máximo de errores), liberar cualquier
+                // archivo que otros validadores tuvieran abierto para que pasen de inmediato al siguiente muestreo.
+                if (in_array($nuevoEstado, ['aprobado', 'rechazado'], true)) {
+                    ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
+                        ->where('estado', 'en_captura')
+                        ->update([
+                            'estado'    => 'pendiente',
+                            'tomado_en' => null,
+                        ]);
+                }
+
                 return [
+                    'id'                 => $ctrl->id,
+                    'folio'              => $ctrl->folio,
                     'revisados'          => $revisados,
                     'muestra'            => (int) $ctrl->muestra,
                     'errores_detectados' => $errores,
                     'errores_permitidos' => (int) $ctrl->errores_permitidos,
                     'estado'             => $nuevoEstado,
+                    'finalizado'         => in_array($nuevoEstado, ['aprobado', 'rechazado'], true),
                 ];
             }
 
@@ -783,5 +874,44 @@ class MuestreoController extends Controller
             }
         }
         return (@is_file($ruta) && @filesize($ruta) > 100) ? $ruta : null;
+    }
+
+    /**
+     * Devuelve el progreso en tiempo real del muestreo actual para sincronizar a varios validadores en sesión.
+     */
+    public function progresoValidador(int $controlId)
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403
+        );
+
+        $ctrl = ControlMuestreo::find($controlId);
+        if (!$ctrl) {
+            return response()->json(['ok' => false]);
+        }
+
+        $validadoresActivos = ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
+            ->where('estado', 'en_captura')
+            ->distinct('calidad_user_id')
+            ->count('calidad_user_id');
+
+        return response()->json([
+            'ok'       => true,
+            'muestreo' => [
+                'id'                  => $ctrl->id,
+                'folio'               => $ctrl->folio,
+                'fecha_laboral'       => $ctrl->fecha_laboral,
+                'turno'               => $ctrl->turno,
+                'muestra'             => (int) $ctrl->muestra,
+                'revisados'           => (int) $ctrl->revisados,
+                'errores_detectados'  => (int) $ctrl->errores_detectados,
+                'errores_permitidos'  => (int) $ctrl->errores_permitidos,
+                'estado'              => $ctrl->estado,
+                'finalizado'          => in_array($ctrl->estado, ['aprobado', 'rechazado'], true),
+                'validadores_activos' => $validadoresActivos,
+            ],
+        ]);
     }
 }

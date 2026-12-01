@@ -85,6 +85,7 @@ Route::middleware(['auth'])->group(function () {
     Route::prefix('validador-muestreo')->name('validador.muestreo.')->group(function () {
         Route::get('/', [MuestreoController::class, 'vistaValidador'])->name('index');
         Route::get('/siguiente', [MuestreoController::class, 'siguienteArchivoValidador'])->name('siguiente');
+        Route::get('/progreso/{controlId}', [MuestreoController::class, 'progresoValidador'])->name('progreso');
         Route::post('/{id}/dictaminar', [MuestreoController::class, 'dictaminarArchivoValidador'])->name('dictaminar');
         Route::get('/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
     });

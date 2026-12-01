@@ -10,6 +10,7 @@ class CatalogoInconsistencia extends Model
 
     protected $fillable = [
         'codigo',
+        'tipo',
         'motivo_rechazo',
         'accion_correctiva',
         'activo',

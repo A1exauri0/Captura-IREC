@@ -30,6 +30,40 @@ class ControlMuestreo extends Model
         'errores_detectados' => 'integer',
     ];
 
+    protected $appends = ['folio'];
+
+    /**
+     * Genera el folio operativo por día y turno: IREC-M-001 (Matutino), IREC-V-001 (Vespertino),
+     * incrementando el consecutivo por cada día laboral distinto registrado en control_muestreos.
+     */
+    public function getFolioAttribute(): string
+    {
+        $turnoLower = mb_strtolower(trim((string) $this->turno), 'UTF-8');
+        if (str_contains($turnoLower, 'matutino')) {
+            $letra = 'M';
+        } elseif (str_contains($turnoLower, 'vespertino')) {
+            $letra = 'V';
+        } else {
+            $letra = mb_strtoupper(mb_substr($turnoLower ?: 'X', 0, 1, 'UTF-8'), 'UTF-8');
+        }
+
+        $fecha = (string) $this->fecha_laboral;
+        $numeroDia = 1;
+        if ($fecha !== '') {
+            $fechasDistintas = self::query()
+                ->select('fecha_laboral')
+                ->distinct()
+                ->orderBy('fecha_laboral', 'asc')
+                ->pluck('fecha_laboral')
+                ->values()
+                ->all();
+            $pos = array_search($fecha, $fechasDistintas, true);
+            $numeroDia = ($pos !== false) ? ($pos + 1) : (count($fechasDistintas) + 1);
+        }
+
+        return sprintf('IREC-%s-%03d', $letra, $numeroDia);
+    }
+
     public function archivos()
     {
         return $this->hasMany(ArchivoMuestreo::class, 'control_muestreo_id');
