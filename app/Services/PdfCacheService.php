@@ -28,11 +28,223 @@ class PdfCacheService
         return $this->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.pdf';
     }
 
+    public function directorioPorHash(): string
+    {
+        $dir = $this->directorio() . DIRECTORY_SEPARATOR . 'by_hash';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+
+        return $dir;
+    }
+
+    public function normalizarHash(?string $hash): ?string
+    {
+        $h = strtolower(trim((string) $hash));
+
+        return preg_match('/^[a-f0-9]{64}$/', $h) ? $h : null;
+    }
+
+    public function rutaPorHash(?string $hash): ?string
+    {
+        $h = $this->normalizarHash($hash);
+
+        return $h ? ($this->directorioPorHash() . DIRECTORY_SEPARATOR . $h . '.pdf') : null;
+    }
+
     public function existeEnCache(int $indiceId): bool
     {
         $path = $this->rutaArchivo($indiceId);
 
         return is_file($path) && (int) @filesize($path) > 100;
+    }
+
+    /**
+     * Resuelve el SHA-256 conocido para un indice_pdf_id (pasado por parámetro o consultado en archivos_sesiones).
+     */
+    private function resolverHashConocido(int $indiceId, ?string $hashEsperado = null): ?string
+    {
+        $h = $this->normalizarHash($hashEsperado);
+        if ($h !== null) {
+            return $h;
+        }
+
+        if ($indiceId > 0 && Schema::hasTable('archivos_sesiones')) {
+            $hashBd = ArchivoSesion::where('indice_pdf_id', $indiceId)
+                ->whereNotNull('hash_pdf')
+                ->where('hash_pdf', '!=', '')
+                ->latest('id')
+                ->value('hash_pdf');
+
+            $h = $this->normalizarHash($hashBd);
+            if ($h !== null) {
+                return $h;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Crea un hard-link (sin ocupar espacio extra en SSD, con fallback a copy) hacia un archivo ya cacheado.
+     */
+    private function vincularArchivoFisico(string $origen, string $destino): bool
+    {
+        if (!is_file($origen) || (int) @filesize($origen) <= 100) {
+            return false;
+        }
+        if (is_file($destino)) {
+            @unlink($destino);
+        }
+        if (@link($origen, $destino)) {
+            @chmod($destino, 0664);
+
+            return true;
+        }
+        if (@copy($origen, $destino)) {
+            @chmod($destino, 0664);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Intenta satisfacer $indiceId instantáneamente (0 bytes de red) desde by_hash/{sha256}.pdf
+     * o desde otro indice_pdf_id en caché que comparta exactamente el mismo hash_pdf.
+     */
+    public function vincularDesdeHash(int $indiceId, ?string $hashEsperado = null): ?string
+    {
+        $hash = $this->resolverHashConocido($indiceId, $hashEsperado);
+        if ($hash === null) {
+            return null;
+        }
+
+        $finalPath = $this->rutaArchivo($indiceId);
+        $hashPath = $this->rutaPorHash($hash);
+
+        if ($hashPath && is_file($hashPath) && (int) @filesize($hashPath) > 100) {
+            if ($this->vincularArchivoFisico($hashPath, $finalPath)) {
+                @touch($finalPath);
+
+                return $finalPath;
+            }
+        }
+
+        // Respaldo: buscar si algún hermano en archivos_sesiones con el mismo hash_pdf ya existe en disco
+        if (Schema::hasTable('archivos_sesiones')) {
+            $hermanos = ArchivoSesion::where('hash_pdf', $hash)
+                ->whereNotNull('indice_pdf_id')
+                ->where('indice_pdf_id', '!=', $indiceId)
+                ->distinct()
+                ->pluck('indice_pdf_id');
+
+            foreach ($hermanos as $hermanoId) {
+                $hermanoId = (int) $hermanoId;
+                if ($hermanoId > 0 && $this->existeEnCache($hermanoId)) {
+                    $hermanoPath = $this->rutaArchivo($hermanoId);
+                    if ($hashPath && !is_file($hashPath)) {
+                        $this->vincularArchivoFisico($hermanoPath, $hashPath);
+                    }
+                    if ($this->vincularArchivoFisico($hashPath && is_file($hashPath) ? $hashPath : $hermanoPath, $finalPath)) {
+                        @touch($finalPath);
+
+                        return $finalPath;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Registra un archivo recién descargado en by_hash/{sha256}.pdf y vincula automáticamente
+     * otros indice_pdf_id en sesión activa que compartan exactamente el mismo hash.
+     */
+    public function registrarPorHash(int $indiceId, string $finalPath, ?string $hashConocido = null): ?string
+    {
+        if (!is_file($finalPath) || (int) @filesize($finalPath) <= 100) {
+            return null;
+        }
+
+        $hashReal = $this->normalizarHash(@hash_file('sha256', $finalPath) ?: null);
+        $hashNorm = $hashReal ?: $this->normalizarHash($hashConocido);
+        if ($hashNorm === null) {
+            return null;
+        }
+
+        $hashPath = $this->rutaPorHash($hashNorm);
+        if ($hashPath && (!is_file($hashPath) || (int) @filesize($hashPath) <= 100)) {
+            $this->vincularArchivoFisico($finalPath, $hashPath);
+        }
+
+        // También indexar bajo el hash conocido de BD si difiere (por compatibilidad)
+        $hashBd = $this->normalizarHash($hashConocido);
+        if ($hashBd && $hashBd !== $hashNorm) {
+            $hashBdPath = $this->rutaPorHash($hashBd);
+            if ($hashBdPath && (!is_file($hashBdPath) || (int) @filesize($hashBdPath) <= 100)) {
+                $this->vincularArchivoFisico($finalPath, $hashBdPath);
+            }
+        }
+
+        // Propagar al instante (hard-link 0 ms) a otros PDFs en sesión activa que compartan exactamente el mismo hash
+        if (Schema::hasTable('archivos_sesiones')) {
+            $hashesBuscar = array_values(array_unique(array_filter([$hashNorm, $hashBd])));
+            $hermanos = ArchivoSesion::whereIn('hash_pdf', $hashesBuscar)
+                ->whereNotNull('indice_pdf_id')
+                ->where('indice_pdf_id', '!=', $indiceId)
+                ->distinct()
+                ->pluck('indice_pdf_id');
+
+            foreach ($hermanos as $hermanoId) {
+                $hermanoId = (int) $hermanoId;
+                if ($hermanoId > 0 && !$this->existeEnCache($hermanoId)) {
+                    $this->vincularArchivoFisico($hashPath && is_file($hashPath) ? $hashPath : $finalPath, $this->rutaArchivo($hermanoId));
+                }
+            }
+        }
+
+        return $hashNorm;
+    }
+
+    /**
+     * Reemplaza de forma segura un archivo en caché (por ejemplo tras rotar físicamente una página),
+     * rompiendo primero cualquier hard-link previo para nunca mutar by_hash/{hash_anterior}.pdf.
+     */
+    public function reemplazarDesdeArchivo(int $indiceId, string $archivoNuevoPath, ?string $hashNuevo = null): bool
+    {
+        if ($indiceId <= 0 || !is_file($archivoNuevoPath)) {
+            return false;
+        }
+
+        $destino = $this->rutaArchivo($indiceId);
+        // Romper hard-link previo ANTES de escribir para no alterar el archivo del hash anterior
+        if (is_file($destino)) {
+            @unlink($destino);
+        }
+
+        $hashNorm = $this->normalizarHash($hashNuevo) ?: $this->normalizarHash(@hash_file('sha256', $archivoNuevoPath) ?: null);
+        $hashPath = $hashNorm ? $this->rutaPorHash($hashNorm) : null;
+
+        if ($hashPath) {
+            if (!is_file($hashPath)) {
+                @copy($archivoNuevoPath, $hashPath);
+                @chmod($hashPath, 0664);
+            }
+            if ($this->vincularArchivoFisico($hashPath, $destino)) {
+                return true;
+            }
+        }
+
+        if (@copy($archivoNuevoPath, $destino)) {
+            @chmod($destino, 0664);
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -151,12 +363,16 @@ class PdfCacheService
 
     /**
      * Garantiza que el PDF exista en el caché local SSD usando bloqueo por archivo,
-     * semáforo global de concurrencia y descarga atómica.
+     * deduplicación exacta por SHA-256 (hard-link 0 ms), semáforo global y descarga atómica.
      *
      * @return array{ok:bool,path:?string,cached:bool,status:int,error:?string,bytes:int}
      */
-    public function asegurarEnCache(int $indiceId, ?int $timeoutSeconds = null, bool $prioridadAlta = true): array
-    {
+    public function asegurarEnCache(
+        int $indiceId,
+        ?int $timeoutSeconds = null,
+        bool $prioridadAlta = true,
+        ?string $hashEsperado = null
+    ): array {
         if ($indiceId <= 0) {
             return ['ok' => false, 'path' => null, 'cached' => false, 'status' => 404, 'error' => 'ID inválido', 'bytes' => 0];
         }
@@ -179,6 +395,19 @@ class PdfCacheService
             ];
         }
 
+        // Deduplicación instantánea por SHA-256 (0 bytes de red, 0 MB extra de disco)
+        $vinculado = $this->vincularDesdeHash($indiceId, $hashEsperado);
+        if ($vinculado !== null) {
+            return [
+                'ok'     => true,
+                'path'   => $vinculado,
+                'cached' => true,
+                'status' => 200,
+                'error'  => null,
+                'bytes'  => (int) @filesize($vinculado),
+            ];
+        }
+
         $lockPath = $this->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.lock';
         $lockFp = @fopen($lockPath, 'c+');
         if ($lockFp) {
@@ -188,7 +417,7 @@ class PdfCacheService
         $slotFp = null;
 
         try {
-            // Doble verificación tras adquirir lock por ID (otro worker pudo haberlo descargado recién)
+            // Doble verificación tras adquirir lock por ID (otro worker pudo haberlo descargado o vinculado recién)
             if ($this->existeEnCache($indiceId)) {
                 @touch($finalPath);
 
@@ -199,6 +428,18 @@ class PdfCacheService
                     'status' => 200,
                     'error'  => null,
                     'bytes'  => (int) @filesize($finalPath),
+                ];
+            }
+
+            $vinculadoLock = $this->vincularDesdeHash($indiceId, $hashEsperado);
+            if ($vinculadoLock !== null) {
+                return [
+                    'ok'     => true,
+                    'path'   => $vinculadoLock,
+                    'cached' => true,
+                    'status' => 200,
+                    'error'  => null,
+                    'bytes'  => (int) @filesize($vinculadoLock),
                 ];
             }
 
@@ -220,7 +461,7 @@ class PdfCacheService
                 ];
             }
 
-            // Triple verificación tras obtener el slot global
+            // Triple verificación tras obtener el slot global (incluyendo deduplicación por hash)
             if ($this->existeEnCache($indiceId)) {
                 @touch($finalPath);
 
@@ -231,6 +472,18 @@ class PdfCacheService
                     'status' => 200,
                     'error'  => null,
                     'bytes'  => (int) @filesize($finalPath),
+                ];
+            }
+
+            $vinculadoSlot = $this->vincularDesdeHash($indiceId, $hashEsperado);
+            if ($vinculadoSlot !== null) {
+                return [
+                    'ok'     => true,
+                    'path'   => $vinculadoSlot,
+                    'cached' => true,
+                    'status' => 200,
+                    'error'  => null,
+                    'bytes'  => (int) @filesize($vinculadoSlot),
                 ];
             }
 
@@ -311,6 +564,9 @@ class PdfCacheService
                 @unlink($tmpPath);
             }
             @chmod($finalPath, 0664);
+
+            // Registrar en by_hash/{sha256}.pdf y propagar hard-links a hermanos en sesión con el mismo hash
+            $this->registrarPorHash($indiceId, $finalPath, $hashEsperado);
 
             $this->liberarSlotDescarga($slotFp);
             $slotFp = null;
@@ -449,6 +705,22 @@ class PdfCacheService
         }
 
         $remainingFiles = count(glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: []);
+
+        // 3. Limpiar archivos en by_hash/*.pdf huérfanos (sin ningún {id}.pdf enlazado y mayores a TTL)
+        $hashDir = $dir . DIRECTORY_SEPARATOR . 'by_hash';
+        if (is_dir($hashDir)) {
+            foreach (glob($hashDir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $hFile) {
+                if (!is_file($hFile)) {
+                    continue;
+                }
+                $st = @stat($hFile);
+                $nlink = $st ? (int) ($st['nlink'] ?? 1) : 1;
+                $edadH = $ahora - (int) @filemtime($hFile);
+                if ($nlink <= 1 && $edadH > $ttlSec) {
+                    @unlink($hFile);
+                }
+            }
+        }
 
         $resPurga = [
             'deleted'         => $deleted,
@@ -801,11 +1073,26 @@ class PdfCacheService
             }
         }
 
-        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,lock}', GLOB_BRACE) ?: [] as $orphan) {
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,lock,flag,part*}', GLOB_BRACE) ?: [] as $orphan) {
             if (str_starts_with(basename($orphan), 'download_slot_')) {
                 continue;
             }
             @unlink($orphan);
+        }
+
+        // Eliminar hashes huérfanos en by_hash/ sin referencias activas para liberar espacio real en SSD
+        $hashDir = $dir . DIRECTORY_SEPARATOR . 'by_hash';
+        if (is_dir($hashDir)) {
+            foreach (glob($hashDir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $hFile) {
+                if (!is_file($hFile)) {
+                    continue;
+                }
+                $st = @stat($hFile);
+                $nlink = $st ? (int) ($st['nlink'] ?? 1) : 1;
+                if ($nlink <= 1) {
+                    @unlink($hFile);
+                }
+            }
         }
 
         $resLimpieza = [

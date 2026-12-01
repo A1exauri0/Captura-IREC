@@ -47,7 +47,7 @@ return [
         'pdf_download_timeout'     => max(30, (int) env('PDF_DOWNLOAD_TIMEOUT', 240)),
         'pdf_low_speed_limit'      => max(1024, (int) env('PDF_LOW_SPEED_LIMIT', 10240)),
         'pdf_low_speed_time'       => max(15, (int) env('PDF_LOW_SPEED_TIME', 45)),
-        'pdf_multipart_chunks'     => max(1, min(8, (int) env('PDF_MULTIPART_CHUNKS', 4))),
+        'pdf_multipart_chunks'     => max(1, min(12, (int) env('PDF_MULTIPART_CHUNKS', 8))),
         'pdf_multipart_min_mb'     => max(1, (int) env('PDF_MULTIPART_MIN_MB', 4)),
     ],
 

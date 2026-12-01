@@ -2731,9 +2731,7 @@ class CapturaController extends Controller
             //    b) En el caché local SSD de Captura-IREC para TODOS los indice_pdf_id del grupo con el mismo hash
             foreach ($indiceIdsGrupo as $idCache) {
                 if ($idCache > 0) {
-                    $rutaCacheItem = $cache->rutaArchivo((int) $idCache);
-                    @copy($tempDest, $rutaCacheItem);
-                    @chmod($rutaCacheItem, 0664);
+                    $cache->reemplazarDesdeArchivo((int) $idCache, $tempDest, $hashNuevo);
                 }
             }
 

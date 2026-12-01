@@ -36,6 +36,10 @@ class PdfCacheTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach (glob($this->tempCacheDir . DIRECTORY_SEPARATOR . 'by_hash' . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($this->tempCacheDir . DIRECTORY_SEPARATOR . 'by_hash');
         foreach (glob($this->tempCacheDir . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
             @unlink($file);
         }
@@ -340,5 +344,68 @@ class PdfCacheTest extends TestCase
             }
         }
         $this->assertSame($total, $suma);
+    }
+
+    public function test_deduplicacion_por_hash_reutiliza_archivo_sin_redescargar_en_captura(): void
+    {
+        $user = $this->crearUsuario();
+        $pdfBytes = $this->pdfValidoBytes();
+        $sha = hash('sha256', $pdfBytes);
+
+        ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 601,
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => 'doc_601.pdf',
+            'ruta_origen'    => 'stellum:601',
+            'ruta_hash'      => hash('sha256', 'stellum:601'),
+            'hash_pdf'       => $sha,
+            'estado'         => 'en_captura',
+            'tomado_en'      => now(),
+        ]);
+        ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 602,
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => 'doc_602.pdf',
+            'ruta_origen'    => 'stellum:602',
+            'ruta_hash'      => hash('sha256', 'stellum:602'),
+            'hash_pdf'       => $sha,
+            'estado'         => 'en_captura',
+            'tomado_en'      => now(),
+        ]);
+
+        Http::fake([
+            'https://stellum.test/api/captura-bridge/indice-pdfs/601/stream' => Http::response($pdfBytes, 200, [
+                'Content-Type' => 'application/pdf',
+            ]),
+        ]);
+
+        // 1. Descargar #601 -> debe descargar 1 sola vez, indexar en by_hash y vincular #602 automáticamente
+        $this->actingAs($user)->get('/captura/ver-pdf?ruta=stellum:601')->assertOk();
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '601.pdf');
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . 'by_hash' . DIRECTORY_SEPARATOR . $sha . '.pdf');
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '602.pdf');
+
+        // 2. Abrir #602 en captura -> sirve sin llamar de nuevo a Stellum
+        $this->actingAs($user)->get('/captura/ver-pdf?ruta=stellum:602')->assertOk();
+
+        // 3. Un tercer ID #603 registrado después con el mismo hash también se vincula sin red
+        ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 603,
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => 'doc_603.pdf',
+            'ruta_origen'    => 'stellum:603',
+            'ruta_hash'      => hash('sha256', 'stellum:603'),
+            'hash_pdf'       => $sha,
+            'estado'         => 'en_captura',
+            'tomado_en'      => now(),
+        ]);
+        $this->actingAs($user)->get('/captura/ver-pdf?ruta=stellum:603')->assertOk();
+        $this->assertFileExists($this->tempCacheDir . DIRECTORY_SEPARATOR . '603.pdf');
+
+        // Solo se hizo 1 descarga HTTP real para los 3 PDFs con el mismo hash
+        Http::assertSentCount(1);
     }
 }

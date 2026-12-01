@@ -276,7 +276,7 @@ class StellumBridgeService
         // Si el PDF es grande (>= pdf_multipart_min_mb) y Stellum soporta HTTP 206 Range,
         // dividir la descarga en N conexiones paralelas (curl_multi) concentradas en ESTE único PDF
         // para terminar el #1 mucho más rápido aprovechando múltiples flujos TCP.
-        $chunks = max(1, min(8, (int) config('services.stellum_bridge.pdf_multipart_chunks', 4)));
+        $chunks = max(1, min(12, (int) config('services.stellum_bridge.pdf_multipart_chunks', 8)));
         $minBytesMultipart = max(1, (int) config('services.stellum_bridge.pdf_multipart_min_mb', 4)) * 1048576;
 
         if ($chunks > 1 && function_exists('curl_multi_init') && !app()->runningUnitTests()) {
