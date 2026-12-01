@@ -22,6 +22,7 @@ class CatalogoInconsistenciasSeeder extends Seeder
             ['codigo' => 'SF', 'tipo' => 'imagenes',   'motivo_rechazo' => 'SIN FIRMA', 'accion_correctiva' => 'Verificar firma en libro físico'],
             ['codigo' => 'EE', 'tipo' => 'imagenes',   'motivo_rechazo' => 'ERROR DE ESCANEO (IMÁGENES DE LADO CON BORDES NEGROS)', 'accion_correctiva' => 'Reescanear y recortar bordes correctamente'],
             ['codigo' => 'RI', 'tipo' => 'imagenes',   'motivo_rechazo' => 'REGISTRO INCOMPLETO', 'accion_correctiva' => 'Completar escaneo del registro'],
+            ['codigo' => 'NR', 'tipo' => 'imagenes',   'motivo_rechazo' => 'NO SE ROTÓ LA HOJA', 'accion_correctiva' => 'Rotar página en módulo de Calidad'],
 
             // Tipo: indexacion
             ['codigo' => 'EI', 'tipo' => 'indexacion', 'motivo_rechazo' => 'ERROR DE INDEXACIÓN', 'accion_correctiva' => 'Corregir captura / reindexar documento'],

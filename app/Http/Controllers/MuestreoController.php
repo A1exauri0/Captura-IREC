@@ -671,7 +671,6 @@ class MuestreoController extends Controller
 
         $idxOk = ($data['indexacion_estado'] === 'correcto');
         $imgOk = ($data['imagenes_estado'] === 'correcto');
-        $esCorrecto = ($idxOk && $imgOk);
 
         $imagenesErrores = $data['imagenes_errores'] ?? [];
         if (!$imgOk && empty($imagenesErrores) && empty($data['imagenes_motivo'])) {
@@ -695,28 +694,105 @@ class MuestreoController extends Controller
             $txtIdx = '❌ ' . $motIdx . (!empty($camposMal) ? (' (Campos mal: ' . implode(', ', $camposMal) . ')') : '');
         }
 
-        if ($imgOk) {
-            $txtImg = '✅ Correcto';
-        } elseif (!empty($imagenesErrores)) {
-            $partesImg = [];
-            foreach ($imagenesErrores as $errImg) {
-                $pag = (int) ($errImg['pagina'] ?? 1);
-                $mot = $resolverMotivo($errImg['codigo'] ?? '');
-                $partesImg[] = "Pág. {$pag}: {$mot}";
-            }
-            $txtImg = '❌ ' . implode('; ', $partesImg);
-        } else {
-            $txtImg = '❌ ' . $resolverMotivo($data['imagenes_motivo'] ?? '');
-        }
-
-        $detalleFinal = "Indexación: {$txtIdx} | Imágenes: {$txtImg}";
-
-        $resumenCtrl = DB::transaction(function () use ($id, $usuario, $esCorrecto, $detalleFinal) {
+        $resumenCtrl = DB::transaction(function () use (
+            $id,
+            $usuario,
+            $idxOk,
+            $imgOk,
+            $txtIdx,
+            $imagenesErrores,
+            $data,
+            $resolverMotivo
+        ) {
             $item = ArchivoMuestreo::with('controlMuestreo')->lockForUpdate()->findOrFail($id);
+
+            // Verificar si este PDF ya fue marcado para rotar por el capturista (solicitudes_rotacion o auditoria_sellos)
+            $yaMarcadoParaRotar = false;
+            $indicePdfId = $item->indice_pdf_id ? (int) $item->indice_pdf_id : null;
+            $hashPdf = trim((string) ($item->hash ?? ''));
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('solicitudes_rotacion') && ($indicePdfId || $hashPdf !== '')) {
+                $yaMarcadoParaRotar = DB::table('solicitudes_rotacion')
+                    ->where('estado', '!=', 'rechazada')
+                    ->where(function ($q) use ($indicePdfId, $hashPdf) {
+                        if ($indicePdfId) {
+                            $q->where('indice_pdf_id', $indicePdfId);
+                        }
+                        if ($hashPdf !== '') {
+                            $q->orWhere('hash_anterior', $hashPdf)
+                              ->orWhere('hash_nuevo', $hashPdf);
+                        }
+                    })
+                    ->exists();
+            }
+
+            if (!$yaMarcadoParaRotar && ($item->auditoria_sello_id || $indicePdfId)) {
+                $yaMarcadoParaRotar = DB::table('auditoria_sellos')
+                    ->where(function ($q) use ($item, $indicePdfId) {
+                        if ($item->auditoria_sello_id) {
+                            $q->where('id', $item->auditoria_sello_id);
+                        }
+                        if ($indicePdfId) {
+                            $q->orWhere('indice_pdf_id', $indicePdfId);
+                        }
+                    })
+                    ->where(function ($q) {
+                        $q->whereRaw("LOWER(COALESCE(accion, '')) LIKE '%rotar%'")
+                          ->orWhereRaw("LOWER(COALESCE(detalles, '')) LIKE '%rotad%'")
+                          ->orWhereRaw("LOWER(COALESCE(detalles, '')) LIKE '%rotac%'");
+                    })
+                    ->exists();
+            }
+
+            $tieneErrorRealImagen = false;
+            $tieneSoloObservacion = false;
+
+            if ($imgOk) {
+                $txtImg = '✅ Correcto';
+            } elseif (!empty($imagenesErrores)) {
+                $partesImg = [];
+                foreach ($imagenesErrores as $errImg) {
+                    $pag = (int) ($errImg['pagina'] ?? 1);
+                    $cod = strtoupper(trim((string) ($errImg['codigo'] ?? '')));
+                    $mot = $resolverMotivo($cod);
+
+                    // Regla 1: RI (REGISTRO INCOMPLETO) siempre es solo observación, nunca error real
+                    // Regla 2: NR (NO SE ROTÓ LA HOJA) es solo observación si ya estaba marcado para rotar en BD
+                    $esSoloObsItem = ($cod === 'RI') || ($cod === 'NR' && $yaMarcadoParaRotar);
+                    if ($esSoloObsItem) {
+                        $tieneSoloObservacion = true;
+                        $notaObs = ($cod === 'NR') ? 'OBSERVACIÓN: ya marcado para rotar' : 'OBSERVACIÓN';
+                        $partesImg[] = "Pág. {$pag}: {$mot} [{$notaObs}]";
+                    } else {
+                        $tieneErrorRealImagen = true;
+                        $partesImg[] = "Pág. {$pag}: {$mot}";
+                    }
+                }
+                $prefImg = $tieneErrorRealImagen ? '❌ ' : '📝 ';
+                $txtImg = $prefImg . implode('; ', $partesImg);
+            } else {
+                $cod = strtoupper(trim((string) ($data['imagenes_motivo'] ?? '')));
+                $mot = $resolverMotivo($cod);
+                $esSoloObsItem = ($cod === 'RI') || ($cod === 'NR' && $yaMarcadoParaRotar);
+                if ($esSoloObsItem) {
+                    $tieneSoloObservacion = true;
+                    $notaObs = ($cod === 'NR') ? 'OBSERVACIÓN: ya marcado para rotar' : 'OBSERVACIÓN';
+                    $txtImg = "📝 {$mot} [{$notaObs}]";
+                } else {
+                    $tieneErrorRealImagen = true;
+                    $txtImg = '❌ ' . $mot;
+                }
+            }
+
+            $esCorrecto = ($idxOk && !$tieneErrorRealImagen);
+            $accionMuestreo = !$esCorrecto
+                ? 'rechazado'
+                : ($tieneSoloObservacion ? 'observacion' : 'validado');
+            $detalleFinal = "Indexación: {$txtIdx} | Imágenes: {$txtImg}";
 
             $item->update([
                 'archivo_muestreo' => $item->archivo_capturado,
-                'accion_muestreo'  => $esCorrecto ? 'validado' : 'rechazado',
+                'accion_muestreo'  => $accionMuestreo,
                 'calidad_user_id'  => $usuario->id,
                 'estado'           => 'completado',
                 'es_correcto'      => $esCorrecto,
@@ -795,9 +871,9 @@ class MuestreoController extends Controller
 
         return response()->json([
             'ok'       => true,
-            'correcto' => $esCorrecto,
+            'correcto' => ($resumenCtrl['es_correcto'] ?? true),
             'muestreo' => $resumenCtrl,
-            'mensaje'  => $esCorrecto ? 'Archivo validado como correcto.' : 'Archivo marcado con error.',
+            'mensaje'  => 'Validación registrada correctamente.',
         ]);
     }
 

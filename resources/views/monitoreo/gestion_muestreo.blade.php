@@ -244,6 +244,8 @@
                         let badgeAcc = '<span class="badge badge-secondary">PENDIENTE</span>';
                         if (a.accion_muestreo === 'validado') {
                             badgeAcc = '<span class="badge badge-success">✅ VALIDADO</span>';
+                        } else if (a.accion_muestreo === 'observacion') {
+                            badgeAcc = '<span class="badge badge-warning">📝 OBSERVACIÓN</span>';
                         } else if (a.accion_muestreo === 'rechazado') {
                             badgeAcc = '<span class="badge badge-danger">❌ RECHAZADO (ERROR)</span>';
                         } else if (a.accion_muestreo === 'renombrado') {

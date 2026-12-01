@@ -374,9 +374,9 @@
             </div>
             <div class="modal-body p-3">
                 <div class="row">
-                    <!-- Vista previa de la página del PDF -->
+                    <!-- Vista previa de la página del PDF + botones rápidos de selección de hoja -->
                     <div class="col-12 col-lg-7 mb-3 mb-lg-0">
-                        <div class="d-flex align-items-center justify-content-between mb-2">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
                             <span class="small font-weight-bold text-uppercase text-muted">
                                 <i class="fa-solid fa-eye text-primary mr-1"></i>Vista previa — <span id="lblPaginaPreviewImg" class="text-dark">Página 1</span>
                             </span>
@@ -389,7 +389,11 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="border rounded bg-dark overflow-hidden" style="height: 440px;">
+                        <div class="mb-2">
+                            <div class="text-muted" style="font-size: 0.72rem;">Haz clic en una hoja para verla y agregarla automáticamente a la lista con el error seleccionado:</div>
+                            <div id="selectorHojasModalImg" class="d-flex flex-wrap mt-1" style="gap: 4px; max-height: 68px; overflow-y: auto;"></div>
+                        </div>
+                        <div class="border rounded bg-dark overflow-hidden" style="height: 390px;">
                             <iframe id="iframePreviewImgModal" src="about:blank" style="width: 100%; height: 100%; border: 0; background: #ffffff;"></iframe>
                         </div>
                     </div>
@@ -502,6 +506,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const lblTotalPagsModal = document.getElementById('lblTotalPagsModalImg');
     const lblConteoErrImgModal = document.getElementById('lblConteoErroresImgModal');
     const lblPagPreviewImg = document.getElementById('lblPaginaPreviewImg');
+    const selectorHojasModal = document.getElementById('selectorHojasModalImg');
     const iframePreviewImg = document.getElementById('iframePreviewImgModal');
     const btnPrevPagImg = document.getElementById('btnPrevPagImgModal');
     const btnNextPagImg = document.getElementById('btnNextPagImgModal');
@@ -669,6 +674,44 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function agregarErrorImagenPorPagina(pag, cod) {
+        const p = Math.max(1, parseInt(pag || '1', 10));
+        const c = String(cod || '').trim();
+        if (!c) return;
+        const yaExiste = erroresImgBorrador.some(x => x.pagina === p && x.codigo === c);
+        if (!yaExiste) {
+            erroresImgBorrador.push({ pagina: p, codigo: c });
+            erroresImgBorrador.sort((a, b) => a.pagina - b.pagina);
+        }
+        renderizarListaErroresImgModal();
+        renderizarSelectorHojasModal(p);
+    }
+
+    function renderizarSelectorHojasModal(pagActiva = 1) {
+        if (!selectorHojasModal) return;
+        const maxPags = Math.max(1, parseInt(archivoActual?.paginas || 1, 10));
+        selectorHojasModal.innerHTML = '';
+        for (let p = 1; p <= maxPags; p++) {
+            const tieneErr = erroresImgBorrador.some(x => x.pagina === p);
+            const esActiva = (p === pagActiva);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-xs font-weight-bold ' + (
+                tieneErr
+                    ? 'btn-danger'
+                    : (esActiva ? 'btn-primary' : 'btn-outline-secondary')
+            );
+            btn.style.minWidth = '42px';
+            btn.textContent = tieneErr ? `❌ ${p}` : `Pág ${p}`;
+            btn.title = `Ver hoja ${p} y agregarla a la lista de errores`;
+            btn.addEventListener('click', () => {
+                actualizarPreviewPaginaModalImg(p);
+                agregarErrorImagenPorPagina(p, selMotivoImg?.value || '');
+            });
+            selectorHojasModal.appendChild(btn);
+        }
+    }
+
     function actualizarPreviewPaginaModalImg(pag) {
         const maxPags = Math.max(1, parseInt(archivoActual?.paginas || 1, 10));
         const p = Math.min(maxPags, Math.max(1, parseInt(pag || 1, 10)));
@@ -682,6 +725,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 iframePreviewImg.src = 'about:blank';
             }
         }
+        renderizarSelectorHojasModal(p);
     }
 
     function renderizarListaErroresImgModal() {
@@ -712,6 +756,7 @@ document.addEventListener('DOMContentLoaded', () => {
             row.querySelector('.btn-quitar-pag-lista').addEventListener('click', () => {
                 erroresImgBorrador.splice(idx, 1);
                 renderizarListaErroresImgModal();
+                renderizarSelectorHojasModal(parseInt(inputNumPagErr?.value || '1', 10));
             });
             listaErrImgModal.appendChild(row);
         });
@@ -948,15 +993,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnPrevPagImg?.addEventListener('click', () => actualizarPreviewPaginaModalImg((parseInt(inputNumPagErr?.value || '1', 10) || 1) - 1));
     btnNextPagImg?.addEventListener('click', () => actualizarPreviewPaginaModalImg((parseInt(inputNumPagErr?.value || '1', 10) || 1) + 1));
     btnAgregarErrImg?.addEventListener('click', () => {
-        const pag = Math.max(1, parseInt(inputNumPagErr?.value || '1', 10));
-        const cod = selMotivoImg?.value || '';
-        if (!cod) return;
-        const yaExiste = erroresImgBorrador.some(x => x.pagina === pag && x.codigo === cod);
-        if (!yaExiste) {
-            erroresImgBorrador.push({ pagina: pag, codigo: cod });
-            erroresImgBorrador.sort((a, b) => a.pagina - b.pagina);
-        }
-        renderizarListaErroresImgModal();
+        agregarErrorImagenPorPagina(inputNumPagErr?.value || '1', selMotivoImg?.value || '');
     });
     btnConfirmarImg?.addEventListener('click', () => {
         // Si no pulsó "+ Agregar" pero seleccionó una página y motivo, incluirlo automáticamente
