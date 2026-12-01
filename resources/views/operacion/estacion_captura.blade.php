@@ -136,6 +136,12 @@
                         <i class="fa-solid fa-network-wired"></i> <span id="lblBtnConexionVpn">VPN Directo</span>
                     </button>
                     <input type="file" id="inputCarpetaVpnFallback" webkitdirectory directory multiple class="hidden">
+
+                    <button id="btnInformarError" type="button"
+                        title="Reportar un error del sistema al administrador"
+                        class="ml-1 px-2.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
+                        <i class="fa-solid fa-bug"></i> Informar error
+                    </button>
                 </div>
 
                 <!-- Reloj grande del Servidor (arriba a la derecha) -->
@@ -2792,6 +2798,149 @@
             </div>
         </div>
     </div>
+
+    <!-- Modal Informar Error del Sistema -->
+    <div id="modalInformarError" class="fixed inset-0 bg-black/65 flex items-center justify-center z-[90] hidden p-3">
+        <div class="bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-xl shadow-2xl w-[94%] max-w-[500px] p-5 border border-rose-300 dark:border-rose-700">
+            <div class="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 pb-3 mb-4">
+                <div class="flex items-center gap-2.5">
+                    <i class="fa-solid fa-bug text-rose-600 text-xl"></i>
+                    <h3 class="font-bold text-base leading-tight m-0">Informar Error del Sistema</h3>
+                </div>
+                <button type="button" id="btnCerrarModalError" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-lg leading-none">&times;</button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label for="selectTipoError" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Tipo de error del sistema</label>
+                    <select id="selectTipoError" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded">
+                        <option value="Error al guardar o renombrar">Error al guardar o renombrar</option>
+                        <option value="Sistema lento o congelado">Sistema lento o congelado</option>
+                        <option value="Error de conexión o servidor">Error de conexión / servidor</option>
+                        <option value="Error de permisos o sesión">Error de permisos / sesión cerrada</option>
+                        <option value="Botón o función no responde">Botón o función no responde</option>
+                        <option value="Otro error del sistema">Otro error del sistema</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="txtDescripcionError" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">¿Qué error te apareció?</label>
+                    <textarea id="txtDescripcionError" rows="3" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded" placeholder="Describe brevemente qué estabas haciendo y qué mensaje o falla salió..."></textarea>
+                </div>
+                <p id="lblFeedbackErrorModal" class="text-xs font-semibold hidden"></p>
+            </div>
+            <div class="flex justify-end gap-2 mt-4">
+                <button type="button" id="btnCancelarReporteError" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 rounded font-semibold text-sm">Cancelar</button>
+                <button type="button" id="btnEnviarReporteError" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded text-sm flex items-center gap-1.5">
+                    <i class="fa-solid fa-paper-plane"></i> Enviar Reporte
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            window.__ultimosErroresCaptura = window.__ultimosErroresCaptura || [];
+            const registrarLogError = (origen, detalle) => {
+                try {
+                    const msg = `[${new Date().toLocaleTimeString()}] (${origen}) ${String(detalle || '').slice(0, 400)}`;
+                    window.__ultimosErroresCaptura.push(msg);
+                    if (window.__ultimosErroresCaptura.length > 6) {
+                        window.__ultimosErroresCaptura.shift();
+                    }
+                } catch (_) {}
+            };
+            window.addEventListener('error', (ev) => {
+                registrarLogError('JS', `${ev.message || 'Error'} @ ${ev.filename || ''}:${ev.lineno || ''}`);
+            });
+            window.addEventListener('unhandledrejection', (ev) => {
+                const r = ev.reason;
+                registrarLogError('Promise', (r && r.message) ? r.message : String(r || 'Rejection'));
+            });
+
+            document.addEventListener('DOMContentLoaded', () => {
+                const btnAbrir = document.getElementById('btnInformarError');
+                const modal = document.getElementById('modalInformarError');
+                const btnCerrar = document.getElementById('btnCerrarModalError');
+                const btnCancelar = document.getElementById('btnCancelarReporteError');
+                const btnEnviar = document.getElementById('btnEnviarReporteError');
+                const selTipo = document.getElementById('selectTipoError');
+                const txtDesc = document.getElementById('txtDescripcionError');
+                const lblFb = document.getElementById('lblFeedbackErrorModal');
+
+                const cerrarModal = () => {
+                    modal?.classList.add('hidden');
+                };
+
+                btnAbrir?.addEventListener('click', () => {
+                    if (lblFb) {
+                        lblFb.classList.add('hidden');
+                        lblFb.textContent = '';
+                    }
+                    modal?.classList.remove('hidden');
+                    setTimeout(() => txtDesc?.focus(), 60);
+                });
+
+                btnCerrar?.addEventListener('click', cerrarModal);
+                btnCancelar?.addEventListener('click', cerrarModal);
+
+                btnEnviar?.addEventListener('click', async () => {
+                    const descripcion = (txtDesc?.value || '').trim();
+                    if (!descripcion) {
+                        if (lblFb) {
+                            lblFb.textContent = 'Por favor escribe brevemente qué error ocurrió.';
+                            lblFb.className = 'text-xs font-semibold text-rose-600';
+                        }
+                        txtDesc?.focus();
+                        return;
+                    }
+
+                    const estadoTexto = (document.getElementById('lblEstado')?.innerText || '').trim();
+                    const logsTecnicos = [
+                        estadoTexto ? `Estado sistema: ${estadoTexto}` : null,
+                        ...(window.__ultimosErroresCaptura || []),
+                        `Navegador: ${navigator.userAgent}`,
+                    ].filter(Boolean).join('\n');
+
+                    btnEnviar.disabled = true;
+                    btnEnviar.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Enviando...';
+                    try {
+                        const resp = await fetch("{{ route('admin.captura.reportarError') }}", {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
+                            },
+                            body: JSON.stringify({
+                                tipo_error: selTipo?.value || 'Otro error del sistema',
+                                descripcion,
+                                error_tecnico: logsTecnicos,
+                                delegacion_id: (typeof delSeleccionada !== 'undefined' && delSeleccionada?.id) ? delSeleccionada.id : null,
+                                url_actual: window.location.href,
+                            })
+                        });
+                        const data = await resp.json();
+                        if (!resp.ok || !data.ok) {
+                            throw new Error(data.mensaje || data.message || 'No se pudo enviar el reporte.');
+                        }
+                        if (txtDesc) txtDesc.value = '';
+                        if (lblFb) {
+                            lblFb.textContent = data.mensaje || 'Reporte enviado correctamente.';
+                            lblFb.className = 'text-xs font-semibold text-emerald-600';
+                        }
+                        setTimeout(cerrarModal, 1100);
+                    } catch (err) {
+                        if (lblFb) {
+                            lblFb.textContent = 'Error al enviar reporte: ' + (err.message || err);
+                            lblFb.className = 'text-xs font-semibold text-rose-600';
+                        }
+                    } finally {
+                        btnEnviar.disabled = false;
+                        btnEnviar.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Enviar Reporte';
+                    }
+                });
+            });
+        })();
+    </script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

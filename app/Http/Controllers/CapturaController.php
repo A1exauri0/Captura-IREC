@@ -859,6 +859,26 @@ class CapturaController extends Controller
                             ->flip()
                             ->all()
                         : [];
+                    $hashesOcupadosAuditoria = [];
+                    if (!empty($batchHashes)) {
+                        $uHashes = array_values(array_unique($batchHashes));
+                        $rowsHashAud = DB::table('auditoria_sellos')
+                            ->where('accion', '!=', 'rotar_pagina')
+                            ->where(function ($q) use ($uHashes) {
+                                $q->whereIn('hash', $uHashes)
+                                  ->orWhereIn('hash_anterior', $uHashes)
+                                  ->orWhereIn('hash_nuevo', $uHashes);
+                            })
+                            ->get(['hash', 'hash_anterior', 'hash_nuevo']);
+                        foreach ($rowsHashAud as $rha) {
+                            foreach (['hash', 'hash_anterior', 'hash_nuevo'] as $colH) {
+                                $hv = trim((string) ($rha->$colH ?? ''));
+                                if ($hv !== '') {
+                                    $hashesOcupadosAuditoria[$hv] = true;
+                                }
+                            }
+                        }
+                    }
 
                     foreach ($items as $item) {
                         $indiceId = isset($item['id']) ? (int) $item['id'] : null;
@@ -871,7 +891,7 @@ class CapturaController extends Controller
                         if (
                             isset($idsOcupadosSesion[$indiceId]) ||
                             isset($idsOcupadosAuditoria[$indiceId]) ||
-                            ($hashItem !== '' && isset($hashesOcupadosSesion[$hashItem]))
+                            ($hashItem !== '' && (isset($hashesOcupadosSesion[$hashItem]) || isset($hashesOcupadosAuditoria[$hashItem])))
                         ) {
                             continue;
                         }
@@ -896,9 +916,14 @@ class CapturaController extends Controller
                                 return true;
                             }
                             return DB::table('auditoria_sellos')
-                                ->where(function ($q) use ($indiceId, $nombreSinExt) {
+                                ->where(function ($q) use ($indiceId, $nombreSinExt, $hashItem) {
                                     $q->where('indice_pdf_id', $indiceId)
                                       ->orWhere('archivo_original', $nombreSinExt);
+                                    if ($hashItem !== '') {
+                                        $q->orWhere('hash', $hashItem)
+                                          ->orWhere('hash_anterior', $hashItem)
+                                          ->orWhere('hash_nuevo', $hashItem);
+                                    }
                                 })
                                 ->where('accion', '!=', 'rotar_pagina')
                                 ->exists();
@@ -1542,16 +1567,31 @@ class CapturaController extends Controller
 
         // Recuperar la sesión individual activa del archivo (fuente de verdad de ruta_origen, paginas, hash e indice_pdf_id)
         $sesionIdReq = $request->input('sesion_id') ? (int) $request->input('sesion_id') : null;
+        $indicePdfReq = $request->input('indice_pdf_id') ? (int) $request->input('indice_pdf_id') : null;
+        if (!$indicePdfReq) {
+            $rutaTmp = trim((string) ($request->input('ruta_origen') ?: $request->input('ruta_original') ?: $request->input('ruta_archivo') ?: ''));
+            if (str_starts_with($rutaTmp, 'stellum:')) {
+                $indicePdfReq = (int) substr($rutaTmp, 8);
+            }
+        }
         $sesionActiva = null;
         if ($sesionIdReq) {
             $sesionActiva = ArchivoSesion::where('id', $sesionIdReq)
                 ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
                 ->first();
         }
+        if (!$sesionActiva && $indicePdfReq && $usuario) {
+            $sesionActiva = ArchivoSesion::where('user_id', $usuario->id)
+                ->where('indice_pdf_id', $indicePdfReq)
+                ->where('estado', 'en_captura')
+                ->orderBy('id', 'asc')
+                ->first();
+        }
         if (!$sesionActiva && $usuario) {
+            // Orden ASC (el más antiguo = PDF #1 activo; nunca latest('id') porque cerraría el PDF #2 precargado)
             $sesionActiva = ArchivoSesion::where('user_id', $usuario->id)
                 ->where('estado', 'en_captura')
-                ->latest('id')
+                ->orderBy('id', 'asc')
                 ->first();
         }
 
@@ -1867,12 +1907,25 @@ class CapturaController extends Controller
         // Cerrar la sesión individual del archivo actual y registrar tiempo real de captura
         // (si es un sello agregado y aún quedan otros registros pendientes en el mismo PDF, mantener la sesión abierta)
         $mantenerSesionAbierta = $esSelloAgregado && $request->boolean('quedan_pendientes_en_pdf');
-        if ($accion !== 'duplicar' && !$mantenerSesionAbierta && $sesionActiva && $sesionActiva->estado === 'en_captura') {
-            $sesionActiva->update([
-                'estado'          => 'completado',
-                'completado_en'   => now(),
-                'tiempo_segundos' => $segs,
-            ]);
+        if ($accion !== 'duplicar' && !$mantenerSesionAbierta) {
+            if ($sesionActiva && $sesionActiva->estado === 'en_captura') {
+                $sesionActiva->update([
+                    'estado'          => 'completado',
+                    'completado_en'   => now(),
+                    'tiempo_segundos' => $segs,
+                ]);
+            }
+            // Garantizar que no quede ninguna otra sesión huérfana en_captura del mismo indice_pdf_id para este usuario
+            if ($usuario && $indicePdfId) {
+                ArchivoSesion::where('user_id', $usuario->id)
+                    ->where('indice_pdf_id', $indicePdfId)
+                    ->where('estado', 'en_captura')
+                    ->update([
+                        'estado'          => 'completado',
+                        'completado_en'   => now(),
+                        'tiempo_segundos' => $segs,
+                    ]);
+            }
         }
 
         // Renovar la vigencia de las demás sesiones en_captura del usuario (incluyendo el 2.º PDF precargado)

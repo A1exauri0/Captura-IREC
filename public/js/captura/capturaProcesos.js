@@ -815,26 +815,34 @@ const CapturaProcesos = (() => {
         } else {
             renderizarBarraGrupoHash(ctx);
             // Si ya tenemos el 2.º PDF precargado en sesión y memoria, promoverlo al instante
-            if (ctx.colaPrefetch && ctx.colaPrefetch.resp) {
+            // (verificando que no sea el mismo archivo recién guardado)
+            if (ctx.colaPrefetch && ctx.colaPrefetch.resp && Array.isArray(ctx.colaPrefetch.resp.archivos) && ctx.colaPrefetch.resp.archivos.length > 0) {
                 const pre = ctx.colaPrefetch;
                 ctx.colaPrefetch = null;
                 const resp = pre.resp;
-                if (resp.delegacion) {
-                    ctx.delSeleccionada = resp.delegacion;
-                    localStorage.setItem('val_ultima_delegacion_id', resp.delegacion.id);
-                    localStorage.setItem('val_delegacion_nombre', resp.delegacion.nombre);
-                    localStorage.setItem('val_delegacion_clave', resp.delegacion.clave);
+                const primerPre = resp.archivos[0];
+                const esMismoQueAnterior = !!(anterior && primerPre && (
+                    (anterior.indice_pdf_id && primerPre.indice_pdf_id && String(anterior.indice_pdf_id) === String(primerPre.indice_pdf_id)) ||
+                    (anterior.sesion_id && primerPre.sesion_id && String(anterior.sesion_id) === String(primerPre.sesion_id))
+                ));
+                if (!esMismoQueAnterior) {
+                    if (resp.delegacion) {
+                        ctx.delSeleccionada = resp.delegacion;
+                        localStorage.setItem('val_ultima_delegacion_id', resp.delegacion.id);
+                        localStorage.setItem('val_delegacion_nombre', resp.delegacion.nombre);
+                        localStorage.setItem('val_delegacion_clave', resp.delegacion.clave);
+                    }
+                    ctx.loteActualId = resp.lote_id;
+                    ctx.loteActualNombre = resp.lote;
+                    ctx.loteRutaRelativa = resp.ruta_relativa;
+                    ctx.listaPdfs = resp.archivos;
+                    ctx.indiceActual = 0;
+                    ctx.blobPrecargadoActual = pre.blobUrl || null;
+                    const nombreDelFinal = ctx.delSeleccionada ? ctx.delSeleccionada.nombre : 'Delegación';
+                    ctx.lblTotalPdf.innerText = `${nombreDelFinal}`;
+                    cargarPdfActual(ctx);
+                    return;
                 }
-                ctx.loteActualId = resp.lote_id;
-                ctx.loteActualNombre = resp.lote;
-                ctx.loteRutaRelativa = resp.ruta_relativa;
-                ctx.listaPdfs = resp.archivos;
-                ctx.indiceActual = 0;
-                ctx.blobPrecargadoActual = pre.blobUrl || null;
-                const nombreDelFinal = ctx.delSeleccionada ? ctx.delSeleccionada.nombre : 'Delegación';
-                ctx.lblTotalPdf.innerText = `${nombreDelFinal}`;
-                cargarPdfActual(ctx);
-                return;
             }
             await cargarLoteDesdeServidor(ctx);
         }
