@@ -458,6 +458,7 @@
                             porcentaje: null,
                             velocidad_kbps: 0,
                             velocidad_mbps: 0,
+                            updatedAt: Date.now(),
                         });
                         renderDescargasEnVivo();
                         actualizarFilaEstadoEnVivo(pdfId);
@@ -471,6 +472,7 @@
                             porcentaje: datos.porcentaje ?? null,
                             velocidad_kbps: datos.velocidad_kbps ?? 0,
                             velocidad_mbps: datos.velocidad_mbps ?? 0,
+                            updatedAt: Date.now(),
                         });
                         renderDescargasEnVivo();
                         actualizarFilaEstadoEnVivo(pdfId);
@@ -805,6 +807,27 @@
             mostrarAlerta('danger', `Error al limpiar caché: ${escapeHtml(err.message)}`);
         }
     });
+
+    // Limpiar en memoria (sin peticiones HTTP) cualquier barra sin eventos Reverb en > 15s
+    setInterval(() => {
+        if (descargasActivasMap.size === 0) return;
+        const ahora = Date.now();
+        let huboCambios = false;
+        const expirados = [];
+        descargasActivasMap.forEach((val, id) => {
+            if (ahora - (val.updatedAt || 0) > 15000) {
+                expirados.push(id);
+                huboCambios = true;
+            }
+        });
+        if (huboCambios) {
+            expirados.forEach(id => {
+                descargasActivasMap.delete(id);
+                actualizarFilaEstadoEnVivo(id);
+            });
+            renderDescargasEnVivo();
+        }
+    }, 5000);
 
     cargarEstado(false);
     // Esperar al DOMContentLoaded (donde layouts/app.blade.php inicializa window.Echo)

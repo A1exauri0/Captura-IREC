@@ -273,6 +273,30 @@ class StellumBridgeService
 
         $url = $this->baseUrl . '/indice-pdfs/' . $indicePdfId . '/stream';
 
+        // Si el PDF es grande (>= pdf_multipart_min_mb) y Stellum soporta HTTP 206 Range,
+        // dividir la descarga en N conexiones paralelas (curl_multi) concentradas en ESTE único PDF
+        // para terminar el #1 mucho más rápido aprovechando múltiples flujos TCP.
+        $chunks = max(1, min(12, (int) config('services.stellum_bridge.pdf_multipart_chunks', 8)));
+        $minBytesMultipart = max(1, (int) config('services.stellum_bridge.pdf_multipart_min_mb', 4)) * 1048576;
+
+        if ($chunks > 1 && function_exists('curl_multi_init') && !app()->runningUnitTests()) {
+            $multiRes = $this->descargarPdfMultiparte(
+                $indicePdfId,
+                $url,
+                $destinoPath,
+                $chunks,
+                $minBytesMultipart,
+                $timeout,
+                $lowSpeedLimit,
+                $lowSpeedTime,
+                $onProgress
+            );
+
+            if ($multiRes !== null) {
+                return $multiRes;
+            }
+        }
+
         try {
             $response = Http::withToken($this->token)
                 ->connectTimeout(20)
@@ -303,6 +327,297 @@ class StellumBridgeService
             ]);
             return ['ok' => false, 'status' => 502, 'error' => $e->getMessage()];
         }
+    }
+
+    /**
+     * Descarga acelerada en N segmentos paralelos usando HTTP 206 Partial Content (Range) y curl_multi.
+     * Devuelve null si el archivo es pequeño (< $minBytes) o el origen no soporta Range (206),
+     * para que el llamador continúe con la descarga normal de 1 solo flujo.
+     */
+    private function descargarPdfMultiparte(
+        int $indicePdfId,
+        string $url,
+        string $destinoPath,
+        int $chunks,
+        int $minBytes,
+        int $timeout,
+        int $lowSpeedLimit,
+        int $lowSpeedTime,
+        ?callable $onProgress = null
+    ): ?array {
+        // 1. Sonda ligera de 1 byte (Range: bytes=0-0) para verificar HTTP 206 y obtener tamaño exacto
+        $probeCh = curl_init($url);
+        if (!$probeCh) {
+            return null;
+        }
+
+        $totalBytes = 0;
+        curl_setopt_array($probeCh, [
+            CURLOPT_HTTPHEADER     => [
+                'Authorization: Bearer ' . $this->token,
+                'Range: bytes=0-0',
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $headerLine) use (&$totalBytes): int {
+                if (preg_match('#^Content-Range:\s*bytes\s+\d+-\d+/(\d+)#i', trim($headerLine), $m)) {
+                    $totalBytes = (int) $m[1];
+                }
+                return strlen($headerLine);
+            },
+        ]);
+
+        curl_exec($probeCh);
+        $probeStatus = (int) curl_getinfo($probeCh, CURLINFO_HTTP_CODE);
+        $probeErrno  = curl_errno($probeCh);
+        curl_close($probeCh);
+
+        // Si es 404 real, devolverlo directo sin reintentar
+        if ($probeErrno === 0 && $probeStatus === 404) {
+            return ['ok' => false, 'status' => 404, 'error' => 'HTTP 404'];
+        }
+
+        // Si no soporta 206 o el PDF es pequeño, usar descarga normal de 1 flujo
+        if ($probeErrno !== 0 || $probeStatus !== 206 || $totalBytes < $minBytes) {
+            return null;
+        }
+
+        // 2. Calcular rangos de bytes exactos para los N segmentos
+        $rangos = self::calcularRangosMultiparte($totalBytes, $chunks);
+        $partPaths = [];
+        $partFps = [];
+        $handles = [];
+        $progresoPartes = array_fill(0, count($rangos), 0);
+
+        $inicioTs = microtime(true);
+        $ultimoEmitTs = $inicioTs;
+        $ultimosBytes = 0;
+        $lowSpeedPorParte = max(1024, (int) floor($lowSpeedLimit / max(1, count($rangos))));
+
+        $mh = curl_multi_init();
+        if (!$mh) {
+            return null;
+        }
+
+        try {
+            foreach ($rangos as $idx => [$start, $end]) {
+                $pPath = $destinoPath . '.part' . $idx;
+                @unlink($pPath);
+                $fp = @fopen($pPath, 'wb');
+                if (!$fp) {
+                    throw new \RuntimeException("No se pudo abrir archivo temporal de segmento {$idx}");
+                }
+                $partPaths[$idx] = $pPath;
+                $partFps[$idx] = $fp;
+
+                $ch = curl_init($url);
+                $opts = [
+                    CURLOPT_HTTPHEADER      => [
+                        'Authorization: Bearer ' . $this->token,
+                        "Range: bytes={$start}-{$end}",
+                    ],
+                    CURLOPT_FILE            => $fp,
+                    CURLOPT_CONNECTTIMEOUT  => 20,
+                    CURLOPT_TIMEOUT         => $timeout,
+                    CURLOPT_LOW_SPEED_LIMIT => $lowSpeedPorParte,
+                    CURLOPT_LOW_SPEED_TIME  => $lowSpeedTime,
+                    CURLOPT_FOLLOWLOCATION  => false,
+                ];
+                if (defined('CURLOPT_TCP_KEEPALIVE')) {
+                    $opts[CURLOPT_TCP_KEEPALIVE] = 1;
+                }
+                if (defined('CURLOPT_TCP_KEEPIDLE')) {
+                    $opts[CURLOPT_TCP_KEEPIDLE] = 30;
+                }
+                if (defined('CURLOPT_TCP_KEEPINTVL')) {
+                    $opts[CURLOPT_TCP_KEEPINTVL] = 15;
+                }
+
+                if ($onProgress !== null) {
+                    $opts[CURLOPT_NOPROGRESS] = false;
+                    $opts[CURLOPT_PROGRESSFUNCTION] = static function (
+                        $resource,
+                        $dlTotal,
+                        $dlNow
+                    ) use (
+                        $idx,
+                        $totalBytes,
+                        $onProgress,
+                        $inicioTs,
+                        &$progresoPartes,
+                        &$ultimoEmitTs,
+                        &$ultimosBytes
+                    ): int {
+                        $progresoPartes[$idx] = max(0, (int) $dlNow);
+                        $ahora = microtime(true);
+                        $dt = $ahora - $ultimoEmitTs;
+                        $suma = (int) array_sum($progresoPartes);
+
+                        if ($suma <= 0 || ($dt < 1.0 && $suma < $totalBytes)) {
+                            return 0;
+                        }
+
+                        $deltaBytes = max(0, $suma - $ultimosBytes);
+                        $bpsInst = $dt > 0 ? ($deltaBytes / $dt) : 0;
+                        $dtTotal = max(0.05, $ahora - $inicioTs);
+                        $bpsProm = $suma / $dtTotal;
+
+                        $ultimoEmitTs = $ahora;
+                        $ultimosBytes = $suma;
+
+                        $onProgress([
+                            'bytes_recibidos'     => min($totalBytes, $suma),
+                            'bytes_totales'       => $totalBytes,
+                            'mb_recibidos'        => round(min($totalBytes, $suma) / 1048576, 2),
+                            'mb_totales'          => round($totalBytes / 1048576, 2),
+                            'porcentaje'          => min(100, round((min($totalBytes, $suma) / $totalBytes) * 100, 1)),
+                            'velocidad_kbps'      => round($bpsInst / 1024, 1),
+                            'velocidad_mbps'      => round(($bpsInst * 8) / 1000000, 2),
+                            'velocidad_prom_kbps' => round($bpsProm / 1024, 1),
+                        ]);
+
+                        return 0;
+                    };
+                }
+
+                curl_setopt_array($ch, $opts);
+                curl_multi_add_handle($mh, $ch);
+                $handles[$idx] = $ch;
+            }
+
+            // 3. Ejecutar los N segmentos en paralelo
+            $running = null;
+            do {
+                $statusExec = curl_multi_exec($mh, $running);
+                if ($running > 0) {
+                    $rc = curl_multi_select($mh, 0.5);
+                    if ($rc === -1) {
+                        usleep(50_000);
+                    }
+                }
+            } while ($running > 0 && $statusExec === CURLM_OK);
+
+            // 4. Validar integridad exacta de cada segmento
+            $todosOk = true;
+            $primerError = null;
+            $primerHttp = 200;
+
+            foreach ($handles as $idx => $ch) {
+                $errno = curl_errno($ch);
+                $err   = curl_error($ch);
+                $http  = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+                curl_multi_remove_handle($mh, $ch);
+                curl_close($ch);
+
+                if (isset($partFps[$idx]) && is_resource($partFps[$idx])) {
+                    fclose($partFps[$idx]);
+                    unset($partFps[$idx]);
+                }
+
+                [$start, $end] = $rangos[$idx];
+                $esperado = ($end - $start) + 1;
+                $real = is_file($partPaths[$idx]) ? (int) @filesize($partPaths[$idx]) : 0;
+
+                if ($errno !== 0 || $http !== 206 || $real !== $esperado) {
+                    $todosOk = false;
+                    $primerHttp = $errno !== 0 ? 504 : ($http ?: 502);
+                    $primerError = $errno !== 0
+                        ? "Segmento {$idx} cURL error {$errno}: {$err}"
+                        : "Segmento {$idx} incompleto (HTTP {$http}, {$real}/{$esperado} bytes)";
+                }
+            }
+
+            if (!$todosOk) {
+                Log::warning('StellumBridgeService::descargarPdfMultiparte fallo parcial', [
+                    'indice_pdf_id' => $indicePdfId,
+                    'error'         => $primerError,
+                ]);
+
+                return [
+                    'ok'     => false,
+                    'status' => $primerHttp,
+                    'error'  => $primerError ?: 'Error en descarga multiparte',
+                ];
+            }
+
+            // 5. Ensamblar los N segmentos secuencialmente en el archivo destino (bajo consumo de RAM)
+            $destFp = @fopen($destinoPath, 'wb');
+            if (!$destFp) {
+                return ['ok' => false, 'status' => 502, 'error' => 'No se pudo escribir archivo destino ensamblado'];
+            }
+
+            try {
+                foreach ($partPaths as $pPath) {
+                    $srcFp = @fopen($pPath, 'rb');
+                    if (!$srcFp) {
+                        throw new \RuntimeException('No se pudo leer segmento temporal');
+                    }
+                    stream_copy_to_stream($srcFp, $destFp);
+                    fclose($srcFp);
+                }
+            } finally {
+                fclose($destFp);
+            }
+
+            $ensambladoBytes = (int) @filesize($destinoPath);
+            if ($ensambladoBytes !== $totalBytes) {
+                @unlink($destinoPath);
+
+                return [
+                    'ok'     => false,
+                    'status' => 502,
+                    'error'  => "Tamaño ensamblado inconsistente ({$ensambladoBytes}/{$totalBytes} bytes)",
+                ];
+            }
+
+            return ['ok' => true, 'status' => 206, 'error' => null];
+        } catch (\Throwable $e) {
+            Log::warning('StellumBridgeService::descargarPdfMultiparte excepción', [
+                'indice_pdf_id' => $indicePdfId,
+                'mensaje'       => $e->getMessage(),
+            ]);
+
+            return ['ok' => false, 'status' => 502, 'error' => $e->getMessage()];
+        } finally {
+            foreach ($handles as $ch) {
+                if (is_resource($ch) || $ch instanceof \CurlHandle) {
+                    @curl_multi_remove_handle($mh, $ch);
+                    @curl_close($ch);
+                }
+            }
+            @curl_multi_close($mh);
+            foreach ($partFps as $fp) {
+                if (is_resource($fp)) {
+                    @fclose($fp);
+                }
+            }
+            foreach ($partPaths as $pPath) {
+                @unlink($pPath);
+            }
+        }
+    }
+
+    /**
+     * Divide un tamaño total en N rangos contiguos [inicio, fin] (inclusive).
+     *
+     * @return array<int,array{0:int,1:int}>
+     */
+    public static function calcularRangosMultiparte(int $totalBytes, int $chunks): array
+    {
+        $chunks = max(1, min($chunks, $totalBytes));
+        $baseSize = intdiv($totalBytes, $chunks);
+        $rangos = [];
+        $offset = 0;
+
+        for ($i = 0; $i < $chunks; $i++) {
+            $end = ($i === $chunks - 1) ? ($totalBytes - 1) : ($offset + $baseSize - 1);
+            $rangos[] = [$offset, $end];
+            $offset = $end + 1;
+        }
+
+        return $rangos;
     }
 
     /**

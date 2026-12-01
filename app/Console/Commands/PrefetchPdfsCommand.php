@@ -64,14 +64,15 @@ class PrefetchPdfsCommand extends Command
             $this->warn('[prefetch] Stellum no respondió al índice: ' . $resCandidatos['error']);
         }
 
-        $candidatos = array_column($resCandidatos['items'] ?? [], 'id');
+        $candidatos = $resCandidatos['items'] ?? [];
 
         // 2. Descargar los que faltan en caché SSD (de forma secuencial/regulada por worker)
         $descargados = 0;
         $yaEnCache = 0;
 
-        foreach ($candidatos as $id) {
-            $id = (int) $id;
+        foreach ($candidatos as $item) {
+            $id = (int) ($item['id'] ?? 0);
+            $hash = isset($item['hash']) ? (string) $item['hash'] : null;
             if ($id <= 0) {
                 continue;
             }
@@ -81,7 +82,7 @@ class PrefetchPdfsCommand extends Command
             }
 
             $inicio = microtime(true);
-            $res = $cache->asegurarEnCache($id);
+            $res = $cache->asegurarEnCache($id, null, false, $hash);
             $elapsed = round(microtime(true) - $inicio, 2);
 
             if ($res['ok']) {
