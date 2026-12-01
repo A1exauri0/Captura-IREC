@@ -92,24 +92,15 @@ class MuestreoController extends Controller
     }
 
     /**
-     * Fórmula de tamaño de muestra con 95% de confianza (Z = 1.96) y 4% de margen de error,
-     * con muestra representativa tope de 591 archivos PDF.
+     * Regla 95% de confianza / 4% de margen de error:
+     * muestra representativa fija de 591 archivos PDF (o el total del universo si hay menos de 591).
      */
     public static function calcularTamanoMuestra95E4(int $universo): int
     {
         if ($universo <= 0) {
             return 0;
         }
-        $z = 1.96;
-        $p = 0.5;
-        $q = 0.5;
-        $error = 0.04;
-
-        $numerador = $universo * ($z * $z) * $p * $q;
-        $denominador = (($error * $error) * ($universo - 1)) + (($z * $z) * $p * $q);
-        $muestra = $denominador > 0 ? (int) ceil($numerador / $denominador) : 1;
-
-        return min($universo, min(591, max(1, $muestra)));
+        return min($universo, 591);
     }
 
     /**
