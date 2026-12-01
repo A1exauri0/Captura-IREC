@@ -404,10 +404,26 @@ class MuestreoController extends Controller
     public function detalle(int $id)
     {
         $control = ControlMuestreo::findOrFail($id);
-        $archivos = ArchivoMuestreo::with(['capturista:id,name,user', 'revisorCalidad:id,name,user'])
+        $archivos = ArchivoMuestreo::with([
+                'capturista:id,name,user',
+                'revisorCalidad:id,name,user',
+                'auditoriaSello:id,ruta_origen,ruta',
+            ])
             ->where('control_muestreo_id', $control->id)
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->map(function (ArchivoMuestreo $a) {
+                $rutaRaw = trim((string) ($a->ruta_origen ?: $a->auditoriaSello?->ruta_origen ?: $a->auditoriaSello?->ruta ?: ''));
+                $rutaUnc = '';
+                if ($rutaRaw !== '') {
+                    $tmp = str_replace('/', '\\', $rutaRaw);
+                    $esUnc = str_starts_with($tmp, '\\\\');
+                    $tmp = (string) preg_replace('/\\\\+/', '\\', $tmp);
+                    $rutaUnc = $esUnc ? ('\\\\' . ltrim($tmp, '\\')) : $tmp;
+                }
+                $a->setAttribute('ruta_ssdirec', $rutaUnc);
+                return $a;
+            });
 
         return response()->json([
             'ok'       => true,

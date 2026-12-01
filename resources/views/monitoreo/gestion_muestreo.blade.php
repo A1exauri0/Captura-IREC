@@ -196,13 +196,27 @@
 
     <!-- Modal Detalle de Archivos del Muestreo -->
     <div class="modal fade" id="modalDetalleMuestreo" tabindex="-1" role="dialog" aria-hidden="true">
-        <div class="modal-dialog modal-xl" role="document">
+        <div class="modal-dialog modal-xl" role="document" style="max-width: 95%;">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title font-weight-bold" id="lblTituloDetalleMuestreo">Detalle del Muestreo</h5>
                     <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
                         <span aria-hidden="true">&times;</span>
                     </button>
+                </div>
+                <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap align-items-center justify-content-between" style="gap: 8px;">
+                    <div class="d-flex flex-wrap align-items-center" style="gap: 6px;">
+                        <select id="filtroAccionDetalleMuestreo" class="form-control form-control-sm" style="width: auto;">
+                            <option value="">Todas las acciones</option>
+                            <option value="error">Solo Errores</option>
+                            <option value="observacion">Solo Observaciones</option>
+                            <option value="validado">Solo Validados</option>
+                            <option value="pendiente">Pendientes</option>
+                        </select>
+                        <input type="text" id="buscarDetalleMuestreo" class="form-control form-control-sm" style="min-width: 240px;"
+                            placeholder="Buscar archivo, ruta o persona...">
+                    </div>
+                    <span class="text-xs text-muted" id="lblConteoDetalleMuestreo"></span>
                 </div>
                 <div class="modal-body p-0">
                     <div class="table-responsive" style="max-height: 65vh;">
@@ -211,6 +225,7 @@
                                 <tr>
                                     <th class="px-3">#</th>
                                     <th>Nombre Capturado (Capturista)</th>
+                                    <th>Ruta ssdirec</th>
                                     <th>Motivo / Detalle Muestreo</th>
                                     <th>Acción Muestreo</th>
                                     <th>Capturista</th>
@@ -229,43 +244,164 @@
 
 @section('pos-script')
     <script>
-        document.querySelectorAll('.btn-ver-detalle-muestreo').forEach(btn => {
-            btn.addEventListener('click', async function () {
-                const tbody = document.getElementById('tbodyDetalleMuestreo');
-                const titulo = document.getElementById('lblTituloDetalleMuestreo');
-                tbody.innerHTML = '<tr><td colspan="7" class="text-center py-3">Cargando...</td></tr>';
-                $('#modalDetalleMuestreo').modal('show');
-                try {
-                    const res = await fetch(this.dataset.url);
-                    const data = await res.json();
-                    if (!data.ok) throw new Error('Error al cargar detalle');
-                    titulo.textContent = `Detalle Muestreo ${data.control.folio || ('#' + data.control.id)} — ${data.control.fecha_laboral} (${data.control.turno})`;
-                    tbody.innerHTML = data.archivos.map((a, i) => {
-                        let badgeAcc = '<span class="badge badge-secondary">PENDIENTE</span>';
-                        if (a.accion_muestreo === 'validado') {
-                            badgeAcc = '<span class="badge badge-success">✅ VALIDADO</span>';
-                        } else if (a.accion_muestreo === 'observacion') {
-                            badgeAcc = '<span class="badge badge-warning">📝 OBSERVACIÓN</span>';
-                        } else if (a.accion_muestreo === 'rechazado') {
-                            badgeAcc = '<span class="badge badge-danger">❌ RECHAZADO (ERROR)</span>';
-                        } else if (a.accion_muestreo === 'renombrado') {
-                            badgeAcc = '<span class="badge badge-danger">RENOMBRADO (ERROR)</span>';
+        (function () {
+            let archivosDetalleActual = [];
+            const tbody = document.getElementById('tbodyDetalleMuestreo');
+            const titulo = document.getElementById('lblTituloDetalleMuestreo');
+            const filtroAccion = document.getElementById('filtroAccionDetalleMuestreo');
+            const inputBuscar = document.getElementById('buscarDetalleMuestreo');
+            const lblConteo = document.getElementById('lblConteoDetalleMuestreo');
+
+            function escaparHtml(str) {
+                return String(str ?? '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            async function copiarTextoPortapapeles(texto) {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(texto);
+                    return true;
+                }
+                const ta = document.createElement('textarea');
+                ta.value = texto;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                return ok;
+            }
+
+            function renderTablaDetalle() {
+                const filtro = filtroAccion ? filtroAccion.value : '';
+                const q = (inputBuscar ? inputBuscar.value : '').trim().toLowerCase();
+
+                const filtrados = archivosDetalleActual.filter(a => {
+                    if (filtro === 'error' && !(a.es_correcto === false || a.accion_muestreo === 'rechazado' || a.accion_muestreo === 'renombrado')) {
+                        return false;
+                    }
+                    if (filtro === 'observacion' && a.accion_muestreo !== 'observacion') {
+                        return false;
+                    }
+                    if (filtro === 'validado' && a.accion_muestreo !== 'validado') {
+                        return false;
+                    }
+                    if (filtro === 'pendiente' && a.estado === 'completado') {
+                        return false;
+                    }
+                    if (q !== '') {
+                        const haystack = [
+                            a.archivo_capturado,
+                            a.archivo_original,
+                            a.ruta_ssdirec,
+                            a.ruta_origen,
+                            a.detalles,
+                            a.capturista ? a.capturista.name : '',
+                            a.revisor_calidad ? a.revisor_calidad.name : '',
+                        ].join(' ').toLowerCase();
+                        if (!haystack.includes(q)) {
+                            return false;
                         }
-                        const detalleTxt = a.detalles || a.archivo_muestreo || '—';
-                        return `<tr>
-                                <td class="px-3">${i + 1}</td>
-                                <td class="font-mono font-weight-bold">${a.archivo_capturado || '-'}</td>
-                                <td class="${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${detalleTxt}</td>
-                                <td>${badgeAcc}</td>
-                                <td>${a.capturista ? a.capturista.name : '-'}</td>
-                                <td>${a.revisor_calidad ? a.revisor_calidad.name : 'Libre'}</td>
-                                <td>${a.estado}</td>
-                            </tr>`;
-                    }).join('');
-                } catch (e) {
-                    tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-3">${e.message}</td></tr>`;
+                    }
+                    return true;
+                });
+
+                if (lblConteo) {
+                    lblConteo.textContent = `Mostrando ${filtrados.length} de ${archivosDetalleActual.length} archivos`;
+                }
+
+                if (filtrados.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-3 text-muted">Sin resultados para el filtro seleccionado.</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = filtrados.map((a, i) => {
+                    let badgeAcc = '<span class="badge badge-secondary">PENDIENTE</span>';
+                    if (a.accion_muestreo === 'validado') {
+                        badgeAcc = '<span class="badge badge-success">✅ VALIDADO</span>';
+                    } else if (a.accion_muestreo === 'observacion') {
+                        badgeAcc = '<span class="badge badge-warning">📝 OBSERVACIÓN</span>';
+                    } else if (a.accion_muestreo === 'rechazado') {
+                        badgeAcc = '<span class="badge badge-danger">❌ RECHAZADO (ERROR)</span>';
+                    } else if (a.accion_muestreo === 'renombrado') {
+                        badgeAcc = '<span class="badge badge-danger">RENOMBRADO (ERROR)</span>';
+                    }
+
+                    const rutaCompleta = a.ruta_ssdirec || a.ruta_origen || '';
+                    const detalleTxt = escaparHtml(a.detalles || a.archivo_muestreo || '—');
+                    const rutaCelda = rutaCompleta
+                        ? `<div class="d-flex align-items-center" style="gap: 6px; max-width: 280px;">
+                               <button type="button" class="btn btn-xs btn-outline-primary btn-copiar-ruta-muestreo text-nowrap"
+                                   data-ruta="${escaparHtml(rutaCompleta)}" title="Copiar ruta completa: ${escaparHtml(rutaCompleta)}">
+                                   <i class="fa-regular fa-copy mr-1"></i>Copiar ruta
+                               </button>
+                               <span class="font-mono text-muted text-truncate" style="max-width: 170px;" title="${escaparHtml(rutaCompleta)}">${escaparHtml(rutaCompleta)}</span>
+                           </div>`
+                        : '<span class="text-muted">—</span>';
+
+                    return `<tr>
+                            <td class="px-3">${i + 1}</td>
+                            <td class="font-mono font-weight-bold">${escaparHtml(a.archivo_capturado || '-')}</td>
+                            <td>${rutaCelda}</td>
+                            <td class="${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${detalleTxt}</td>
+                            <td>${badgeAcc}</td>
+                            <td>${escaparHtml(a.capturista ? a.capturista.name : '-')}</td>
+                            <td>${escaparHtml(a.revisor_calidad ? a.revisor_calidad.name : 'Libre')}</td>
+                            <td>${escaparHtml(a.estado)}</td>
+                        </tr>`;
+                }).join('');
+            }
+
+            tbody.addEventListener('click', async function (e) {
+                const btn = e.target.closest('.btn-copiar-ruta-muestreo');
+                if (!btn) return;
+                const ruta = btn.dataset.ruta || '';
+                if (!ruta) return;
+                try {
+                    await copiarTextoPortapapeles(ruta);
+                    const originalHtml = btn.innerHTML;
+                    btn.classList.remove('btn-outline-primary');
+                    btn.classList.add('btn-success');
+                    btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i>Copiada';
+                    setTimeout(() => {
+                        btn.classList.remove('btn-success');
+                        btn.classList.add('btn-outline-primary');
+                        btn.innerHTML = originalHtml;
+                    }, 1500);
+                } catch (err) {
+                    console.error('No se pudo copiar la ruta:', err);
                 }
             });
-        });
+
+            filtroAccion?.addEventListener('change', renderTablaDetalle);
+            inputBuscar?.addEventListener('input', renderTablaDetalle);
+
+            document.querySelectorAll('.btn-ver-detalle-muestreo').forEach(btn => {
+                btn.addEventListener('click', async function () {
+                    archivosDetalleActual = [];
+                    if (filtroAccion) filtroAccion.value = '';
+                    if (inputBuscar) inputBuscar.value = '';
+                    if (lblConteo) lblConteo.textContent = '';
+                    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-3">Cargando...</td></tr>';
+                    $('#modalDetalleMuestreo').modal('show');
+                    try {
+                        const res = await fetch(this.dataset.url);
+                        const data = await res.json();
+                        if (!data.ok) throw new Error('Error al cargar detalle');
+                        titulo.textContent = `Detalle Muestreo ${data.control.folio || ('#' + data.control.id)} — ${data.control.fecha_laboral} (${data.control.turno})`;
+                        archivosDetalleActual = data.archivos || [];
+                        renderTablaDetalle();
+                    } catch (e) {
+                        tbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-3">${escaparHtml(e.message)}</td></tr>`;
+                    }
+                });
+            });
+        })();
     </script>
 @endsection
