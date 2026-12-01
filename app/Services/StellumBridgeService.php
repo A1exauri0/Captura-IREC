@@ -28,6 +28,13 @@ class StellumBridgeService
         try {
             $filtros['bridge_token'] = $this->token;
             $response = Http::withToken($this->token)
+                ->retry(3, 350, function (\Exception $exception, $request) {
+                    if ($exception instanceof \Illuminate\Http\Client\RequestException) {
+                        $status = $exception->response?->status() ?? 0;
+                        return in_array($status, [429, 500, 502, 503, 504], true);
+                    }
+                    return $exception instanceof \Illuminate\Http\Client\ConnectionException;
+                }, throw: false)
                 ->timeout(20)
                 ->get($this->baseUrl . '/indice-pdfs', $filtros);
 
@@ -534,6 +541,12 @@ class StellumBridgeService
                     'indice_pdf_id' => $indicePdfId,
                     'error'         => $primerError,
                 ]);
+
+                // Si fue 429/500 transitorio en Windows/Stellum, devolver null para reintentar automáticamente en 1 solo flujo
+                if (in_array($primerHttp, [429, 500, 502, 503], true)) {
+                    usleep(400_000);
+                    return null;
+                }
 
                 return [
                     'ok'     => false,
