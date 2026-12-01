@@ -269,7 +269,7 @@ class CapturaController extends Controller
 
         $catalogoInconsistencias = CatalogoInconsistencia::where('activo', true)
             ->orderBy('codigo')
-            ->get(['codigo', 'motivo_rechazo', 'accion_correctiva']);
+            ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
 
         // Si en algún servidor aún no se ha ejecutado el seeder, sembrar el catálogo base automáticamente
         if ($catalogoInconsistencias->isEmpty()) {
@@ -299,7 +299,7 @@ class CapturaController extends Controller
             }
             $catalogoInconsistencias = CatalogoInconsistencia::where('activo', true)
                 ->orderBy('codigo')
-                ->get(['codigo', 'motivo_rechazo', 'accion_correctiva']);
+                ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
         }
 
         // Determinar modo de operación según el rol del usuario:
