@@ -1018,6 +1018,16 @@ const CapturaProcesos = (() => {
                 return;
             }
 
+            // Si el servidor envió automáticamente a inconsistencias uno o más archivos con "N-" (posible boleta),
+            // indicarlo únicamente dentro del modal de carga y continuar cargando el siguiente PDF sin ventanas aparte.
+            if (resp.auto_inconsistencias && resp.auto_inconsistencias > 0) {
+                mostrarCargando(
+                    resp.auto_inconsistencias_mensaje ||
+                    'Se envió automáticamente a inconsistencias un archivo mal. Cargando siguiente PDF...'
+                );
+                await new Promise(resolve => setTimeout(resolve, 1400));
+            }
+
             if (resp.delegacion) {
                 ctx.delSeleccionada = resp.delegacion;
                 localStorage.setItem('val_ultima_delegacion_id', resp.delegacion.id);

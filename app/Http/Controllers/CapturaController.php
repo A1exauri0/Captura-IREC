@@ -521,12 +521,129 @@ class CapturaController extends Controller
             ->where('expira_en', '<', now())
             ->delete();
 
-        // 0.2. Garantizar que ningún PDF o hash esté asignado a dos capturistas al mismo tiempo:
-        // Si este usuario tiene una sesión en_captura que colisiona por indice_pdf_id o hash_pdf con una sesión previa
-        // de otro usuario (o ya completada por otro usuario), liberar la duplicada de este usuario.
+        // 0.2. Garantizar que ningún PDF o hash esté asignado a dos capturistas al mismo tiempo
+        // y enviar automáticamente a inconsistencias cualquier archivo mal nombrado con "N-" (posible boleta de inscripción).
+        $autoInconsistenciasCount = 0;
+        $esPosibleBoletaN = static function (string $nombre): bool {
+            return (bool) preg_match('/(?:^|_)N-/i', $nombre);
+        };
+        $enviarAutoInconsistenciaBoleta = function (array $datosPdf, ?Delegaciones $delObj) use ($usuario, $request, $tipoDoc): bool {
+            $indiceId = !empty($datosPdf['id']) ? (int) $datosPdf['id'] : null;
+            $nombreLimpio = preg_replace('/\.pdf$/i', '', trim((string) ($datosPdf['nombre'] ?? 'archivo')));
+            $rutaOrig = (string) ($datosPdf['ruta'] ?? ($indiceId ? ('stellum:' . $indiceId) : ''));
+            $rutaHash = hash('sha256', $rutaOrig);
+            $hashPdf = trim((string) ($datosPdf['hash'] ?? '')) ?: null;
+            $paginas = max(1, (int) ($datosPdf['paginas'] ?? 1));
+
+            $tablaAud = match ($tipoDoc) {
+                'sellos'   => 'auditoria_sellos',
+                'notarias' => 'auditoria_notarias',
+                'catastro' => 'auditoria_catastro',
+                default    => 'auditoria_registros',
+            };
+
+            $yaRegistrado = DB::table($tablaAud)
+                ->where(function ($q) use ($indiceId, $nombreLimpio) {
+                    if ($indiceId) {
+                        $q->where('indice_pdf_id', $indiceId);
+                    } else {
+                        $q->where('archivo_original', $nombreLimpio);
+                    }
+                })
+                ->where('accion', '!=', 'rotar_pagina')
+                ->exists();
+
+            if (!$yaRegistrado) {
+                $carpetaPadre = $rutaOrig !== '' ? basename(dirname(str_replace('\\', '/', $rutaOrig))) : '';
+                $lote = ($carpetaPadre !== '' && $carpetaPadre !== '.' && $carpetaPadre !== '/') ? $carpetaPadre : 'LOTE_GENERAL';
+                $registro = [
+                    'fecha_hora'                => now()->format('Y-m-d H:i:s'),
+                    'turno'                     => $usuario?->turnoRelacion?->nombre ?? $usuario?->turno ?? 'Matutino',
+                    'user_id'                   => $usuario?->id,
+                    'categoria'                 => 'Captura',
+                    'pc'                        => $this->obtenerPcActual($request, $usuario),
+                    'directorio'                => $delObj?->nombre ?? 'GENERAL',
+                    'lote'                      => $lote,
+                    'accion'                    => 'inconsistencia',
+                    'archivo_original'          => $nombreLimpio,
+                    'archivo_nuevo'             => $nombreLimpio,
+                    'ruta'                      => $rutaOrig,
+                    'ruta_origen'               => $rutaOrig,
+                    'ruta_propuesta'            => null,
+                    'ruta_destino'              => null,
+                    'hash'                      => $hashPdf,
+                    'archivo_danado'            => false,
+                    'indice_pdf_id'             => $indiceId,
+                    'revisar'                   => false,
+                    'inconsistencia_codigo'     => 'II',
+                    'inconsistencia_estado'     => 'pendiente',
+                    'inconsistencia_comentario' => 'Posible archivo boleta de inscripción',
+                    'estado_aplicacion'         => 'pendiente',
+                    'detalles'                  => 'Posible archivo boleta de inscripción (enviado automáticamente a inconsistencias por contener N-).',
+                    'paginas'                   => $paginas,
+                    'tiempo_captura'            => 0,
+                    'created_at'                => now(),
+                    'updated_at'                => now(),
+                ];
+                if (in_array($tipoDoc, ['registros', 'sellos'], true)) {
+                    $registro['delegacion_id'] = $delObj?->id;
+                }
+                if ($tipoDoc === 'sellos') {
+                    $registro['hash_anterior'] = $hashPdf;
+                    $registro['hash_nuevo']    = $hashPdf;
+                }
+                DB::table($tablaAud)->insert($registro);
+            }
+
+            if ($indiceId) {
+                $sesExistente = ArchivoSesion::where('indice_pdf_id', $indiceId)->first();
+                if ($sesExistente) {
+                    $sesExistente->update([
+                        'estado'        => 'completado',
+                        'completado_en' => now(),
+                    ]);
+                } else {
+                    try {
+                        ArchivoSesion::create([
+                            'user_id'        => $usuario?->id,
+                            'indice_pdf_id'  => $indiceId,
+                            'disco'          => 'indice_archivos_pdfs',
+                            'tipo_archivo'   => $tipoDoc,
+                            'delegacion_id'  => $delObj?->id,
+                            'pc'             => $this->obtenerPcActual($request, $usuario),
+                            'archivo_nombre' => $nombreLimpio,
+                            'ruta_origen'    => $rutaOrig,
+                            'ruta_hash'      => $rutaHash,
+                            'paginas'        => $paginas,
+                            'hash_pdf'       => $hashPdf,
+                            'estado'         => 'completado',
+                            'tomado_en'      => now(),
+                            'completado_en'  => now(),
+                            'expira_en'      => now()->addMinutes(45),
+                        ]);
+                    } catch (\Throwable $e) {
+                        // Si ya existía por concurrencia, continuar
+                    }
+                }
+            }
+            return true;
+        };
+
         if ($userId) {
             $misActivas = ArchivoSesion::where('user_id', $userId)->where('estado', 'en_captura')->get();
             foreach ($misActivas as $miSes) {
+                if ($esPosibleBoletaN((string) $miSes->archivo_nombre)) {
+                    $delMi = $miSes->delegacion_id ? Delegaciones::find($miSes->delegacion_id) : null;
+                    $enviarAutoInconsistenciaBoleta([
+                        'id'      => $miSes->indice_pdf_id,
+                        'nombre'  => $miSes->archivo_nombre,
+                        'ruta'    => $miSes->ruta_origen,
+                        'hash'    => $miSes->hash_pdf,
+                        'paginas' => $miSes->paginas,
+                    ], $delMi);
+                    $autoInconsistenciasCount++;
+                    continue;
+                }
                 $hMi = trim((string) $miSes->hash_pdf);
                 $idMi = $miSes->indice_pdf_id ? (int) $miSes->indice_pdf_id : null;
                 $colisionOtro = ArchivoSesion::where('user_id', '!=', $userId)
@@ -744,19 +861,19 @@ class CapturaController extends Controller
             $bridge = app(StellumBridgeService::class);
             $skipCursorInicial = $request->session()->pull('admin_skip_cursor', null);
             $skipAfterIdInicial = (int) $request->session()->pull('admin_skip_after_id', 0);
-            $maxPaginas = 40; // hasta 10,000 registros por fase sin saltar a otra delegación
+            $maxPaginas = 200; // hasta 50,000 registros por fase sin saltar a otra delegación
 
             $fasesBusqueda = [];
             if ($delFiltro) {
                 $claveDel = str_pad((string) ($delFiltro->clave ?? $delFiltro->id), 2, '0', STR_PAD_LEFT);
-                $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_", 'es_tuxtla' => ($claveDel === '01')];
-                $fasesBusqueda[] = ['delegacion' => $delFiltro->nombre, 'q' => null, 'es_tuxtla' => ($claveDel === '01')];
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => "{$claveDel}_", 'es_tuxtla' => ($claveDel === '01'), 'clave_requerida' => $claveDel];
+                $fasesBusqueda[] = ['delegacion' => $delFiltro->nombre, 'q' => null, 'es_tuxtla' => ($claveDel === '01'), 'clave_requerida' => $claveDel];
             } else {
-                // Prioridad absoluta: TODO Tuxtla Gutiérrez (todas las entregas) antes que cualquier otra delegación
-                $fasesBusqueda[] = ['delegacion' => null, 'q' => '01_', 'es_tuxtla' => true];
-                $fasesBusqueda[] = ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null, 'es_tuxtla' => true];
-                // Solo cuando ya NO quede ningún PDF libre en Tuxtla, pasar al resto de delegaciones
-                $fasesBusqueda[] = ['delegacion' => null, 'q' => null, 'es_tuxtla' => false];
+                // Prioridad absoluta: TODO Tuxtla Gutiérrez (prefijo 01_, todas las entregas) antes que cualquier otra delegación
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => '01_', 'es_tuxtla' => true, 'clave_requerida' => '01'];
+                $fasesBusqueda[] = ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null, 'es_tuxtla' => true, 'clave_requerida' => '01'];
+                // Solo cuando ya NO quede ningún PDF libre de Tuxtla (01_), pasar al resto de delegaciones
+                $fasesBusqueda[] = ['delegacion' => null, 'q' => null, 'es_tuxtla' => false, 'clave_requerida' => null];
             }
 
             foreach ($fasesBusqueda as $idxFase => $fase) {
@@ -899,6 +1016,26 @@ class CapturaController extends Controller
                         $rutaOrigen = (string) ($item['ruta'] ?? ('stellum:' . $indiceId));
                         $rutaHash = hash('sha256', $rutaOrigen);
                         $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) ($item['nombre'] ?? 'archivo'));
+
+                        // Filtro estricto por delegación principal: en las fases de Tuxtla (01_) o delegación asignada,
+                        // NUNCA seleccionar un PDF solitario cuyo nombre pertenezca a otra delegación (ej. Motozintla 10_, Huixtla 11_).
+                        // (Los hermanos con el mismo hash de otras delegaciones sí se agregan después en $candidatosMismoHash.)
+                        $claveReq = $fase['clave_requerida'] ?? null;
+                        if ($claveReq !== null && !preg_match('/^' . preg_quote($claveReq, '/') . '[_-]/', $nombreSinExt)) {
+                            continue;
+                        }
+
+                        // Detección automática de archivos mal nombrados con "N-" (posible boleta de inscripción):
+                        // enviarlos directo a inconsistencias sin detener al capturista y seguir buscando el siguiente PDF.
+                        if ($esPosibleBoletaN($nombreSinExt)) {
+                            $delAuto = $delFiltro;
+                            if (!$delAuto && preg_match('/^(\d{2})[_-]/', $nombreSinExt, $mClvAuto)) {
+                                $delAuto = Delegaciones::where('clave', $mClvAuto[1])->first();
+                            }
+                            $enviarAutoInconsistenciaBoleta($item, $delAuto);
+                            $autoInconsistenciasCount++;
+                            continue;
+                        }
 
                         $verificarOcupado = function () use ($rutaHash, $indiceId, $hashItem, $nombreSinExt): bool {
                             $enSesion = ArchivoSesion::where(function ($q) use ($rutaHash, $indiceId, $hashItem) {
@@ -1095,19 +1232,25 @@ class CapturaController extends Controller
                             $archivosAsignados = $asignacionExitosa['archivosAsignados'];
 
                             return response()->json([
-                                'ok'         => true,
-                                'prefetch'   => $esPrefetch,
-                                'fuente'     => 'stellum',
-                                'lote_id'    => $nuevaSesion->id,
-                                'lote'       => $nombreSinExt,
-                                'delegacion' => $delItem ? [
+                                'ok'                           => true,
+                                'prefetch'                     => $esPrefetch,
+                                'fuente'                       => 'stellum',
+                                'lote_id'                      => $nuevaSesion->id,
+                                'lote'                         => $nombreSinExt,
+                                'delegacion'                   => $delItem ? [
                                     'id'     => $delItem->id,
                                     'clave'  => str_pad($delItem->clave ?? $delItem->id, 2, '0', STR_PAD_LEFT),
                                     'nombre' => $delItem->nombre,
                                 ] : null,
-                                'archivos'   => $archivosAsignados,
-                                'mismo_hash' => count($archivosAsignados) > 1,
-                                'total'      => count($archivosAsignados),
+                                'archivos'                     => $archivosAsignados,
+                                'mismo_hash'                   => count($archivosAsignados) > 1,
+                                'total'                        => count($archivosAsignados),
+                                'auto_inconsistencias'         => $autoInconsistenciasCount,
+                                'auto_inconsistencias_mensaje' => $autoInconsistenciasCount > 0
+                                    ? ($autoInconsistenciasCount === 1
+                                        ? 'Se envió automáticamente a inconsistencias 1 archivo mal (posible boleta de inscripción). Cargando siguiente PDF...'
+                                        : "Se enviaron automáticamente a inconsistencias {$autoInconsistenciasCount} archivos mal (posible boleta de inscripción). Cargando siguiente PDF...")
+                                    : null,
                             ]);
                         } catch (\Throwable $e) {
                             // Otro capturista tomó este archivo en el mismo milisegundo; continuar con el siguiente
