@@ -46,12 +46,19 @@
                 "label": "Supervisión",
                 "icon": "fa-solid fa-list-check",
                 "children": [
-                    { "label": "Gestión de Muestreo", "icon": "fa-solid fa-vial-circle-check", "route": "admin.muestreo.index" },
                     { "label": "Rotaciones de Páginas", "icon": "fa-solid fa-rotate", "route": "admin.rotaciones.index" },
                     { "label": "Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.inconsistencias.index" },
-                    { "label": "Errores Reportados", "icon": "fa-solid fa-bug", "route": "admin.reportes_errores.index" },
                     { "label": "Archivos por revisar", "icon": "fa-solid fa-code-compare", "route": "admin.colisiones.index" },
                     { "label": "Aprobación de Renombres", "icon": "fa-solid fa-check-double", "route": "admin.aprobacion.index" }
+                ]
+            },
+            {
+                "id": "submenu-muestreo",
+                "label": "Muestreo",
+                "icon": "fa-solid fa-vial-circle-check",
+                "children": [
+                    { "label": "Gestión muestreo", "icon": "fa-solid fa-clipboard-list", "route": "admin.muestreo.index" },
+                    { "label": "Trabajar muestreo", "icon": "fa-solid fa-check-to-slot", "route": "validador.muestreo.index" }
                 ]
             }
         ]
@@ -137,13 +144,6 @@
                 "active_routes": ["admin.equipos.*", "admin.pcs.*"]
             },
             {
-                "label": "Caché de PDFs (SSD)",
-                "icon": "fa-solid fa-hard-drive",
-                "route": "admin.cache_pdfs.index",
-                "active_routes": ["admin.cache_pdfs.*"],
-                "only_admin": true
-            },
-            {
                 "id": "submenu-catalogos",
                 "label": "Catálogos",
                 "icon": "fa-solid fa-folder-tree",
@@ -152,6 +152,16 @@
                     { "label": "Delegaciones", "icon": "fa-solid fa-building-flag", "route": "admin.delegaciones.index" },
                     { "label": "Municipios y Localidades", "icon": "fa-solid fa-map-location-dot", "route": "admin.municipios.index" },
                     { "label": "Catálogo Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.catalogo_inconsistencias.index" }
+                ]
+            },
+            {
+                "id": "submenu-desarrollo",
+                "label": "Desarrollo",
+                "icon": "fa-solid fa-code",
+                "only_admin": true,
+                "children": [
+                    { "label": "Caché de PDFs (SSD)", "icon": "fa-solid fa-hard-drive", "route": "admin.cache_pdfs.index" },
+                    { "label": "Errores Reportados", "icon": "fa-solid fa-bug", "route": "admin.reportes_errores.index" }
                 ]
             }
         ]
@@ -168,10 +178,11 @@ JSON;
     // - Calidad: únicamente Estación (Modo Muestreo), Gestión de Muestreo e Inconsistencias
     // - Captura: únicamente Estación de Captura
     $usrSidebar = auth()->user();
-    $esAdminGlobal = $usrSidebar && $usrSidebar->hasAnyRole(['superadmin', 'administrador']);
-    $esSupervisor  = $usrSidebar && $usrSidebar->hasAnyRole(['Supervisor - IREC', 'Supervisor - CIS']);
-    $esCalidad     = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor;
-    $esCaptura     = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esCalidad;
+    $esAdminGlobal   = $usrSidebar && $usrSidebar->hasAnyRole(['superadmin', 'administrador']);
+    $esSupervisor    = $usrSidebar && $usrSidebar->hasAnyRole(['Supervisor - IREC', 'Supervisor - CIS']);
+    $esValidadorIrec = $usrSidebar && $usrSidebar->hasRole('Validador - IREC') && !$esAdminGlobal && !$esSupervisor;
+    $esCalidad       = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor && !$esValidadorIrec;
+    $esCaptura       = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esValidadorIrec && !$esCalidad;
 
     if ($esCaptura) {
         $menuSections = [
@@ -187,22 +198,42 @@ JSON;
                 ],
             ],
         ];
-    } elseif ($esCalidad) {
+    } elseif ($esValidadorIrec) {
         $menuSections = [
             [
-                'section' => 'Muestreo y Calidad',
+                'section' => 'Muestreo',
                 'items'   => [
                     [
-                        'label'         => 'Estación de Muestreo',
-                        'icon'          => 'fa-solid fa-desktop',
-                        'route'         => 'admin.captura.index',
-                        'active_routes' => ['admin.captura.*'],
-                    ],
-                    [
-                        'label'         => 'Gestión de Muestreo',
+                        'label'         => 'Gestión muestreo',
                         'icon'          => 'fa-solid fa-vial-circle-check',
                         'route'         => 'admin.muestreo.index',
                         'active_routes' => ['admin.muestreo.*'],
+                    ],
+                    [
+                        'label'         => 'Trabajar muestreo',
+                        'icon'          => 'fa-solid fa-check-to-slot',
+                        'route'         => 'validador.muestreo.index',
+                        'active_routes' => ['validador.muestreo.*'],
+                    ],
+                ],
+            ],
+        ];
+    } elseif ($esCalidad) {
+        $menuSections = [
+            [
+                'section' => 'Muestreo',
+                'items'   => [
+                    [
+                        'label'         => 'Gestión muestreo',
+                        'icon'          => 'fa-solid fa-vial-circle-check',
+                        'route'         => 'admin.muestreo.index',
+                        'active_routes' => ['admin.muestreo.*'],
+                    ],
+                    [
+                        'label'         => 'Trabajar muestreo',
+                        'icon'          => 'fa-solid fa-check-to-slot',
+                        'route'         => 'validador.muestreo.index',
+                        'active_routes' => ['validador.muestreo.*'],
                     ],
                     [
                         'label'         => 'Rotaciones de Páginas',

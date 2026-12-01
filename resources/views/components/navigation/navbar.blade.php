@@ -35,6 +35,17 @@
 
     <div class="d-flex align-items-center" style="gap: 12px;">
 
+        <!-- Botón Conexión Directa VPN (compartido por IndexedDB con Estación de Captura y Validador Muestreo) -->
+        <button type="button"
+                id="btnNavbarVpnDirecto"
+                class="btn btn-sm btn-outline-primary d-flex align-items-center font-weight-bold px-2.5 py-1.5"
+                style="gap: 6px; border-radius: 8px;"
+                title="Conectar carpeta compartida por VPN para visualizar PDFs directamente">
+            <i class="fa-solid fa-network-wired"></i>
+            <span id="lblNavbarVpnDirecto" class="d-none d-md-inline">VPN Directo</span>
+        </button>
+        <input type="file" id="inputNavbarVpnFallback" webkitdirectory directory multiple class="d-none">
+
         <!-- Botón de Notificaciones con lista desplegable -->
         <div class="dropdown">
             <button type="button"
@@ -151,6 +162,276 @@
 </header>
 
 <script>
+    (function () {
+        const VPN_IDB_NAME = 'captura_irec_vpn_db';
+        const VPN_IDB_STORE = 'handles';
+        const VPN_IDB_KEY = 'vpn_dir_handle';
+
+        let vpnDirHandle = null;
+        let vpnHandlePendiente = null;
+        let vpnArchivosMapa = null;
+
+        function abrirVpnIdb() {
+            return new Promise((resolve) => {
+                if (typeof indexedDB === 'undefined') return resolve(null);
+                const req = indexedDB.open(VPN_IDB_NAME, 1);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains(VPN_IDB_STORE)) {
+                        db.createObjectStore(VPN_IDB_STORE);
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+            });
+        }
+
+        async function guardarHandle(handle) {
+            try {
+                const db = await abrirVpnIdb();
+                if (!db) return;
+                await new Promise((resolve) => {
+                    const tx = db.transaction(VPN_IDB_STORE, 'readwrite');
+                    tx.objectStore(VPN_IDB_STORE).put(handle, VPN_IDB_KEY);
+                    tx.oncomplete = resolve;
+                    tx.onerror = resolve;
+                });
+                db.close();
+            } catch (_) {}
+        }
+
+        async function leerHandle() {
+            try {
+                const db = await abrirVpnIdb();
+                if (!db) return null;
+                const handle = await new Promise((resolve) => {
+                    const tx = db.transaction(VPN_IDB_STORE, 'readonly');
+                    const req = tx.objectStore(VPN_IDB_STORE).get(VPN_IDB_KEY);
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => resolve(null);
+                });
+                db.close();
+                return handle;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        async function eliminarHandle() {
+            try {
+                const db = await abrirVpnIdb();
+                if (!db) return;
+                await new Promise((resolve) => {
+                    const tx = db.transaction(VPN_IDB_STORE, 'readwrite');
+                    tx.objectStore(VPN_IDB_STORE).delete(VPN_IDB_KEY);
+                    tx.oncomplete = resolve;
+                    tx.onerror = resolve;
+                });
+                db.close();
+            } catch (_) {}
+        }
+
+        function actualizarUiNavbarVpn() {
+            const btn = document.getElementById('btnNavbarVpnDirecto');
+            const lbl = document.getElementById('lblNavbarVpnDirecto');
+            if (!btn || !lbl) return;
+            const conectado = !!(vpnDirHandle || (vpnArchivosMapa && vpnArchivosMapa.size > 0));
+            if (conectado) {
+                btn.className = 'btn btn-sm btn-success d-flex align-items-center font-weight-bold px-2.5 py-1.5';
+                lbl.textContent = 'VPN Directo ✓';
+            } else if (vpnHandlePendiente) {
+                btn.className = 'btn btn-sm btn-warning d-flex align-items-center font-weight-bold px-2.5 py-1.5';
+                lbl.textContent = 'Reconectar VPN';
+            } else {
+                btn.className = 'btn btn-sm btn-outline-primary d-flex align-items-center font-weight-bold px-2.5 py-1.5';
+                lbl.textContent = 'VPN Directo';
+            }
+        }
+
+        function notificarCambioVpn() {
+            actualizarUiNavbarVpn();
+            window.dispatchEvent(new CustomEvent('vpn-directo-cambiado', {
+                detail: { conectado: !!(vpnDirHandle || (vpnArchivosMapa && vpnArchivosMapa.size > 0)) }
+            }));
+        }
+
+        async function obtenerSubdir(dirHandle, nombre) {
+            try {
+                return await dirHandle.getDirectoryHandle(nombre);
+            } catch (_) {
+                const target = nombre.toLowerCase();
+                for await (const [k, h] of dirHandle.entries()) {
+                    if (h.kind === 'directory' && k.toLowerCase() === target) return h;
+                }
+                return null;
+            }
+        }
+
+        async function obtenerArchivo(dirHandle, nombre) {
+            try {
+                const fh = await dirHandle.getFileHandle(nombre);
+                return await fh.getFile();
+            } catch (_) {
+                const target = nombre.toLowerCase();
+                for await (const [k, h] of dirHandle.entries()) {
+                    if (h.kind === 'file' && k.toLowerCase() === target) return await h.getFile();
+                }
+                return null;
+            }
+        }
+
+        async function recorrerRuta(dirHandle, segs) {
+            let actual = dirHandle;
+            for (let i = 0; i < segs.length - 1; i++) {
+                actual = await obtenerSubdir(actual, segs[i]);
+                if (!actual) return null;
+            }
+            const file = await obtenerArchivo(actual, segs[segs.length - 1]);
+            if (!file || file.size <= 100) return null;
+            return new Blob([await file.arrayBuffer()], { type: 'application/pdf' });
+        }
+
+        async function leerPdf(rutaOrigen) {
+            if (!rutaOrigen) return null;
+            const norm = String(rutaOrigen).replace(/\\/g, '/').replace(/^\/+/, '');
+            const partes = norm.split('/').filter(Boolean);
+            if (partes.length < 1) return null;
+
+            if (vpnDirHandle) {
+                const nombreRaiz = (vpnDirHandle.name || '').toLowerCase();
+                const intentos = [];
+                if (nombreRaiz !== '') {
+                    const idxMatch = partes.findIndex(p => p.toLowerCase() === nombreRaiz);
+                    if (idxMatch !== -1 && idxMatch < partes.length - 1) {
+                        intentos.push(partes.slice(idxMatch + 1));
+                    }
+                }
+                if (/^\d{1,3}(\.\d{1,3}){3}$/.test(partes[0]) && partes.length > 2) {
+                    intentos.push(partes.slice(2));
+                }
+                if (partes.length > 3) {
+                    intentos.push(partes.slice(3));
+                }
+                if (partes.length >= 2) {
+                    intentos.push(partes.slice(-2));
+                }
+                intentos.push([partes[partes.length - 1]]);
+
+                for (const segs of intentos) {
+                    const blob = await recorrerRuta(vpnDirHandle, segs);
+                    if (blob && blob.size > 100) return blob;
+                }
+            }
+
+            if (vpnArchivosMapa && vpnArchivosMapa.size > 0) {
+                const nomArchivo = partes[partes.length - 1].toLowerCase();
+                const carpetaPadre = partes.length >= 2 ? partes[partes.length - 2].toLowerCase() : '';
+                const f = (carpetaPadre && vpnArchivosMapa.get(`${carpetaPadre}/${nomArchivo}`)) || vpnArchivosMapa.get(nomArchivo) || null;
+                if (f && f.size > 100) {
+                    return new Blob([await f.arrayBuffer()], { type: 'application/pdf' });
+                }
+            }
+            return null;
+        }
+
+        async function restaurar() {
+            if (vpnDirHandle) return true;
+            const saved = await leerHandle();
+            if (!saved || typeof saved.queryPermission !== 'function') {
+                actualizarUiNavbarVpn();
+                return false;
+            }
+            try {
+                const perm = await saved.queryPermission({ mode: 'read' });
+                if (perm === 'granted') {
+                    vpnDirHandle = saved;
+                    vpnHandlePendiente = null;
+                    notificarCambioVpn();
+                    return true;
+                } else if (perm === 'prompt') {
+                    vpnHandlePendiente = saved;
+                    actualizarUiNavbarVpn();
+                }
+            } catch (_) {}
+            return false;
+        }
+
+        async function conectarODesconectar(forzarConectar = false) {
+            if (!forzarConectar && (vpnDirHandle || (vpnArchivosMapa && vpnArchivosMapa.size > 0))) {
+                vpnDirHandle = null;
+                vpnHandlePendiente = null;
+                vpnArchivosMapa = null;
+                await eliminarHandle();
+                notificarCambioVpn();
+                return false;
+            }
+
+            if (vpnHandlePendiente && typeof vpnHandlePendiente.requestPermission === 'function') {
+                try {
+                    const perm = await vpnHandlePendiente.requestPermission({ mode: 'read' });
+                    if (perm === 'granted') {
+                        vpnDirHandle = vpnHandlePendiente;
+                        vpnHandlePendiente = null;
+                        notificarCambioVpn();
+                        return true;
+                    }
+                } catch (_) {}
+            }
+
+            if (typeof window.showDirectoryPicker === 'function') {
+                try {
+                    const handle = await window.showDirectoryPicker({ mode: 'read' });
+                    vpnDirHandle = handle;
+                    vpnHandlePendiente = null;
+                    vpnArchivosMapa = null;
+                    await guardarHandle(handle);
+                    notificarCambioVpn();
+                    return true;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return false;
+                }
+            }
+
+            const inputFallback = document.getElementById('inputNavbarVpnFallback');
+            if (inputFallback) {
+                inputFallback.click();
+            }
+            return false;
+        }
+
+        window.VpnDirectoGlobal = {
+            restaurar,
+            conectarODesconectar,
+            leerPdf,
+            estaConectado: () => !!(vpnDirHandle || (vpnArchivosMapa && vpnArchivosMapa.size > 0)),
+        };
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const btn = document.getElementById('btnNavbarVpnDirecto');
+            const inputFallback = document.getElementById('inputNavbarVpnFallback');
+
+            btn?.addEventListener('click', () => conectarODesconectar(false));
+            inputFallback?.addEventListener('change', () => {
+                const files = Array.from(inputFallback.files || []);
+                if (!files.length) return;
+                const mapa = new Map();
+                for (const f of files) {
+                    const rel = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/').toLowerCase();
+                    const p = rel.split('/').filter(Boolean);
+                    const nom = p[p.length - 1];
+                    if (p.length >= 2) mapa.set(`${p[p.length - 2]}/${nom}`, f);
+                    if (!mapa.has(nom)) mapa.set(nom, f);
+                }
+                vpnArchivosMapa = mapa;
+                vpnDirHandle = null;
+                notificarCambioVpn();
+                inputFallback.value = '';
+            });
+
+            restaurar();
+        });
+    })();
+
     document.addEventListener('DOMContentLoaded', function () {
         function agregarNotificacionNavbar(peticion) {
             const badge = document.getElementById('navbarAuthPendientesCount');
