@@ -82,6 +82,20 @@ class PdfCacheService
             }
         }
 
+        if ($indiceId > 0 && Schema::hasTable('auditoria_sellos')) {
+            $regAud = \Illuminate\Support\Facades\DB::table('auditoria_sellos')
+                ->where('indice_pdf_id', $indiceId)
+                ->latest('id')
+                ->first(['hash_nuevo', 'hash']);
+
+            if ($regAud) {
+                $h = $this->normalizarHash($regAud->hash_nuevo ?? $regAud->hash ?? null);
+                if ($h !== null) {
+                    return $h;
+                }
+            }
+        }
+
         return null;
     }
 

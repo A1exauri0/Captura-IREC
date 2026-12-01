@@ -359,12 +359,10 @@ class RotacionesCalidadController extends Controller
                 }
             }
 
-            // 3. Reemplazar en caché SSD local para todos los IDs del grupo
+            // 3. Reemplazar en caché SSD local para todos los IDs del grupo (rompiendo hard-link anterior e indexando nuevo hash)
             foreach ($indiceIdsGrupo as $idCache) {
                 if ($idCache > 0) {
-                    $rutaCacheItem = $cache->rutaArchivo($idCache);
-                    @copy($tempDest, $rutaCacheItem);
-                    @chmod($rutaCacheItem, 0664);
+                    $cache->reemplazarDesdeArchivo((int) $idCache, $tempDest, $hashNuevo);
                 }
             }
 
