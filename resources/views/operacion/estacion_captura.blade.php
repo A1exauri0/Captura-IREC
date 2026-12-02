@@ -2830,17 +2830,22 @@
                 return;
             }
 
-            // Al salir de la vista de captura (cerrar pestaña, cambiar de módulo o recargar), liberar de inmediato
-            // cualquier PDF en_captura del usuario sin necesidad de cerrar sesión.
+            // Al salir de la vista de captura (cerrar pestaña en primer o segundo plano, cambiar de módulo o recargar),
+            // liberar de inmediato cualquier PDF en_captura del usuario sin necesidad de cerrar sesión.
             if (window.MODO_OPERACION_CAPTURA !== 'muestreo') {
-                window.addEventListener('pagehide', () => {
+                let yaLiberoEnSalida = false;
+                const liberarAlSalir = () => {
+                    if (yaLiberoEnSalida) return;
+                    yaLiberoEnSalida = true;
                     try {
                         const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
                         const fd = new FormData();
                         fd.append('_token', csrf);
                         navigator.sendBeacon("{{ route('admin.captura.liberarLote') }}", fd);
                     } catch (_) {}
-                });
+                };
+                window.addEventListener('pagehide', liberarAlSalir);
+                window.addEventListener('beforeunload', liberarAlSalir);
             }
 
             // Iniciar búsqueda automática de PDF inmediatamente
