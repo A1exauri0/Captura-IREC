@@ -11,6 +11,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class MuestreoController extends Controller
 {
@@ -1090,5 +1092,167 @@ class MuestreoController extends Controller
             return true;
         }
         return false;
+    }
+
+    /**
+     * Descarga el reporte Excel de un lote de muestreo específico usando la plantilla oficial.
+     */
+    public function exportarExcelLote(int $id)
+    {
+        $control = ControlMuestreo::findOrFail($id);
+        $nombreHoja = $this->obtenerNombreHojaMuestreo($control);
+        return $this->generarRespuestaExcelMuestreos(collect([$control]), "Validacion_{$nombreHoja}.xlsx");
+    }
+
+    /**
+     * Descarga un solo archivo Excel con una hoja por cada lote de muestreo generado (VAL-M-001, VAL-V-001, ...).
+     */
+    public function exportarExcelTodos()
+    {
+        $controles = ControlMuestreo::orderBy('fecha_laboral', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        if ($controles->isEmpty()) {
+            return back()->with('error', 'No hay lotes de muestreo generados para exportar.');
+        }
+
+        $nombreArchivo = 'Validacion_Muestreos_Todos_' . date('Y-m-d') . '.xlsx';
+        return $this->generarRespuestaExcelMuestreos($controles, $nombreArchivo);
+    }
+
+    /**
+     * Convierte el folio IREC-M-001 / IREC-V-001 al nombre de hoja VAL-M-001 / VAL-V-001.
+     */
+    private function obtenerNombreHojaMuestreo(ControlMuestreo $control): string
+    {
+        $folio = $control->folio;
+        $hoja = preg_replace('/^IREC-/i', 'VAL-', $folio);
+        return substr(preg_replace('/[\\\\\\/\\?\\*\\[\\]:]/', '-', (string) $hoja), 0, 31);
+    }
+
+    /**
+     * Construye y descarga el archivo Excel clonando la plantilla storage/app/plantillas/excel_muestreo.xlsx.
+     */
+    private function generarRespuestaExcelMuestreos($controles, string $nombreArchivo)
+    {
+        $rutaPlantilla = storage_path('app/plantillas/excel_muestreo.xlsx');
+        if (!is_file($rutaPlantilla)) {
+            abort(500, 'No se encontró la plantilla excel_muestreo.xlsx en storage/app/plantillas/.');
+        }
+
+        $spreadsheet = IOFactory::load($rutaPlantilla);
+        $hojaPlantilla = $spreadsheet->getSheet(0);
+        $hojasUsadas = [];
+
+        foreach ($controles->values() as $idxLote => $control) {
+            if ($idxLote === 0) {
+                $sheet = $hojaPlantilla;
+            } else {
+                $sheet = clone $hojaPlantilla;
+                $spreadsheet->addSheet($sheet);
+            }
+
+            // Nombre de hoja único: VAL-M-001, VAL-V-001, ...
+            $tituloBase = $this->obtenerNombreHojaMuestreo($control);
+            $tituloFinal = $tituloBase;
+            $suf = 2;
+            while (isset($hojasUsadas[$tituloFinal])) {
+                $tituloFinal = substr($tituloBase, 0, 28) . '_' . $suf;
+                $suf++;
+            }
+            $hojasUsadas[$tituloFinal] = true;
+            $sheet->setTitle($tituloFinal);
+
+            $archivos = ArchivoMuestreo::with('revisorCalidad:id,name,user')
+                ->where('control_muestreo_id', $control->id)
+                ->orderBy('id', 'asc')
+                ->get();
+
+            $totalFilas = $archivos->count();
+            $filaInicio = 7;
+            $filasPlantilla = 18; // Filas 7..24 en la plantilla; fila 25 es TOTAL
+
+            if ($totalFilas > $filasPlantilla) {
+                $sheet->insertNewRowBefore(25, $totalFilas - $filasPlantilla);
+            } elseif ($totalFilas < $filasPlantilla) {
+                $filasConservar = max(1, $totalFilas);
+                $borrarDesde = $filaInicio + $filasConservar;
+                $cantidadBorrar = $filasPlantilla - $filasConservar;
+                if ($cantidadBorrar > 0) {
+                    $sheet->removeRow($borrarDesde, $cantidadBorrar);
+                }
+            }
+
+            $fechaValidacionFmt = \Carbon\Carbon::parse($control->fecha_laboral)->format('d/m/Y');
+            $ultimaFilaDatos = $filaInicio + max(1, $totalFilas) - 1;
+            $filaTotal = $ultimaFilaDatos + 1;
+
+            // Clonar estilo base de la fila 7 a todas las filas de datos
+            if ($ultimaFilaDatos > $filaInicio) {
+                foreach (['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'] as $col) {
+                    $sheet->duplicateStyle(
+                        $sheet->getStyle("{$col}{$filaInicio}"),
+                        "{$col}" . ($filaInicio + 1) . ":{$col}{$ultimaFilaDatos}"
+                    );
+                }
+            }
+
+            foreach ($archivos as $i => $a) {
+                $r = $filaInicio + $i;
+                $detalles = (string) ($a->detalles ?? '');
+                $completado = ($a->estado === 'completado');
+
+                // Mal indexado: ✅ (bien indexado) o ❌ (mal indexado)
+                if (!$completado) {
+                    $malIndexado = 'Pendiente';
+                } elseif (
+                    str_contains($detalles, 'Indexación: ❌')
+                    || $a->accion_muestreo === 'renombrado'
+                    || ($a->es_correcto === false && !str_contains($detalles, 'Indexación: ✅'))
+                ) {
+                    $malIndexado = '❌';
+                } else {
+                    $malIndexado = '✅';
+                }
+
+                // Imágenes observadas: marcar si tiene al menos un criterio de calidad observado/con error
+                if (!$completado) {
+                    $imgObservadas = 'Pendiente';
+                } elseif (preg_match('/Imágenes:\s*(❌|📝)\s*(.+)$/u', $detalles, $mImg)) {
+                    $imgObservadas = $mImg[1] . ' ' . trim($mImg[2]);
+                } elseif (str_contains($detalles, 'Imágenes: ❌') || str_contains($detalles, 'Imágenes: 📝')) {
+                    $imgObservadas = '❌';
+                } else {
+                    $imgObservadas = '✅';
+                }
+
+                $sheet->setCellValue("B{$r}", $i + 1);
+                $sheet->setCellValue("C{$r}", $a->revisorCalidad?->name ?? 'Sin asignar');
+                $sheet->setCellValue("D{$r}", $a->revisorCalidad?->user ?? '');
+                $sheet->setCellValue("E{$r}", $a->archivo_capturado ?: ($a->archivo_original ?: ''));
+                $sheet->setCellValue("F{$r}", (int) ($a->paginas ?: 1));
+                $sheet->setCellValue("G{$r}", $malIndexado);
+                $sheet->setCellValue("H{$r}", $imgObservadas);
+                $sheet->setCellValue("I{$r}", $control->turno);
+                $sheet->setCellValue("J{$r}", $fechaValidacionFmt);
+            }
+
+            // Actualizar fórmula de TOTAL en la fila final
+            $sheet->setCellValue("B{$filaTotal}", 'TOTAL');
+            $sheet->setCellValue("F{$filaTotal}", "=SUM(F{$filaInicio}:F{$ultimaFilaDatos})");
+            $sheet->setCellValue("G{$filaTotal}", "=COUNTIF(G{$filaInicio}:G{$ultimaFilaDatos},\"❌\")");
+            $sheet->setCellValue("H{$filaTotal}", "=COUNTIF(H{$filaInicio}:H{$ultimaFilaDatos},\"❌*\")+COUNTIF(H{$filaInicio}:H{$ultimaFilaDatos},\"📝*\")");
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        $writer = new Xlsx($spreadsheet);
+        return response()->streamDownload(function () use ($writer) {
+            $writer->save('php://output');
+        }, $nombreArchivo, [
+            'Content-Type'        => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control'       => 'max-age=0',
+        ]);
     }
 }

@@ -103,9 +103,15 @@
                 <i class="fa-solid fa-vial-circle-check text-emerald-600 mr-2"></i>
                 <span class="font-weight-bold">Muestreos Generados (En Proceso y Hechos)</span>
             </div>
-            <a href="{{ route('admin.captura.index', ['modo' => 'muestreo']) }}" class="btn btn-sm btn-outline-primary">
-                <i class="fa-solid fa-desktop mr-1"></i> Ir a Estación en Modo Muestreo
-            </a>
+            <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
+                @if($muestreosGenerados->isNotEmpty())
+                    <a href="{{ route('admin.muestreo.excel_todos') }}"
+                        class="btn btn-sm btn-success font-weight-bold shadow-sm">
+                        <i class="fa-solid fa-file-excel mr-1"></i> Descargar Excel General (Todos los lotes)
+                    </a>
+                @endif
+
+            </div>
         </div>
         <div class="table-responsive">
             <table class="table table-hover mb-0 text-sm align-middle">
@@ -166,7 +172,12 @@
                                 <span
                                     class="badge {{ $badgeEstado }} px-2 py-1 uppercase">{{ str_replace('_', ' ', $m->estado) }}</span>
                             </td>
-                            <td class="text-right px-3">
+                            <td class="text-right px-3 text-nowrap">
+                                <a href="{{ route('admin.muestreo.excel', $m->id) }}"
+                                    class="btn btn-xs btn-outline-success font-weight-bold mr-1"
+                                    title="Descargar Excel del lote {{ $m->folio }}">
+                                    <i class="fa-solid fa-file-excel"></i> Excel
+                                </a>
                                 <button type="button" class="btn btn-xs btn-outline-info btn-ver-detalle-muestreo"
                                     data-url="{{ route('admin.muestreo.detalle', $m->id) }}">
                                     <i class="fa-solid fa-eye"></i> Detalle
@@ -204,7 +215,8 @@
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
-                <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap align-items-center justify-content-between" style="gap: 8px;">
+                <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap align-items-center justify-content-between"
+                    style="gap: 8px;">
                     <div class="d-flex flex-wrap align-items-center" style="gap: 6px;">
                         <select id="filtroAccionDetalleMuestreo" class="form-control form-control-sm" style="width: auto;">
                             <option value="">Todas las acciones</option>
@@ -213,8 +225,8 @@
                             <option value="validado">Solo Validados</option>
                             <option value="pendiente">Pendientes</option>
                         </select>
-                        <input type="text" id="buscarDetalleMuestreo" class="form-control form-control-sm" style="min-width: 240px;"
-                            placeholder="Buscar archivo, ruta o persona...">
+                        <input type="text" id="buscarDetalleMuestreo" class="form-control form-control-sm"
+                            style="min-width: 240px;" placeholder="Buscar archivo, ruta o persona...">
                     </div>
                     <span class="text-xs text-muted" id="lblConteoDetalleMuestreo"></span>
                 </div>
@@ -319,22 +331,22 @@
                     const urlPdf = a.url_pdf || '';
                     const pdfCelda = urlPdf
                         ? `<a href="${escaparHtml(urlPdf)}" target="_blank" rel="noopener"
-                               class="btn btn-xs btn-outline-danger text-nowrap"
-                               title="Abrir PDF en otra pestaña">
-                               <i class="fa-solid fa-file-pdf mr-1"></i>Ver PDF
-                           </a>`
+                                       class="btn btn-xs btn-outline-danger text-nowrap"
+                                       title="Abrir PDF en otra pestaña">
+                                       <i class="fa-solid fa-file-pdf mr-1"></i>Ver PDF
+                                   </a>`
                         : '<span class="text-muted">—</span>';
 
                     return `<tr>
-                            <td class="px-3">${i + 1}</td>
-                            <td class="font-mono font-weight-bold">${escaparHtml(a.archivo_capturado || '-')}</td>
-                            <td class="text-center">${pdfCelda}</td>
-                            <td class="${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${detalleTxt}</td>
-                            <td>${badgeAcc}</td>
-                            <td>${escaparHtml(a.capturista ? a.capturista.name : '-')}</td>
-                            <td>${escaparHtml(a.revisor_calidad ? a.revisor_calidad.name : 'Libre')}</td>
-                            <td>${escaparHtml(a.estado)}</td>
-                        </tr>`;
+                                    <td class="px-3">${i + 1}</td>
+                                    <td class="font-mono font-weight-bold">${escaparHtml(a.archivo_capturado || '-')}</td>
+                                    <td class="text-center">${pdfCelda}</td>
+                                    <td class="${a.es_correcto === false ? 'text-danger font-weight-bold' : ''}">${detalleTxt}</td>
+                                    <td>${badgeAcc}</td>
+                                    <td>${escaparHtml(a.capturista ? a.capturista.name : '-')}</td>
+                                    <td>${escaparHtml(a.revisor_calidad ? a.revisor_calidad.name : 'Libre')}</td>
+                                    <td>${escaparHtml(a.estado)}</td>
+                                </tr>`;
                 }).join('');
             }
 

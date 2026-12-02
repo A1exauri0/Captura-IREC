@@ -245,6 +245,8 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
         Route::name('admin.muestreo.')->prefix('muestreo')->group(function () {
             Route::get('/', [MuestreoController::class, 'index'])->name('index');
             Route::post('/generar', [MuestreoController::class, 'generar'])->name('generar');
+            Route::get('/excel-todos', [MuestreoController::class, 'exportarExcelTodos'])->name('excel_todos');
+            Route::get('/{id}/excel', [MuestreoController::class, 'exportarExcelLote'])->name('excel');
             Route::get('/{id}/detalle', [MuestreoController::class, 'detalle'])->name('detalle');
             Route::get('/archivo/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
             Route::delete('/{id}', [MuestreoController::class, 'destroy'])->name('destroy');
