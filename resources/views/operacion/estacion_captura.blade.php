@@ -227,11 +227,11 @@
                 </div>
             </div>
 
-            <!-- FILA 2: Barra de Sellos del PDF actual (visible cuando hay 2 copias con el mismo hash; Agregar Sello bloqueado por el momento) -->
+            <!-- FILA 2: Barra de Sellos del PDF actual (Agregar Sello visible pero bloqueado temporalmente + badges de mismo hash) -->
             @if(($modoOperacion ?? 'captura') !== 'muestreo')
-                <div id="barraGrupoHash" class="hidden flex items-start gap-2 px-3 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900/70 border border-gray-300 dark:border-gray-700 text-xs">
+                <div id="barraGrupoHash" class="flex items-start gap-2 px-3 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900/70 border border-gray-300 dark:border-gray-700 text-xs">
                     <button id="btnAgregarSello" type="button" disabled
-                        class="hidden px-2.5 py-1 text-xs font-bold bg-teal-600 text-white rounded-md shadow-sm flex items-center gap-1 shrink-0 self-start opacity-50 cursor-not-allowed"
+                        class="px-2.5 py-1 text-xs font-bold bg-gray-400 dark:bg-gray-700 text-gray-100 dark:text-gray-400 rounded-md border border-gray-400/70 dark:border-gray-600 shadow-sm flex items-center gap-1 shrink-0 self-start opacity-70 cursor-not-allowed select-none"
                         title="Agregar Sello deshabilitado temporalmente">
                         <i class="fa-solid fa-plus-circle"></i> Agregar Sello
                     </button>

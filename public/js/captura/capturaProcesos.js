@@ -333,11 +333,11 @@ const CapturaProcesos = (() => {
         const cont = document.getElementById("contenedorBotonesHash");
         if (!barra || !cont) return;
 
-        // Mantener #barraGrupoHash visible solo si hay >1 PDF del mismo hash o si #btnAgregarSello está habilitado/visible
+        // Mantener #barraGrupoHash siempre visible cuando existe #btnAgregarSello (incluso bloqueado/grisáceo)
         const btnAgrEl = document.getElementById("btnAgregarSello");
-        const tieneBtnAgregarSello = !!(btnAgrEl && !btnAgrEl.disabled && !btnAgrEl.classList.contains("hidden"));
+        const tieneBtnAgregarSello = !!(btnAgrEl && !btnAgrEl.classList.contains("hidden"));
 
-        if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || (ctx.listaPdfs.length === 1 && !tieneBtnAgregarSello)) {
+        if (!ctx.listaPdfs || ctx.listaPdfs.length === 0) {
             if (!tieneBtnAgregarSello) {
                 barra.classList.add("hidden");
             } else {
