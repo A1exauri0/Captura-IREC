@@ -9,10 +9,11 @@ use Illuminate\Support\Facades\Schema;
 class PrepararIndiceLocalCommand extends Command
 {
     protected $signature = 'indice:preparar
-                            {--solo-estado : Solo sincroniza trabajado, asignado_a y hashes rotados (ideal para la pausa corta)}
+                            {--solo-estado : Solo sincroniza trabajado, asignado_a, cacheado y hashes rotados (ideal para la pausa corta)}
+                            {--sincronizar-cache : Solo enlaza los PDFs ya descargados en la carpeta de caché SSD con la columna cacheado=1}
                             {--purgar-completadas : Respalda sesiones completadas en archivos_sesiones_historico y las borra de archivos_sesiones}';
 
-    protected $description = 'Sincroniza trabajado/asignado_a/hashes en indice_archivos_pdfs local y opcionalmente purga sesiones completadas';
+    protected $description = 'Sincroniza trabajado/asignado_a/cacheado/hashes en indice_archivos_pdfs local y opcionalmente purga sesiones completadas';
 
     public function handle(): int
     {
@@ -22,6 +23,15 @@ class PrepararIndiceLocalCommand extends Command
         }
 
         $inicio = microtime(true);
+
+        // Modo rápido exclusivo: solo enlazar PDFs cacheados en disco SSD con indice_archivos_pdfs.cacheado
+        if ($this->option('sincronizar-cache')) {
+            $syncCache = app(\App\Services\PdfCacheService::class)->sincronizarCacheadosEnBd();
+            $seg = round(microtime(true) - $inicio, 2);
+            $this->info("Caché SSD sincronizado en {$seg}s: {$syncCache['en_disco']} PDF(s) encontrados en disco, {$syncCache['marcados']} marcados nuevos con cacheado=1.");
+            return self::SUCCESS;
+        }
+
         $this->info('Sincronizando estado en indice_archivos_pdfs...');
 
         // 1. Marcar trabajados por indice_pdf_id en auditoria_sellos (sin contar rotar_pagina)
@@ -106,6 +116,12 @@ class PrepararIndiceLocalCommand extends Command
                 WHERE COALESCE(i.hash, '') <> r.ultimo_hash
             ");
             $this->line("  - Hashes actualizados desde solicitudes_rotacion: {$u5}");
+        }
+
+        // 5.5. Enlazar PDFs físicos ya descargados en la carpeta de caché SSD con cacheado = 1
+        if (Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
+            $syncCache = app(\App\Services\PdfCacheService::class)->sincronizarCacheadosEnBd();
+            $this->line("  - Caché SSD enlazado: {$syncCache['en_disco']} PDF(s) en disco ({$syncCache['marcados']} marcados nuevos con cacheado=1)");
         }
 
         // 6. Purga opcional de sesiones completadas (con respaldo previo en archivos_sesiones_historico)

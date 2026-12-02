@@ -575,6 +575,7 @@ class PdfCacheService
 
             // Registrar en by_hash/{sha256}.pdf y propagar hard-links a hermanos en sesión con el mismo hash
             $this->registrarPorHash($indiceId, $finalPath, $hashEsperado);
+            $this->marcarEstadoCacheado($indiceId, true);
 
             $this->liberarSlotDescarga($slotFp);
             $slotFp = null;
@@ -616,9 +617,80 @@ class PdfCacheService
         $existed = is_file($this->rutaArchivo($indiceId));
         @unlink($this->rutaArchivo($indiceId));
         @unlink($this->directorio() . DIRECTORY_SEPARATOR . $indiceId . '.lock');
+        $this->marcarEstadoCacheado($indiceId, false);
         if ($existed) {
             $this->emitirEventoCache('eliminado', ['id' => $indiceId]);
         }
+    }
+
+    /**
+     * Marca en indice_archivos_pdfs.cacheado (1 o 0) si la columna existe.
+     */
+    public function marcarEstadoCacheado(array|int $ids, bool $cacheado): void
+    {
+        $lista = array_values(array_filter(array_map('intval', is_array($ids) ? $ids : [$ids])));
+        if (empty($lista)) {
+            return;
+        }
+        try {
+            if (Schema::hasTable('indice_archivos_pdfs') && Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
+                \App\Models\IndiceArchivoPdf::whereIn('id', $lista)->update(['cacheado' => $cacheado ? 1 : 0]);
+            }
+        } catch (\Throwable $e) {
+            // No interrumpir flujo de caché si la tabla aún no fue migrada
+        }
+    }
+
+    /**
+     * Escanea la carpeta física del caché SSD (*.pdf válidos > 100 bytes) y sincroniza
+     * la columna indice_archivos_pdfs.cacheado (1 para los que están en disco, 0 para los demás).
+     *
+     * @return array{en_disco:int,marcados:int}
+     */
+    public function sincronizarCacheadosEnBd(): array
+    {
+        if (!Schema::hasTable('indice_archivos_pdfs') || !Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
+            return ['en_disco' => 0, 'marcados' => 0];
+        }
+
+        $dir = $this->directorio();
+        $idsEnDisco = [];
+
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            $id = (int) basename($file, '.pdf');
+            if ($id > 0 && (int) @filesize($file) > 100) {
+                $idsEnDisco[$id] = true;
+            }
+        }
+
+        $listaIds = array_keys($idsEnDisco);
+
+        // Reiniciar los que estaban marcados en 1 y ya no existen en disco
+        if (empty($listaIds)) {
+            \App\Models\IndiceArchivoPdf::where('cacheado', 1)->update(['cacheado' => 0]);
+            return ['en_disco' => 0, 'marcados' => 0];
+        }
+
+        $marcadosPrevios = \App\Models\IndiceArchivoPdf::where('cacheado', 1)->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $quitar = array_values(array_diff($marcadosPrevios, $listaIds));
+        foreach (array_chunk($quitar, 500) as $chunkQuitar) {
+            \App\Models\IndiceArchivoPdf::whereIn('id', $chunkQuitar)->update(['cacheado' => 0]);
+        }
+
+        $marcados = 0;
+        foreach (array_chunk($listaIds, 500) as $chunkPoner) {
+            $marcados += \App\Models\IndiceArchivoPdf::whereIn('id', $chunkPoner)
+                ->where('cacheado', 0)
+                ->update(['cacheado' => 1]);
+        }
+
+        return [
+            'en_disco' => count($listaIds),
+            'marcados' => $marcados,
+        ];
     }
 
     /**
@@ -718,12 +790,13 @@ class PdfCacheService
                 if (@unlink($file)) {
                     $deleted++;
                     $freedBytes += $size;
+                    $this->marcarEstadoCacheado($id, false);
                     continue;
                 }
             }
 
             $totalBytes += $size;
-            $archivos[] = ['path' => $file, 'size' => $size, 'mtime' => $mtime];
+            $archivos[] = ['id' => $id, 'path' => $file, 'size' => $size, 'mtime' => $mtime];
         }
 
         // 2. Si supera el límite máximo, purgar los más antiguos (LRU) hasta bajar al 85%
@@ -739,6 +812,7 @@ class PdfCacheService
                     $deleted++;
                     $freedBytes += $item['size'];
                     $totalBytes -= $item['size'];
+                    $this->marcarEstadoCacheado((int) $item['id'], false);
                 }
             }
         }
@@ -1302,6 +1376,7 @@ class PdfCacheService
             if (@unlink($file)) {
                 $deleted++;
                 $freedBytes += $size;
+                $this->marcarEstadoCacheado($id, false);
             }
         }
 

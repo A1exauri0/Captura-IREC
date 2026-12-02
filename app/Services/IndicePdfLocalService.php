@@ -89,13 +89,17 @@ class IndicePdfLocalService
      * idx_cola_delegacion / idx_cola_general en orden exacto (anio_nombre DESC, id ASC) sin filesort,
      * coincidiendo 1 a 1 con el orden de los archivos ya cacheados en el SSD.
      */
-    public function consultaCola(string $tipo, array $fase, int $sinDatos = 0, array $excluirIds = [], ?int $anioFijo = null)
+    public function consultaCola(string $tipo, array $fase, int $sinDatos = 0, array $excluirIds = [], ?int $anioFijo = null, ?bool $soloCacheados = null)
     {
         $query = IndiceArchivoPdf::query()
             ->where('trabajado', 0)
             ->whereNull('asignado_a')
             ->where('tipo', $tipo)
             ->where('sin_datos_nombre', $sinDatos);
+
+        if ($soloCacheados === true) {
+            $query->where('cacheado', 1);
+        }
 
         if (!empty($fase['clave_delegacion'])) {
             $query->where('clave_delegacion', $fase['clave_delegacion']);
@@ -117,13 +121,17 @@ class IndicePdfLocalService
     /**
      * Obtiene en O(1) ("Select tables optimized away") el año máximo pendiente para una fase y sin_datos_nombre.
      */
-    private function obtenerAnioMaximoPendiente(string $tipo, array $fase, int $sinDatos, ?int $menorQueAnio = null): ?int
+    private function obtenerAnioMaximoPendiente(string $tipo, array $fase, int $sinDatos, ?int $menorQueAnio = null, ?bool $soloCacheados = null): ?int
     {
         $q = IndiceArchivoPdf::query()
             ->where('trabajado', 0)
             ->whereNull('asignado_a')
             ->where('tipo', $tipo)
             ->where('sin_datos_nombre', $sinDatos);
+
+        if ($soloCacheados === true) {
+            $q->where('cacheado', 1);
+        }
 
         if (!empty($fase['clave_delegacion'])) {
             $q->where('clave_delegacion', $fase['clave_delegacion']);
@@ -155,11 +163,16 @@ class IndicePdfLocalService
         $fases = $this->construirFases($delFiltro, false);
         $autoInconsistencias = 0;
 
+        $tieneColCacheado = Schema::hasColumn('indice_archivos_pdfs', 'cacheado');
+        // Priorizar siempre primero los PDFs que ya están cacheados en SSD (apertura instantánea) dentro de cada fase
+        $pasadasCache = $tieneColCacheado ? [true, false] : [false];
+
         foreach ($fases as $fase) {
             $claveReq = $fase['clave_requerida'] ?? null;
 
+            foreach ($pasadasCache as $soloCacheados) {
             foreach ([0, 1] as $sinDatos) {
-                $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos);
+                $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, null, $soloCacheados ?: null);
 
                 while ($anioActual !== null) {
                     $intentos = 0;
@@ -170,8 +183,8 @@ class IndicePdfLocalService
                         $intentos++;
 
                         try {
-                            $resultado = DB::transaction(function () use ($userId, $tipo, $fase, $sinDatos, $anioActual, &$excluirIds, $claveReq) {
-                                $candidato = $this->consultaCola($tipo, $fase, $sinDatos, $excluirIds, $anioActual)
+                            $resultado = DB::transaction(function () use ($userId, $tipo, $fase, $sinDatos, $anioActual, $soloCacheados, &$excluirIds, $claveReq) {
+                                $candidato = $this->consultaCola($tipo, $fase, $sinDatos, $excluirIds, $anioActual, $soloCacheados ?: null)
                                     ->lock('FOR UPDATE SKIP LOCKED')
                                     ->first();
 
@@ -283,9 +296,10 @@ class IndicePdfLocalService
                     }
 
                     if ($agotadoAnio || $intentos >= $maxIntentos) {
-                        $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, $anioActual);
+                        $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, $anioActual, $soloCacheados ?: null);
                     }
                 }
+            }
             }
         }
 

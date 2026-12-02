@@ -10,9 +10,10 @@ Documento de referencia arquitectónica, visual y operativa para mantener consis
 - **Dominio de producción**: `https://www.digitalizacionchiapas.online`
 - **Repositorio Git**: `https://github.com/A1exauri0/Captura-IREC.git` (rama `main`).
 - **Sistema hermano / Puente**: **Stellum 3.0** (`https://app.astronmx.cloud/`).
-  - Stellum es la **Fuente Única de Verdad (Single Source of Truth)** para:
-    1. La tabla `indice_archivos_pdfs` (millones de PDFs) y ejecución física de renombres aprobados.
+  - Stellum atiende:
+    1. La descarga binaria (streaming/HTTP 206) de archivos PDF cuando no se accede por VPN directa, así como la ejecución física de renombres aprobados y rotaciones por hash.
     2. El inventario de equipos entregados (`laptops` y `computadoras` donde `entregada = 'entregada'`).
+  - Los **metadatos de `indice_archivos_pdfs` (`clasificacion = 'entregable'`)** fueron migrados localmente a `captura_irec` (activados mediante `INDICE_LOCAL_ACTIVO=true` en `.env`) para eliminar la latencia HTTP al buscar/asignar PDFs (ver Sección 7).
   - La comunicación segura se realiza a través de `App\Services\StellumBridgeService` usando `config('services.stellum_bridge.url')` y `config('services.stellum_bridge.token')` (respaldados en `.env` por `STELLUM_BRIDGE_URL` y `STELLUM_BRIDGE_TOKEN`).
 
 ---
@@ -97,7 +98,7 @@ No repetir nombres de vistas del proyecto antiguo; mantener esta separación por
    - Sin botón de *Mover*, sin botón de *Pantalla*, sin botón de *Configuración* y sin exponer rutas físicas de red al capturista.
    - La regla se selecciona automáticamente según `asignaciones_captura_usuario` (actualmente fija en Regla 2 Sellos).
 3. **Detección de Colisiones (`revisar = 1`)**:
-   - En cada acción se consulta `indice_archivos_pdfs` en Stellum (`verificar-existencia`). Si el nombre ya existe en entregables, se registra en `detalles` y se marca `revisar = 1` para resolverlo en `/admin/colisiones`.
+   - En cada acción se consulta `indice_archivos_pdfs` local (`IndicePdfLocalService::existeNombre()`, o Stellum si `INDICE_LOCAL_ACTIVO=false`). Si el nombre ya existe en entregables, se registra en `detalles` y se marca `revisar = 1` para resolverlo en `/admin/colisiones`.
 4. **Catálogo de Inconsistencias (`R01–R09`)**:
    - Administrable desde `/admin/catalogo-inconsistencias` (`CatalogoInconsistencia`).
    - Al reportar una inconsistencia, se notifica en vivo a la campana del navbar (`InconsistenciaReportadaEvent`) y se gestiona en `/admin/inconsistencias`.
@@ -106,7 +107,7 @@ No repetir nombres de vistas del proyecto antiguo; mantener esta separación por
    - Se crea un registro en `ordenes_aplicacion_stellum` y `EnviarOrdenStellumJob` despacha los cambios en bloques de 500 (`chunkById(500)`) hacia `POST /api/captura-bridge/aplicar-cambios/lote` en Stellum, donde `AplicarCambiosPdfJob` los procesa en cola de forma asíncrona.
 6. **Manejo de Sesiones**:
    - **Autenticación**: Laravel Auth (`SESSION_DRIVER=file`, `120 min`).
-   - **Sesiones de Lotes**: Tabla unificada `lotes_captura` (`LoteCaptura`). Bloquea un lote (`en_proceso`) al capturista, lo reanuda automáticamente si recarga, y lo muestra en tiempo real en `/admin/sellos/sesiones-activas`.
+   - **Sesiones de Captura**: Tabla `archivos_sesiones` (`ArchivoSesion`). Con `INDICE_LOCAL_ACTIVO=true` mantiene únicamente las sesiones activas (`en_captura` / `pospuesto`); al guardar cualquier acción final sobre un PDF se marca `indice_archivos_pdfs.trabajado = 1` y se **elimina** la fila de `archivos_sesiones`. Al saltar, cerrar sesión o expirar, se libera `asignado_a = NULL`. Las sesiones `completado` históricas pueden respaldarse en `archivos_sesiones_historico`.
 7. **Equipos Entregados y Asignación de PC**:
    - `/admin/equipos` consulta `GET /api/captura-bridge/equipos/entregados` en Stellum, lista solo PCs/Laptops marcadas como `entregada` y permite asignarlas a usuarios (guardando en `users.equipo_*` y sincronizando `prestado_a` en Stellum).
 8. **Turnos Adaptativos y Sin Bono**:
@@ -118,7 +119,55 @@ No repetir nombres de vistas del proyecto antiguo; mantener esta separación por
 
 ---
 
-## 7. Comandos Esenciales para Desarrollo y Despliegue
+## 7. Índice Local de PDFs (`indice_archivos_pdfs`) y Caché SSD
+
+Para eliminar las peticiones HTTP secuenciales a Stellum al asignar PDFs (bajando de 10–20s a **< 50 ms**), los **1,120,130** registros con `clasificacion = 'entregable'` de `stellumbd.indice_archivos_pdfs` se migraron en una carga única a la BD local `captura_irec`, conservando exactamente los mismos `id` de Stellum (compatibilidad total con `auditoria_sellos.indice_pdf_id`, `archivos_sesiones.indice_pdf_id`, `archivos_muestreos.indice_pdf_id`, `solicitudes_rotacion.indice_pdf_id` y la caché SSD `{id}.pdf`).
+
+### Esquema, columnas de control e índices
+Migraciones: `2026_12_02_130000_create_indice_archivos_pdfs_table.php`, `2026_12_02_130100_create_archivos_sesiones_historico_table.php` y `2026_12_02_140000_add_cacheado_to_indice_archivos_pdfs_table.php`. Modelo: `App\Models\IndiceArchivoPdf`.
+
+- **Control de estado**:
+  - `trabajado` (`TINYINT(1)`), `trabajado_en`, `trabajado_por`: `1` cuando el PDF ya fue validado, renombrado, marcado como inconsistencia (incluyendo auto-inconsistencia `"N-"`), eliminado o movido a libros.
+  - `cacheado` (`TINYINT(1)`): `1` si el binario `{id}.pdf` existe actualmente en el directorio de caché SSD (`PDF_CACHE_DIR`), `0` en caso contrario.
+  - `asignado_a`, `asignado_en`: `user_id` que tiene reservado el PDF en este momento (evita colisiones entre capturistas).
+- **Columnas generadas (`STORED`) para ordenar directo en MySQL sin PHP**:
+  - `clave_delegacion` (`CHAR(2)`): prefijo numérico del nombre (ej. `'01'` para Tuxtla Gutiérrez).
+  - `sin_datos_nombre` (`TINYINT(1)`): `1` para nombres sin datos (`01_00_00_00_00_00_...`), `0` para nombres con datos.
+  - `anio_nombre` (`SMALLINT UNSIGNED`): año extraído del nombre (`1800–2030`, `0` si no aplica).
+- **Índices clave**:
+  - `idx_cola_delegacion (trabajado, asignado_a, tipo, clave_delegacion, sin_datos_nombre, anio_nombre, id)`
+  - `idx_cola_general (trabajado, asignado_a, tipo, sin_datos_nombre, anio_nombre, id)`
+  - `idx_cacheado_cola (cacheado, trabajado, asignado_a, tipo, clave_delegacion, sin_datos_nombre, anio_nombre, id)`
+  - `idx_hash (hash)`, `idx_nombre (nombre)`, `idx_asignado (asignado_a, asignado_en)`
+
+### Interruptor y Servicio Único de Cola (`IndicePdfLocalService`)
+- **Activación controlada**: variable `.env` `INDICE_LOCAL_ACTIVO=true` (`config('services.stellum_bridge.indice_local_activo')`). Con `false` conserva el respaldo contra Stellum.
+- **`App\Services\IndicePdfLocalService`** es la única fuente de verdad compartida por `CapturaController`, `PdfCacheService`, `PdfCacheController` y `AuditoriaSellosController`:
+  - **Prioridad de fases**: 1º Tuxtla Gutiérrez (`clave_delegacion = '01'`), 2º delegación asignada (si existe), 3º resto.
+  - **Orden exacto sin `filesort`**: resuelve `MAX(anio_nombre)` en O(1) (`Select tables optimized away`) y consulta ese año con `ORDER BY id ASC` (nombres con datos `sin_datos_nombre = 0` primero, luego `1`), igual al orden histórico de la caché SSD.
+  - **Prioridad a PDFs ya cacheados**: `reservarSiguiente()` busca primero registros con `cacheado = 1` dentro de la fase actual para apertura instantánea; si no quedan cacheados libres, continúa con la cola normal.
+  - **Concurrencia sin duplicados**: `DB::transaction` + `FOR UPDATE SKIP LOCKED` + reserva atómica de todos los hermanos libres con el mismo `hash` (`UPDATE ... WHERE trabajado = 0 AND asignado_a IS NULL`) + `Cache::lock('captura_asignar_pdf_lock')`.
+
+### Caché SSD (`PdfCacheService` y `PdfCacheController`)
+- Panel administrativo en `/admin/cache-pdfs` (`PdfCacheController`).
+- **`obtenerProximosCandidatosOrdenados()`** prioriza primero los PDFs activos en captura y enseguida consume `IndicePdfLocalService::proximosEnCola()`, garantizando que el precargador (`php artisan pdf:prefetch`) descargue **en el mismo orden 1 a 1** los PDFs que recibirán los capturistas.
+- **`cacheado` siempre sincronizado**:
+  - Se marca `cacheado = 1` al terminar la descarga en `asegurarEnCache()`.
+  - Se marca `cacheado = 0` al borrar en `eliminarDeCache()`, `purgarExcedentes()` y `limpiarTodosNoActivos()`.
+  - `purgarExcedentes()` protege siempre los PDFs con `asignado_a IS NOT NULL` y libera los que ya tienen `trabajado = 1`.
+  - `sincronizarCacheadosEnBd()` escanea `PDF_CACHE_DIR/*.pdf` (> 100 bytes) y enlaza en milisegundos todos los archivos ya existentes en disco con `cacheado = 1`.
+
+### Comandos de Mantenimiento del Índice Local
+- `php artisan indice:preparar --solo-estado`: sincroniza `trabajado = 1` desde `auditoria_sellos` y `archivos_sesiones`, actualiza `asignado_a` desde sesiones activas, aplica hashes rotados de `solicitudes_rotacion` y enlaza los PDFs en caché SSD (`cacheado = 1`).
+- `php artisan indice:preparar --sincronizar-cache`: enlaza únicamente los PDFs ya descargados en el disco SSD con `cacheado = 1`.
+- `php artisan indice:preparar --purgar-completadas`: respalda sesiones `completado` en `archivos_sesiones_historico` y las elimina de `archivos_sesiones`.
+- `php artisan indice:liberar-huerfanos`: programado cada 5 minutos en `routes/console.php`; limpia sesiones expiradas y devuelve a la cola (`asignado_a = NULL`) cualquier PDF apartado sin sesión activa.
+
+> **Nota de importación SQL en servidor**: Al importar el dump `indice_archivos_pdfs_entregables.sql` por consola, usar siempre `--default-character-set=utf8mb4` para preservar acentos en `delegacion` y `ruta` (ej. `Tuxtla Gutiérrez`).
+
+---
+
+## 8. Comandos Esenciales para Desarrollo y Despliegue
 
 ```bash
 # Compilar Tailwind CSS v4 y JS con Vite (obligatorio tras editar vistas Blade o app.css)
@@ -129,10 +178,15 @@ php artisan migrate --force
 php artisan db:seed --class=CatalogoInconsistenciasSeeder --force
 php artisan db:seed --class=AnioSeeder --force
 
+# Sincronizar índice local de PDFs y enlazar caché SSD
+php artisan indice:preparar --solo-estado
+php artisan indice:preparar --sincronizar-cache
+
 # Limpiar cachés tras desplegar cambios de configuración o rutas
 php artisan optimize:clear
 
 # Servicios en segundo plano recomendados en producción
 php artisan reverb:start --host=127.0.0.1 --port=8080
 php artisan queue:work --tries=3 --timeout=600
+php artisan schedule:work
 ```
