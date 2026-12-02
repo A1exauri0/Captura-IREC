@@ -473,7 +473,15 @@ const CapturaProcesos = (() => {
                 wrapper.appendChild(btnRecapturar);
             }
 
-            // En criterio 02/12/2026 no se muestra botón "×" de eliminar manual: el no elegido se elimina automáticamente
+            if (ctx.listaPdfs.length > 1) {
+                const btnEliminar = document.createElement("button");
+                btnEliminar.type = "button";
+                btnEliminar.disabled = true;
+                btnEliminar.className = "px-1.5 py-1 font-extrabold text-xs bg-gray-300/70 dark:bg-gray-700/70 text-gray-500 dark:text-gray-400 border-l border-gray-400/40 dark:border-gray-600/60 opacity-60 cursor-not-allowed select-none";
+                btnEliminar.innerHTML = "&times;";
+                btnEliminar.title = "Eliminación manual deshabilitada (criterio 02/12/2026)";
+                wrapper.appendChild(btnEliminar);
+            }
             cont.appendChild(wrapper);
         });
     }
