@@ -220,6 +220,27 @@ class CapturaController extends Controller
             ? ArchivoSesion::where('user_id', $usuario->id)->where('estado', 'en_captura')->first()
             : null;
         $estadoHorario = $this->evaluarHorarioUsuario($usuario, true, $sesionActivaUsuario);
+
+        // Al entrar o recargar la vista de captura, liberar cualquier PDF previo en_captura del usuario
+        // (tanto en archivos_sesiones como en indice_archivos_pdfs) para que nunca queden colgados al recargar.
+        if ($usuario) {
+            $idsLiberar = ArchivoSesion::where('user_id', $usuario->id)
+                ->where('estado', 'en_captura')
+                ->pluck('indice_pdf_id')
+                ->filter()
+                ->map(fn ($v) => (int) $v)
+                ->all();
+            ArchivoSesion::where('user_id', $usuario->id)
+                ->where('estado', 'en_captura')
+                ->delete();
+            $indiceLocalIdx = app(IndicePdfLocalService::class);
+            if ($indiceLocalIdx->estaActivo()) {
+                $indiceLocalIdx->liberarUsuario((int) $usuario->id);
+                if (!empty($idsLiberar)) {
+                    $indiceLocalIdx->liberar($idsLiberar);
+                }
+            }
+        }
         $pcSeleccionada = $this->obtenerPcActual($request, $usuario);
         $servidorTimestampMs = now()->timestamp * 1000;
         $servidorZonaHoraria = config('app.timezone', 'America/Mexico_City');
@@ -2347,6 +2368,142 @@ class CapturaController extends Controller
             }
         }
 
+        // Criterio 02/12/2026: cuando el capturista elige 1 de las copias de un grupo con mismo hash
+        // (al validar, renombrar o reportar inconsistencia), el otro hermano pendiente en_captura
+        // se marca automáticamente como 'eliminar' con el comentario de criterio y se cierra el lote.
+        $hermanosEliminadosCriterio = [];
+        if (!$esSelloAgregado && $usuario && $hashPdf !== '' && in_array($accion, ['validado', 'renombrado', 'inconsistencia'], true)) {
+            $hermanosPendientes = ArchivoSesion::where('user_id', $usuario->id)
+                ->where('estado', 'en_captura')
+                ->where(function ($q) use ($hashPdf) {
+                    $q->where('hash_pdf', $hashPdf)
+                      ->orWhere('hash_anterior', $hashPdf)
+                      ->orWhere('hash_nuevo', $hashPdf);
+                })
+                ->when($sesionActiva, fn ($q) => $q->where('id', '!=', $sesionActiva->id))
+                ->when($indicePdfId, fn ($q) => $q->where(function ($qi) use ($indicePdfId) {
+                    $qi->whereNull('indice_pdf_id')
+                       ->orWhere('indice_pdf_id', '!=', $indicePdfId);
+                }))
+                ->orderBy('id')
+                ->get();
+
+            foreach ($hermanosPendientes as $hermano) {
+                $hIndiceId = $hermano->indice_pdf_id ? (int) $hermano->indice_pdf_id : null;
+                $hNombreLimpio = preg_replace('/\.pdf$/i', '', trim((string) ($hermano->archivo_nombre ?? '')));
+                $hRuta = (string) ($hermano->ruta_origen ?? '');
+                $hPaginas = max(1, (int) ($hermano->paginas ?? $paginas));
+                $hHash = trim((string) ($hermano->hash_pdf ?: $hashPdf));
+                $hHashAnt = trim((string) ($hermano->hash_anterior ?: $hHash));
+                $hHashNvo = trim((string) ($hermano->hash_nuevo ?: $hHash));
+                $hDelId = $hermano->delegacion_id ?: $delegacionId;
+
+                $refConservado = trim(
+                    ($indicePdfId ? "ID #{$indicePdfId}" : '')
+                    . ($archivoNuevoLimpio !== '' ? ($indicePdfId ? ' - ' : '') . $archivoNuevoLimpio : '')
+                );
+                $detalleCriterio = 'Eliminado por criterio 02/12/2026'
+                    . ($refConservado !== '' ? " (duplicado mismo hash; se conservó {$refConservado})." : ' (duplicado mismo hash).');
+
+                $regHermano = [
+                    'fecha_hora'                => now()->format('Y-m-d H:i:s'),
+                    'turno'                     => $registro['turno'],
+                    'user_id'                   => $usuario->id,
+                    'categoria'                 => 'Captura',
+                    'pc'                        => $registro['pc'],
+                    'directorio'                => $directorio,
+                    'lote'                      => $lote,
+                    'accion'                    => 'eliminar',
+                    'archivo_original'          => $hNombreLimpio,
+                    'archivo_nuevo'             => $hNombreLimpio,
+                    'ruta'                      => $hRuta,
+                    'ruta_origen'               => $hRuta,
+                    'ruta_propuesta'            => null,
+                    'ruta_destino'              => null,
+                    'hash'                      => $hHash,
+                    'archivo_danado'            => false,
+                    'indice_pdf_id'             => $hIndiceId,
+                    'revisar'                   => false,
+                    'archivo_colision_id'       => null,
+                    'ruta_colision'             => null,
+                    'decision_revision'         => null,
+                    'inconsistencia_codigo'     => null,
+                    'inconsistencia_estado'     => null,
+                    'inconsistencia_comentario' => null,
+                    'estado_aplicacion'         => 'pendiente',
+                    'detalles'                  => $detalleCriterio,
+                    'paginas'                   => $hPaginas,
+                    'tiempo_captura'            => 0,
+                    'created_at'                => now(),
+                    'updated_at'                => now(),
+                ];
+
+                if (in_array($tipoDocumento, ['registros', 'sellos'])) {
+                    $regHermano['delegacion_id'] = $hDelId;
+                }
+                if ($tipoDocumento === 'sellos') {
+                    $regHermano['tipo_sello']    = $tipoSello;
+                    $regHermano['hash_anterior'] = $hHashAnt;
+                    $regHermano['hash_nuevo']    = $hHashNvo;
+                }
+
+                $rowRotHermano = null;
+                if ($tabla === 'auditoria_sellos') {
+                    $rowRotHermano = DB::table('auditoria_sellos')
+                        ->where('user_id', $usuario->id)
+                        ->where('accion', 'rotar_pagina')
+                        ->where(function ($q) use ($hIndiceId, $hNombreLimpio) {
+                            if ($hIndiceId) {
+                                $q->where('indice_pdf_id', $hIndiceId);
+                            } else {
+                                $q->where('archivo_original', $hNombreLimpio);
+                            }
+                        })
+                        ->orderByDesc('id')
+                        ->first();
+                }
+
+                if ($rowRotHermano) {
+                    $regHermano['hash_anterior'] = $rowRotHermano->hash_anterior ?: $hHashAnt;
+                    $regHermano['hash_nuevo']    = $rowRotHermano->hash_nuevo ?: $hHashNvo;
+                    $regHermano['hash']          = $regHermano['hash_nuevo'] ?: $hHash;
+                    unset($regHermano['created_at']);
+                    DB::table($tabla)->where('id', $rowRotHermano->id)->update($regHermano);
+                    $hAuditoriaId = (int) $rowRotHermano->id;
+                } else {
+                    $hAuditoriaId = DB::table($tabla)->insertGetId($regHermano);
+                }
+
+                if ($usarIndiceLocal) {
+                    if ($hIndiceId) {
+                        $indiceLocal->marcarTrabajado($hIndiceId, $usuario->id);
+                        $obsActual = (string) (DB::table('indice_archivos_pdfs')->where('id', $hIndiceId)->value('observaciones') ?? '');
+                        $obsNueva = trim($obsActual) === ''
+                            ? 'Eliminado por criterio 02/12/2026'
+                            : (str_contains($obsActual, 'Eliminado por criterio 02/12/2026')
+                                ? $obsActual
+                                : trim($obsActual) . ' | Eliminado por criterio 02/12/2026');
+                        DB::table('indice_archivos_pdfs')
+                            ->where('id', $hIndiceId)
+                            ->update(['observaciones' => $obsNueva]);
+                    }
+                    $hermano->delete();
+                } else {
+                    $hermano->update([
+                        'estado'          => 'completado',
+                        'completado_en'   => now(),
+                        'tiempo_segundos' => 0,
+                    ]);
+                }
+
+                $hermanosEliminadosCriterio[] = [
+                    'auditoria_id'     => $hAuditoriaId,
+                    'indice_pdf_id'    => $hIndiceId,
+                    'archivo_original' => $hNombreLimpio,
+                ];
+            }
+        }
+
         // Renovar la vigencia de las demás sesiones en_captura del usuario (incluyendo el 2.º PDF precargado)
         if ($usuario) {
             ArchivoSesion::where('user_id', $usuario->id)
@@ -2396,6 +2553,8 @@ class CapturaController extends Controller
             'ruta_propuesta'                   => $rutaPropuesta,
             'ruta_nueva'                       => $rutaOrigen,
             'paginas'                          => $paginas,
+            'hermanos_eliminados_criterio'     => $hermanosEliminadosCriterio,
+            'lote_completado'                  => !$quedanHermanosMismoHash,
             'fuera_horario_despues_de_guardar' => $bloquearPorFinHorario,
             'aviso_horario'                    => $bloquearPorFinHorario ? ($evalHorario['mensaje'] ?? null) : null,
             'mensaje'                          => $revisar
@@ -3223,14 +3382,39 @@ class CapturaController extends Controller
      */
     public function liberarLote(Request $request)
     {
+        $userId = Auth::id();
+        if (!$userId) {
+            return response()->json(['ok' => false, 'mensaje' => 'No autenticado.'], 401);
+        }
+
         $sesionId = $request->input('lote_id');
-        $query = ArchivoSesion::where('user_id', Auth::id())->where('estado', 'en_captura');
+        $query = ArchivoSesion::where('user_id', $userId)->where('estado', 'en_captura');
         if ($sesionId) {
             $query->where('id', $sesionId);
         }
 
-        if ($query->delete() > 0) {
-            return response()->json(['ok' => true]);
+        $idsIndice = (clone $query)->pluck('indice_pdf_id')->filter()->map(fn ($v) => (int) $v)->all();
+        $borrados = $query->delete();
+
+        $liberadosLocal = 0;
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            if ($sesionId) {
+                $liberadosLocal = $indiceLocal->liberar($idsIndice);
+            } else {
+                $liberadosLocal = $indiceLocal->liberarUsuario((int) $userId);
+                if (!empty($idsIndice)) {
+                    $liberadosLocal += $indiceLocal->liberar($idsIndice);
+                }
+            }
+        }
+
+        if ($borrados > 0 || $liberadosLocal > 0) {
+            return response()->json([
+                'ok'              => true,
+                'sesiones'        => $borrados,
+                'indice_liberado' => $liberadosLocal,
+            ]);
         }
 
         return response()->json(['ok' => false, 'mensaje' => 'No hay sesión de archivo activa para liberar.']);

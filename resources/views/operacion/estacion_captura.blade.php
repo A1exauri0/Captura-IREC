@@ -227,12 +227,12 @@
                 </div>
             </div>
 
-            <!-- FILA 2: Barra de Sellos del PDF actual (Agregar Sello siempre visible + badges con scroll si son > 20 + indicador Hash anterior/nuevo) -->
+            <!-- FILA 2: Barra de Sellos del PDF actual (visible cuando hay 2 copias con el mismo hash; Agregar Sello bloqueado por el momento) -->
             @if(($modoOperacion ?? 'captura') !== 'muestreo')
-                <div id="barraGrupoHash" class="flex items-start gap-2 px-3 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900/70 border border-gray-300 dark:border-gray-700 text-xs">
-                    <button id="btnAgregarSello" type="button"
-                        class="px-2.5 py-1 text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white rounded-md shadow-sm transition-colors flex items-center gap-1 shrink-0 self-start"
-                        title="Agregar un sello adicional sobre el mismo PDF actual (verifica en indice_archivos_pdfs si ya existe)">
+                <div id="barraGrupoHash" class="hidden flex items-start gap-2 px-3 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-900/70 border border-gray-300 dark:border-gray-700 text-xs">
+                    <button id="btnAgregarSello" type="button" disabled
+                        class="hidden px-2.5 py-1 text-xs font-bold bg-teal-600 text-white rounded-md shadow-sm flex items-center gap-1 shrink-0 self-start opacity-50 cursor-not-allowed"
+                        title="Agregar Sello deshabilitado temporalmente">
                         <i class="fa-solid fa-plus-circle"></i> Agregar Sello
                     </button>
                     <div id="contenedorBotonesHash" class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"></div>
@@ -2813,6 +2813,9 @@
                             window.bloquearPorHorario(data.aviso_horario);
                             return;
                         }
+                        if (data.lote_completado || (Array.isArray(data.hermanos_eliminados_criterio) && data.hermanos_eliminados_criterio.length > 0)) {
+                            (ctx.listaPdfs || []).forEach(item => { item.capturado = true; });
+                        }
                         CapturaProcesos.avanzarSiguiente?.(ctx);
                     }
                 } catch (err) {
@@ -2824,6 +2827,19 @@
             if (ESTADO_HORARIO && ESTADO_HORARIO.permitido === false) {
                 window.bloquearPorHorario(ESTADO_HORARIO.mensaje);
                 return;
+            }
+
+            // Al salir de la vista de captura (cerrar pestaña, cambiar de módulo o recargar), liberar de inmediato
+            // cualquier PDF en_captura del usuario sin necesidad de cerrar sesión.
+            if (MODO_OPERACION !== 'muestreo') {
+                window.addEventListener('pagehide', () => {
+                    try {
+                        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                        const fd = new FormData();
+                        fd.append('_token', csrf);
+                        navigator.sendBeacon("{{ route('admin.captura.liberarLote') }}", fd);
+                    } catch (_) {}
+                });
             }
 
             // Iniciar búsqueda automática de PDF inmediatamente

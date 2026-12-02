@@ -333,10 +333,11 @@ const CapturaProcesos = (() => {
         const cont = document.getElementById("contenedorBotonesHash");
         if (!barra || !cont) return;
 
-        // Mantener #barraGrupoHash siempre visible cuando existe #btnAgregarSello (incluso si solo hay 1 PDF)
-        const tieneBtnAgregarSello = !!document.getElementById("btnAgregarSello");
+        // Mantener #barraGrupoHash visible solo si hay >1 PDF del mismo hash o si #btnAgregarSello está habilitado/visible
+        const btnAgrEl = document.getElementById("btnAgregarSello");
+        const tieneBtnAgregarSello = !!(btnAgrEl && !btnAgrEl.disabled && !btnAgrEl.classList.contains("hidden"));
 
-        if (!ctx.listaPdfs || ctx.listaPdfs.length === 0) {
+        if (!ctx.listaPdfs || ctx.listaPdfs.length === 0 || (ctx.listaPdfs.length === 1 && !tieneBtnAgregarSello)) {
             if (!tieneBtnAgregarSello) {
                 barra.classList.add("hidden");
             } else {
@@ -351,6 +352,13 @@ const CapturaProcesos = (() => {
 
         barra.classList.remove("hidden");
         cont.innerHTML = "";
+
+        if (ctx.listaPdfs.length > 1) {
+            const aviso = document.createElement("span");
+            aviso.className = "inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-bold text-[11px] shrink-0";
+            aviso.innerHTML = '<i class="fa-solid fa-code-branch"></i> Elige 1 para conservar (la otra se elimina por criterio 02/12/2026):';
+            cont.appendChild(aviso);
+        }
 
         // Activar scroll vertical compacto cuando hay varios sellos o sellos capturados con nombre completo
         const hayCapturados = ctx.listaPdfs.some(p => !!p.capturado);
@@ -472,6 +480,8 @@ const CapturaProcesos = (() => {
      * (igual que cuando vienen varios PDFs con el mismo hash).
      */
     function agregarSelloAlPdfActual(ctx) {
+        // Bloqueado temporalmente por criterio operativo 02/12/2026
+        return;
         if (!ctx.listaPdfs || ctx.listaPdfs.length === 0) return;
         const pdfBase = ctx.listaPdfs[ctx.indiceActual] || ctx.listaPdfs[0];
         const cantAgregados = ctx.listaPdfs.filter(p => p.es_sello_agregado).length + 1;
@@ -1409,6 +1419,9 @@ const CapturaProcesos = (() => {
                     return;
                 }
 
+                if (respVal && (respVal.lote_completado || (Array.isArray(respVal.hermanos_eliminados_criterio) && respVal.hermanos_eliminados_criterio.length > 0))) {
+                    (ctx.listaPdfs || []).forEach(item => { item.capturado = true; });
+                }
                 await avanzarSiguiente(ctx);
             } catch (err) {
                 ocultarCargando();
@@ -1518,6 +1531,9 @@ const CapturaProcesos = (() => {
                                     window.bloquearPorHorario(respRen.aviso_horario);
                                 }
                                 return;
+                            }
+                            if (respRen && (respRen.lote_completado || (Array.isArray(respRen.hermanos_eliminados_criterio) && respRen.hermanos_eliminados_criterio.length > 0))) {
+                                (ctx.listaPdfs || []).forEach(item => { item.capturado = true; });
                             }
                             await avanzarSiguiente(ctx);
                         }
