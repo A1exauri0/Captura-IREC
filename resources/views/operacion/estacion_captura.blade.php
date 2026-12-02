@@ -2831,7 +2831,7 @@
 
             // Al salir de la vista de captura (cerrar pestaña, cambiar de módulo o recargar), liberar de inmediato
             // cualquier PDF en_captura del usuario sin necesidad de cerrar sesión.
-            if (MODO_OPERACION !== 'muestreo') {
+            if (window.MODO_OPERACION_CAPTURA !== 'muestreo') {
                 window.addEventListener('pagehide', () => {
                     try {
                         const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
