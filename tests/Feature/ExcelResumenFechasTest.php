@@ -73,7 +73,7 @@ class ExcelResumenFechasTest extends TestCase
         // Capturas de ANA el 2026-11-30: 1 validado + 1 renombrado + 1 eliminar + 1 inconsistencia + 1 rotar_pagina (excluida) = 4
         // Capturas de ANA el 2026-12-01: 1 mover_libros = 1
         // Capturas de CARLA el 2026-12-01: 2 validado = 2
-        // Capturas de DIANA el 2026-12-02: 1 renombrado = 1
+        // Capturas de DIANA el 2026-12-03: 1 renombrado = 1 (2026-12-02, 04 y 05 sin actividad -> NO deben aparecer)
         DB::table('auditoria_sellos')->insert([
             $this->filaAuditoria($ana->id, 'Matutino', 'validado', '2026-11-30 09:00:00'),
             $this->filaAuditoria($ana->id, 'Matutino', 'renombrado', '2026-11-30 09:05:00'),
@@ -83,14 +83,14 @@ class ExcelResumenFechasTest extends TestCase
             $this->filaAuditoria($ana->id, 'Matutino', 'mover_libros', '2026-12-01 10:00:00'),
             $this->filaAuditoria($carla->id, 'Vespertino', 'validado', '2026-12-01 15:00:00'),
             $this->filaAuditoria($carla->id, 'Vespertino', 'validado', '2026-12-01 15:10:00'),
-            $this->filaAuditoria($diana->id, 'Vespertino', 'renombrado', '2026-12-02 16:00:00'),
+            $this->filaAuditoria($diana->id, 'Vespertino', 'renombrado', '2026-12-03 16:00:00'),
         ]);
 
         $resp = $this->actingAs($admin)->post(
             route('admin.analytics_sellos.reportes.descargar_excel_resumen_fechas'),
             [
                 'inicio' => '2026-11-30',
-                'fin'    => '2026-12-02',
+                'fin'    => '2026-12-05',
             ]
         );
 
@@ -104,12 +104,12 @@ class ExcelResumenFechasTest extends TestCase
 
             $this->assertSame('Resumen por Fecha', $sheet->getTitle());
 
-            // Encabezados
+            // Encabezados: solo fechas con al menos una captura (omite 02-12, 04-12 y 05-12)
             $this->assertSame('NOMBRE', $sheet->getCell('A1')->getValue());
             $this->assertSame('TURNO', $sheet->getCell('B1')->getValue());
             $this->assertSame('30-11-2026', $sheet->getCell('C1')->getValue());
             $this->assertSame('01-12-2026', $sheet->getCell('D1')->getValue());
-            $this->assertSame('02-12-2026', $sheet->getCell('E1')->getValue());
+            $this->assertSame('03-12-2026', $sheet->getCell('E1')->getValue());
             $this->assertSame('TOTAL', $sheet->getCell('F1')->getValue());
             $this->assertSame('1F497D', $sheet->getStyle('A1')->getFill()->getStartColor()->getRGB());
 

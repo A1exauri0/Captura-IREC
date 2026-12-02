@@ -3833,20 +3833,8 @@ class AuditoriaSellosController extends Controller
             [$inicio, $fin] = [$fin, $inicio];
         }
 
-        // Generar lista continua de fechas desde inicio hasta fin (máx. 366 días)
-        $fechas = [];
-        $cursor = new \DateTimeImmutable($inicio);
-        $limite = new \DateTimeImmutable($fin);
-        $maxDias = 366;
-        while ($cursor <= $limite && count($fechas) < $maxDias) {
-            $fechas[] = $cursor->format('Y-m-d');
-            $cursor = $cursor->modify('+1 day');
-        }
-        if (empty($fechas)) {
-            $fechas = [$hoy];
-        }
-        $inicioEfectivo = $fechas[0];
-        $finEfectivo = $fechas[count($fechas) - 1];
+        $inicioEfectivo = $inicio;
+        $finEfectivo = $fin;
 
         $normalizarTurno = function (?string $turno): string {
             $t = trim((string) $turno);
@@ -3946,6 +3934,7 @@ class AuditoriaSellosController extends Controller
         }
 
         $registros = $query->get();
+        $fechasConActividad = [];
 
         foreach ($registros as $row) {
             $fechaLab = $obtenerFechaLaboral($row->FechaHora, $row->TurnoRegistro);
@@ -3956,6 +3945,8 @@ class AuditoriaSellosController extends Controller
             if (!$fechaLab || $fechaLab < $inicioEfectivo || $fechaLab > $finEfectivo) {
                 continue;
             }
+
+            $fechasConActividad[$fechaLab] = true;
 
             $uid = $row->user_id !== null ? (int) $row->user_id : -1;
             $keyPersona = $uid > 0 ? $uid : ('ext_' . strtolower(trim((string) ($row->NombreCompleto ?: $row->Usuario ?: 'desconocido'))));
@@ -3973,6 +3964,14 @@ class AuditoriaSellosController extends Controller
                 $personas[$keyPersona]['fechas'][$fechaLab] = 0;
             }
             $personas[$keyPersona]['fechas'][$fechaLab]++;
+        }
+
+        // Solo generar columnas de fechas donde hubo al menos una captura
+        $fechas = array_keys($fechasConActividad);
+        sort($fechas);
+
+        if (empty($fechas)) {
+            return redirect()->back()->with('error', 'No se encontraron capturas en el rango de fechas seleccionado.');
         }
 
         // Si en entornos sin roles ni capturas todavía no hay personas, cargar usuarios activos
