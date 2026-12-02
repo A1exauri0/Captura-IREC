@@ -234,6 +234,13 @@
                             </div>
                             <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
+                                    style="background-color: #E2E8F0; border-color: #cbd5e1; font-size: 0.8rem;">
+                                    <span class="d-block font-weight-bold text-dark"
+                                        id="lblNoConsiderados">No Considerados: 0</span>
+                                </div>
+                            </div>
+                            <div class="col-6 col-sm-4 col-lg mb-2">
+                                <div class="p-1 rounded border"
                                     style="background-color: #E2E3E5; border-color: #d6d8db; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblTotalProcesados">Total Proc:
                                         0</span>
@@ -686,6 +693,7 @@
                 let eliminados = 0;
                 let inconsistencias = 0;
                 let rotaciones = 0;
+                let noConsiderados = 0;
 
                 tablaResumen.forEach(row => {
                     // Colores de fila idénticos al Excel:
@@ -720,7 +728,8 @@
 
                         // Sumar a contadores globales
                         const lowerAcc = acc.toLowerCase();
-                        if (lowerAcc.includes('valid')) validados += cant;
+                        if (lowerAcc.includes('no_considerado') || lowerAcc.includes('no considerado')) noConsiderados += cant;
+                        else if (lowerAcc.includes('valid')) validados += cant;
                         else if (lowerAcc.includes('duplic')) duplicados += cant;
                         else if (lowerAcc.includes('renombr')) renombrados += cant;
                         else if (lowerAcc.includes('elimin')) eliminados += cant;
@@ -749,6 +758,8 @@
                 document.getElementById('lblEliminados').textContent = `Eliminados: ${eliminados}`;
                 document.getElementById('lblInconsistencias').textContent = `Inconsistencias: ${inconsistencias}`;
                 document.getElementById('lblRotaciones').textContent = `Rotaciones: ${rotaciones}`;
+                const lblNoCons = document.getElementById('lblNoConsiderados');
+                if (lblNoCons) lblNoCons.textContent = `No Considerados: ${noConsiderados}`;
                 document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + duplicados + renombrados}`;
 
                 // Inicializar DataTable

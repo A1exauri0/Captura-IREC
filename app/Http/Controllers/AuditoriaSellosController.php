@@ -657,8 +657,10 @@ class AuditoriaSellosController extends Controller
                 stripos($accion, 'recorte') === false
             );
 
-            // Normalizar categorías de acciones (manteniendo Inconsistencia, Rotación de Páginas y Eliminado separados)
-            if (stripos($accion, 'eliminad') !== false || stripos($accion, 'eliminar') !== false) {
+            // Normalizar categorías de acciones (manteniendo Inconsistencia, Rotación de Páginas, Eliminado y No Considerado separados)
+            if (stripos($accion, 'no_considerado') !== false || stripos($accion, 'no considerado') !== false) {
+                $accion = 'No Considerado';
+            } elseif (stripos($accion, 'eliminad') !== false || stripos($accion, 'eliminar') !== false) {
                 $accion = 'Eliminado';
             } elseif (stripos($accion, 'inconsistencia') !== false) {
                 $accion = 'Inconsistencia';
@@ -1593,7 +1595,9 @@ class AuditoriaSellosController extends Controller
 
             $accionOriginal = $row->Accion ?: 'Otras';
             $accion = $accionOriginal;
-            if (stripos($accion, 'eliminad') !== false || stripos($accion, 'eliminar') !== false) {
+            if (stripos($accion, 'no_considerado') !== false || stripos($accion, 'no considerado') !== false) {
+                $accion = 'No Considerado';
+            } elseif (stripos($accion, 'eliminad') !== false || stripos($accion, 'eliminar') !== false) {
                 $accion = 'Eliminado';
             } elseif (stripos($accion, 'inconsistencia') !== false) {
                 $accion = 'Inconsistencia';
@@ -1653,6 +1657,9 @@ class AuditoriaSellosController extends Controller
 
         if (!in_array('Eliminado', $accionesUnicas)) {
             $accionesUnicas[] = 'Eliminado';
+        }
+        if (!in_array('No Considerado', $accionesUnicas)) {
+            $accionesUnicas[] = 'No Considerado';
         }
 
         sort($accionesUnicas);
@@ -2753,6 +2760,9 @@ class AuditoriaSellosController extends Controller
 
         $obtenerAccionNormalizada = function ($accionOriginal) {
             $acc = trim(strtolower($accionOriginal));
+            if (strpos($acc, 'no_considerado') !== false || strpos($acc, 'no considerado') !== false) {
+                return 'No Considerado';
+            }
             if (strpos($acc, 'elimin') !== false) {
                 return 'Eliminado';
             }
@@ -2768,7 +2778,7 @@ class AuditoriaSellosController extends Controller
             return null;
         };
 
-        $listaAcciones = ['Renombrado', 'Validado', 'Duplicado', 'Eliminado'];
+        $listaAcciones = ['Renombrado', 'Validado', 'Duplicado', 'Eliminado', 'No Considerado'];
 
         $datosAgrupados = [];
         $datosAgrupadosTipos = [];
@@ -3200,6 +3210,8 @@ class AuditoriaSellosController extends Controller
                 return null;
             }
             if (
+                str_contains($acc, 'no_considerado') ||
+                str_contains($acc, 'no considerado') ||
                 str_contains($acc, 'elimin') ||
                 str_contains($acc, 'rotar') ||
                 str_contains($acc, 'rotac') ||

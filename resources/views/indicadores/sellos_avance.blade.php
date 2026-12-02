@@ -360,6 +360,7 @@
                 if (lower.includes('renombr')) return '#0284c7';
                 if (lower.includes('inconsistencia')) return '#eab308';
                 if (lower.includes('rotac') || lower.includes('rotar')) return '#8b5cf6';
+                if (lower.includes('no_considerado') || lower.includes('no considerado')) return '#64748b';
                 if (lower.includes('elimin')) return '#e11d48';
                 if (lower.includes('recorte')) return '#f59e0b';
                 return '#64748b';
@@ -741,7 +742,8 @@
                     'Renombrar': 0,
                     'Inconsistencias': 0,
                     'Rotación de Páginas': 0,
-                    'Eliminados': 0
+                    'Eliminados': 0,
+                    'No Considerado': 0
                 };
 
                 const mapImagenes = {
@@ -749,13 +751,16 @@
                     'Renombrar': 0,
                     'Inconsistencias': 0,
                     'Rotación de Páginas': 0,
-                    'Eliminados': 0
+                    'Eliminados': 0,
+                    'No Considerado': 0
                 };
 
                 accionesGlobal.forEach(x => {
                     const lower = String(x.accion || '').toLowerCase();
                     let nombre = x.accion;
-                    if (lower.includes('valid')) {
+                    if (lower.includes('no_considerado') || lower.includes('no considerado')) {
+                        nombre = 'No Considerado';
+                    } else if (lower.includes('valid')) {
                         nombre = 'Validado';
                     } else if (lower.includes('renombr')) {
                         nombre = 'Renombrar';
