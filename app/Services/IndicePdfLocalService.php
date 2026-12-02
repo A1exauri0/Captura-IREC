@@ -85,9 +85,11 @@ class IndicePdfLocalService
 
     /**
      * Consulta base indexada de la cola de PDFs pendientes (trabajado = 0, asignado_a IS NULL).
-     * Separar sin_datos_nombre = 0 y luego = 1 permite a MySQL 8 usar Backward Index Scan sin Using filesort.
+     * Fijar sin_datos_nombre y anio_nombre = MAX(anio_nombre) permite a MySQL 8 usar
+     * idx_cola_delegacion / idx_cola_general en orden exacto (anio_nombre DESC, id ASC) sin filesort,
+     * coincidiendo 1 a 1 con el orden de los archivos ya cacheados en el SSD.
      */
-    public function consultaCola(string $tipo, array $fase, int $sinDatos = 0, array $excluirIds = [])
+    public function consultaCola(string $tipo, array $fase, int $sinDatos = 0, array $excluirIds = [], ?int $anioFijo = null)
     {
         $query = IndiceArchivoPdf::query()
             ->where('trabajado', 0)
@@ -101,14 +103,40 @@ class IndicePdfLocalService
             $query->where('delegacion', $fase['delegacion']);
         }
 
+        if ($anioFijo !== null) {
+            $query->where('anio_nombre', $anioFijo);
+        }
+
         if (!empty($excluirIds)) {
             $query->whereNotIn('id', $excluirIds);
         }
 
-        // Orden: año más reciente primero; dentro del mismo año, por id (Backward Index Scan en idx_cola_delegacion / idx_cola_general)
-        return $query
-            ->orderBy('anio_nombre', 'desc')
-            ->orderBy('id', 'desc');
+        return $query->orderBy('id', 'asc');
+    }
+
+    /**
+     * Obtiene en O(1) ("Select tables optimized away") el año máximo pendiente para una fase y sin_datos_nombre.
+     */
+    private function obtenerAnioMaximoPendiente(string $tipo, array $fase, int $sinDatos, ?int $menorQueAnio = null): ?int
+    {
+        $q = IndiceArchivoPdf::query()
+            ->where('trabajado', 0)
+            ->whereNull('asignado_a')
+            ->where('tipo', $tipo)
+            ->where('sin_datos_nombre', $sinDatos);
+
+        if (!empty($fase['clave_delegacion'])) {
+            $q->where('clave_delegacion', $fase['clave_delegacion']);
+        } elseif (!empty($fase['delegacion'])) {
+            $q->where('delegacion', $fase['delegacion']);
+        }
+
+        if ($menorQueAnio !== null) {
+            $q->where('anio_nombre', '<', $menorQueAnio);
+        }
+
+        $max = $q->max('anio_nombre');
+        return $max !== null ? (int) $max : null;
     }
 
     /**
@@ -131,121 +159,131 @@ class IndicePdfLocalService
             $claveReq = $fase['clave_requerida'] ?? null;
 
             foreach ([0, 1] as $sinDatos) {
-                $intentos = 0;
-                $maxIntentos = 25;
+                $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos);
 
-                while ($intentos < $maxIntentos) {
-                    $intentos++;
+                while ($anioActual !== null) {
+                    $intentos = 0;
+                    $maxIntentos = 25;
+                    $agotadoAnio = false;
 
-                    try {
-                        $resultado = DB::transaction(function () use ($userId, $tipo, $fase, $sinDatos, &$excluirIds, $claveReq) {
-                        $candidato = $this->consultaCola($tipo, $fase, $sinDatos, $excluirIds)
-                            ->lock('FOR UPDATE SKIP LOCKED')
-                            ->first();
+                    while ($intentos < $maxIntentos) {
+                        $intentos++;
 
-                        if (!$candidato) {
-                            return ['estado' => 'sin_datos'];
-                        }
+                        try {
+                            $resultado = DB::transaction(function () use ($userId, $tipo, $fase, $sinDatos, $anioActual, &$excluirIds, $claveReq) {
+                                $candidato = $this->consultaCola($tipo, $fase, $sinDatos, $excluirIds, $anioActual)
+                                    ->lock('FOR UPDATE SKIP LOCKED')
+                                    ->first();
 
-                        $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) $candidato->nombre);
-
-                        // Filtro estricto de prefijo en fases con delegación por nombre
-                        if ($claveReq !== null && !preg_match('/^' . preg_quote($claveReq, '/') . '[_-]/', $nombreSinExt)) {
-                            $excluirIds[] = $candidato->id;
-                            return ['estado' => 'reintentar'];
-                        }
-
-                        // Auto-inconsistencia "N-" (posible boleta): marcar trabajado y seguir al siguiente
-                        if ($this->esBoletaN($nombreSinExt)) {
-                            IndiceArchivoPdf::where('id', $candidato->id)
-                                ->where('trabajado', 0)
-                                ->update([
-                                    'trabajado'     => 1,
-                                    'trabajado_en'  => now(),
-                                    'trabajado_por' => $userId,
-                                    'asignado_a'    => null,
-                                    'asignado_en'   => null,
-                                ]);
-                            return ['estado' => 'boleta_n', 'pdf' => $candidato];
-                        }
-
-                        // Determinar el grupo completo (principal + hermanos libres con el mismo hash)
-                        $hashPdf = trim((string) ($candidato->hash ?? ''));
-                        if ($hashPdf !== '') {
-                            $hermanos = IndiceArchivoPdf::where('hash', $hashPdf)
-                                ->where('tipo', $tipo)
-                                ->where('trabajado', 0)
-                                ->lockForUpdate()
-                                ->get();
-
-                            // Si algún hermano ya está asignado a otro usuario, omitir este grupo por ahora
-                            $algunoOcupado = $hermanos->contains(fn (IndiceArchivoPdf $h) => $h->asignado_a !== null && (int) $h->asignado_a !== $userId);
-                            if ($algunoOcupado) {
-                                foreach ($hermanos as $h) {
-                                    $excluirIds[] = $h->id;
+                                if (!$candidato) {
+                                    return ['estado' => 'sin_datos'];
                                 }
-                                return ['estado' => 'reintentar'];
+
+                                $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) $candidato->nombre);
+
+                                // Filtro estricto de prefijo en fases con delegación por nombre
+                                if ($claveReq !== null && !preg_match('/^' . preg_quote($claveReq, '/') . '[_-]/', $nombreSinExt)) {
+                                    $excluirIds[] = $candidato->id;
+                                    return ['estado' => 'reintentar'];
+                                }
+
+                                // Auto-inconsistencia "N-" (posible boleta): marcar trabajado y seguir al siguiente
+                                if ($this->esBoletaN($nombreSinExt)) {
+                                    IndiceArchivoPdf::where('id', $candidato->id)
+                                        ->where('trabajado', 0)
+                                        ->update([
+                                            'trabajado'     => 1,
+                                            'trabajado_en'  => now(),
+                                            'trabajado_por' => $userId,
+                                            'asignado_a'    => null,
+                                            'asignado_en'   => null,
+                                        ]);
+                                    return ['estado' => 'boleta_n', 'pdf' => $candidato];
+                                }
+
+                                // Determinar el grupo completo (principal + hermanos libres con el mismo hash)
+                                $hashPdf = trim((string) ($candidato->hash ?? ''));
+                                if ($hashPdf !== '') {
+                                    $hermanos = IndiceArchivoPdf::where('hash', $hashPdf)
+                                        ->where('tipo', $tipo)
+                                        ->where('trabajado', 0)
+                                        ->lockForUpdate()
+                                        ->get();
+
+                                    // Si algún hermano ya está asignado a otro usuario, omitir este grupo por ahora
+                                    $algunoOcupado = $hermanos->contains(fn (IndiceArchivoPdf $h) => $h->asignado_a !== null && (int) $h->asignado_a !== $userId);
+                                    if ($algunoOcupado) {
+                                        foreach ($hermanos as $h) {
+                                            $excluirIds[] = $h->id;
+                                        }
+                                        return ['estado' => 'reintentar'];
+                                    }
+
+                                    $idsGrupo = $hermanos->pluck('id')->all();
+                                } else {
+                                    $idsGrupo = [$candidato->id];
+                                }
+
+                                $ahora = now();
+                                $afectados = IndiceArchivoPdf::whereIn('id', $idsGrupo)
+                                    ->where('trabajado', 0)
+                                    ->where(function ($q) use ($userId) {
+                                        $q->whereNull('asignado_a')
+                                          ->orWhere('asignado_a', $userId);
+                                    })
+                                    ->update([
+                                        'asignado_a'  => $userId,
+                                        'asignado_en' => $ahora,
+                                    ]);
+
+                                if ($afectados !== count($idsGrupo)) {
+                                    // Colisión concurrente: revertir reserva parcial y probar con el siguiente
+                                    throw new \RuntimeException('GRUPO_OCUPADO_CONCURRENTE');
+                                }
+
+                                $grupoFinal = IndiceArchivoPdf::whereIn('id', $idsGrupo)
+                                    ->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [$candidato->id])
+                                    ->orderBy('id', 'asc')
+                                    ->get();
+
+                                return [
+                                    'estado'    => 'ok',
+                                    'principal' => $candidato,
+                                    'grupo'     => $grupoFinal,
+                                ];
+                            });
+                        } catch (\RuntimeException $e) {
+                            if ($e->getMessage() === 'GRUPO_OCUPADO_CONCURRENTE') {
+                                continue;
                             }
-
-                            $idsGrupo = $hermanos->pluck('id')->all();
-                        } else {
-                            $idsGrupo = [$candidato->id];
+                            throw $e;
                         }
 
-                        $ahora = now();
-                        $afectados = IndiceArchivoPdf::whereIn('id', $idsGrupo)
-                            ->where('trabajado', 0)
-                            ->where(function ($q) use ($userId) {
-                                $q->whereNull('asignado_a')
-                                  ->orWhere('asignado_a', $userId);
-                            })
-                            ->update([
-                                'asignado_a'  => $userId,
-                                'asignado_en' => $ahora,
-                            ]);
-
-                        if ($afectados !== count($idsGrupo)) {
-                            // Colisión concurrente: revertir reserva parcial y probar con el siguiente
-                            throw new \RuntimeException('GRUPO_OCUPADO_CONCURRENTE');
+                        if (($resultado['estado'] ?? '') === 'sin_datos') {
+                            $agotadoAnio = true;
+                            break;
                         }
 
-                        $grupoFinal = IndiceArchivoPdf::whereIn('id', $idsGrupo)
-                            ->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [$candidato->id])
-                            ->orderBy('id', 'asc')
-                            ->get();
-
-                        return [
-                            'estado'    => 'ok',
-                            'principal' => $candidato,
-                            'grupo'     => $grupoFinal,
-                        ];
-                        });
-                    } catch (\RuntimeException $e) {
-                        if ($e->getMessage() === 'GRUPO_OCUPADO_CONCURRENTE') {
+                        if (($resultado['estado'] ?? '') === 'boleta_n') {
+                            $autoInconsistencias++;
+                            if ($onBoletaN !== null && !empty($resultado['pdf'])) {
+                                $onBoletaN($resultado['pdf']);
+                            }
                             continue;
                         }
-                        throw $e;
-                    }
 
-                    if (($resultado['estado'] ?? '') === 'sin_datos') {
-                        break;
-                    }
-
-                    if (($resultado['estado'] ?? '') === 'boleta_n') {
-                        $autoInconsistencias++;
-                        if ($onBoletaN !== null && !empty($resultado['pdf'])) {
-                            $onBoletaN($resultado['pdf']);
+                        if (($resultado['estado'] ?? '') === 'ok') {
+                            return [
+                                'principal'            => $resultado['principal'],
+                                'grupo'                => $resultado['grupo'],
+                                'fase'                 => $fase,
+                                'auto_inconsistencias' => $autoInconsistencias,
+                            ];
                         }
-                        continue;
                     }
 
-                    if (($resultado['estado'] ?? '') === 'ok') {
-                        return [
-                            'principal'            => $resultado['principal'],
-                            'grupo'                => $resultado['grupo'],
-                            'fase'                 => $fase,
-                            'auto_inconsistencias' => $autoInconsistencias,
-                        ];
+                    if ($agotadoAnio || $intentos >= $maxIntentos) {
+                        $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, $anioActual);
                     }
                 }
             }
@@ -272,56 +310,60 @@ class IndicePdfLocalService
             $claveReq = $fase['clave_requerida'] ?? null;
 
             foreach ([0, 1] as $sinDatos) {
-                if (count($candidatos) >= $limite) {
-                    break;
-                }
+                $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos);
 
-                $faltan = $limite - count($candidatos);
-                $loteLimit = min(400, max($faltan * 3, 120));
+                while ($anioActual !== null && count($candidatos) < $limite) {
+                    $faltan = $limite - count($candidatos);
+                    $loteLimit = min(400, max($faltan * 3, 120));
 
-                $rows = $this->consultaCola($tipo, $fase, $sinDatos)
-                    ->limit($loteLimit)
-                    ->get(['id', 'nombre', 'delegacion', 'paginas', 'hash', 'ruta', 'sin_datos_nombre', 'anio_nombre']);
+                    $rows = $this->consultaCola($tipo, $fase, $sinDatos, [], $anioActual)
+                        ->limit($loteLimit)
+                        ->get(['id', 'nombre', 'delegacion', 'paginas', 'hash', 'ruta', 'sin_datos_nombre', 'anio_nombre']);
 
-                foreach ($rows as $row) {
-                    $id = (int) $row->id;
-                    if (isset($idsMap[$id])) {
-                        continue;
+                    foreach ($rows as $row) {
+                        $id = (int) $row->id;
+                        if (isset($idsMap[$id])) {
+                            continue;
+                        }
+
+                        $nombreRaw = (string) $row->nombre;
+                        $nombreSinExt = preg_replace('/\.pdf$/i', '', $nombreRaw);
+
+                        if ($claveReq !== null && !preg_match('/^' . preg_quote($claveReq, '/') . '[_-]/', $nombreSinExt)) {
+                            continue;
+                        }
+
+                        if ($this->esBoletaN($nombreSinExt)) {
+                            continue;
+                        }
+
+                        $hashItem = trim((string) ($row->hash ?? ''));
+                        $hKey = strtolower($hashItem);
+                        if ($hKey !== '' && isset($hashesMap[$hKey])) {
+                            continue;
+                        }
+
+                        $idsMap[$id] = true;
+                        if ($hKey !== '') {
+                            $hashesMap[$hKey] = true;
+                        }
+
+                        $candidatos[$id] = [
+                            'id'         => $id,
+                            'nombre'     => $nombreRaw,
+                            'delegacion' => $row->delegacion,
+                            'paginas'    => (int) ($row->paginas ?? 0),
+                            'hash'       => $hashItem !== '' ? $hashItem : null,
+                            'en_captura' => false,
+                        ];
+
+                        if (count($candidatos) >= $limite) {
+                            break;
+                        }
                     }
 
-                    $nombreRaw = (string) $row->nombre;
-                    $nombreSinExt = preg_replace('/\.pdf$/i', '', $nombreRaw);
-
-                    if ($claveReq !== null && !preg_match('/^' . preg_quote($claveReq, '/') . '[_-]/', $nombreSinExt)) {
-                        continue;
-                    }
-
-                    if ($this->esBoletaN($nombreSinExt)) {
-                        continue;
-                    }
-
-                    $hashItem = trim((string) ($row->hash ?? ''));
-                    $hKey = strtolower($hashItem);
-                    if ($hKey !== '' && isset($hashesMap[$hKey])) {
-                        continue;
-                    }
-
-                    $idsMap[$id] = true;
-                    if ($hKey !== '') {
-                        $hashesMap[$hKey] = true;
-                    }
-
-                    $candidatos[$id] = [
-                        'id'         => $id,
-                        'nombre'     => $nombreRaw,
-                        'delegacion' => $row->delegacion,
-                        'paginas'    => (int) ($row->paginas ?? 0),
-                        'hash'       => $hashItem !== '' ? $hashItem : null,
-                        'en_captura' => false,
-                    ];
-
-                    if (count($candidatos) >= $limite) {
-                        break;
+                    if (count($candidatos) < $limite) {
+                        $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, $anioActual);
                     }
                 }
             }
