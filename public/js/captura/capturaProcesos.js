@@ -356,7 +356,9 @@ const CapturaProcesos = (() => {
         if (ctx.listaPdfs.length > 1) {
             const aviso = document.createElement("span");
             aviso.className = "inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-bold text-[11px] shrink-0";
-            aviso.innerHTML = '<i class="fa-solid fa-code-branch"></i> Elige 1 para conservar (la otra se elimina por criterio 02/12/2026):';
+            aviso.innerHTML = ctx.eleccionDuplicadoBloqueada
+                ? '<i class="fa-solid fa-lock"></i> Seleccionado para conservar (el otro se eliminará por criterio 02/12/2026):'
+                : '<i class="fa-solid fa-code-branch"></i> Elige 1 para conservar (el otro se eliminará por criterio 02/12/2026):';
             cont.appendChild(aviso);
         }
 
@@ -375,6 +377,9 @@ const CapturaProcesos = (() => {
         const indicesDif = detectarIndicesDiferentesGrupoHash(ctx.listaPdfs);
 
         const seleccionarSello = (itemSel, idxSel, esRecaptura = false) => {
+            if (ctx.listaPdfs.length > 1 && ctx.eleccionDuplicadoBloqueada && idxSel !== ctx.indiceActual) {
+                return;
+            }
             console.log(" Nombre del PDF seleccionado:", itemSel.nombre || null);
             console.log(
                 " PDFs del grupo (mismo hash):",
@@ -388,6 +393,9 @@ const CapturaProcesos = (() => {
                 }))
             );
             ctx.indiceActual = idxSel;
+            if (ctx.listaPdfs.length > 1) {
+                ctx.eleccionDuplicadoBloqueada = true;
+            }
             ctx.loteActualId = itemSel.sesion_id || ctx.loteActualId;
             ctx.loteActualNombre = itemSel.nombre || ctx.loteActualNombre;
             renderizarBarraGrupoHash(ctx);
@@ -401,6 +409,7 @@ const CapturaProcesos = (() => {
 
         ctx.listaPdfs.forEach((item, idx) => {
             const activo = idx === ctx.indiceActual;
+            const bloqueadoPorEleccion = ctx.listaPdfs.length > 1 && !!ctx.eleccionDuplicadoBloqueada && !activo;
             const segs = extraerSegmentosNombreSellos(item.nombre);
             let etiqueta = item.etiqueta_boton || String(idx + 1).padStart(4, "0");
 
@@ -416,7 +425,9 @@ const CapturaProcesos = (() => {
             const yaCapturado = !!item.capturado;
             const nombreCapturadoCompleto = item.nombre_capturado || normalizarNombreBase(item.nombre) || etiqueta;
 
-            if (activo) {
+            if (bloqueadoPorEleccion) {
+                wrapper.className = "inline-flex items-center rounded-md font-mono text-xs bg-gray-200 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-300 dark:border-gray-700 opacity-60 overflow-hidden select-none";
+            } else if (activo) {
                 wrapper.className = yaCapturado
                     ? "inline-flex items-center rounded-md font-mono text-xs bg-emerald-600 text-white shadow ring-2 ring-emerald-400 overflow-hidden"
                     : "inline-flex items-center rounded-md font-mono text-xs bg-sky-600 text-white shadow ring-2 ring-sky-400 overflow-hidden";
@@ -428,18 +439,25 @@ const CapturaProcesos = (() => {
 
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "px-2.5 py-1 font-extrabold hover:opacity-90 transition flex items-center gap-1.5";
-            btn.innerHTML = yaCapturado
-                ? `<i class="fa-solid fa-circle-check ${activo ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}"></i><span>${nombreCapturadoCompleto}</span>`
-                : `<span>${etiqueta}</span>`;
-            btn.title = yaCapturado
-                ? `Capturado como: ${nombreCapturadoCompleto} (clic para re-capturar)`
-                : `Seleccionar ${item.nombre || etiqueta}`;
-            btn.addEventListener("click", () => seleccionarSello(item, idx, yaCapturado));
+            if (bloqueadoPorEleccion) {
+                btn.disabled = true;
+                btn.className = "px-2.5 py-1 font-bold flex items-center gap-1.5 cursor-not-allowed line-through";
+                btn.innerHTML = `<i class="fa-solid fa-ban text-[10px]"></i><span>${etiqueta}</span>`;
+                btn.title = "Descartado: se eliminará automáticamente por criterio 02/12/2026";
+            } else {
+                btn.className = "px-2.5 py-1 font-extrabold hover:opacity-90 transition flex items-center gap-1.5";
+                btn.innerHTML = yaCapturado
+                    ? `<i class="fa-solid fa-circle-check ${activo ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}"></i><span>${nombreCapturadoCompleto}</span>`
+                    : `<span>${etiqueta}</span>`;
+                btn.title = yaCapturado
+                    ? `Capturado como: ${nombreCapturadoCompleto} (clic para re-capturar)`
+                    : `Seleccionar ${item.nombre || etiqueta} para conservar`;
+                btn.addEventListener("click", () => seleccionarSello(item, idx, yaCapturado));
+            }
 
             wrapper.appendChild(btn);
 
-            if (yaCapturado) {
+            if (yaCapturado && !bloqueadoPorEleccion) {
                 const btnRecapturar = document.createElement("button");
                 btnRecapturar.type = "button";
                 btnRecapturar.className = activo
@@ -455,22 +473,7 @@ const CapturaProcesos = (() => {
                 wrapper.appendChild(btnRecapturar);
             }
 
-            if (ctx.listaPdfs.length > 1) {
-                const btnEliminar = document.createElement("button");
-                btnEliminar.type = "button";
-                btnEliminar.className = activo
-                    ? "px-1.5 py-1 font-extrabold text-xs bg-sky-700 hover:bg-red-600 text-white border-l border-sky-400/50 transition"
-                    : "px-1.5 py-1 font-extrabold text-xs hover:bg-red-600 hover:text-white text-red-500 border-l border-indigo-200 dark:border-indigo-700 transition";
-                btnEliminar.innerHTML = "&times;";
-                btnEliminar.title = `Marcar ${item.nombre} como Eliminar (requiere autorización)`;
-                btnEliminar.addEventListener("click", (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    eliminarPdfDeGrupoHash(ctx, idx);
-                });
-
-                wrapper.appendChild(btnEliminar);
-            }
+            // En criterio 02/12/2026 no se muestra botón "×" de eliminar manual: el no elegido se elimina automáticamente
             cont.appendChild(wrapper);
         });
     }
@@ -1026,6 +1029,7 @@ const CapturaProcesos = (() => {
                         localStorage.setItem('val_delegacion_nombre', resp.delegacion.nombre);
                         localStorage.setItem('val_delegacion_clave', resp.delegacion.clave);
                     }
+                    ctx.eleccionDuplicadoBloqueada = false;
                     ctx.listaPdfs = resp.archivos;
                     ctx.indiceActual = idxPendientePre;
                     const itemPreActivo = ctx.listaPdfs[idxPendientePre] || resp.archivos[0];
@@ -1241,6 +1245,7 @@ const CapturaProcesos = (() => {
             }
 
             ctx.loteRutaRelativa = resp.ruta_relativa;
+            ctx.eleccionDuplicadoBloqueada = false;
             ctx.listaPdfs = resp.archivos || [];
 
             // Si algunos registros del grupo con mismo hash ya fueron capturados antes de recargar,

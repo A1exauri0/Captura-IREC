@@ -1088,6 +1088,7 @@
                 ctx.colaPrefetch = null;
                 ctx.loteActualId = data.lote_id;
                 ctx.loteActualNombre = data.lote;
+                ctx.eleccionDuplicadoBloqueada = false;
                 ctx.listaPdfs = data.archivos || [];
                 ctx.indiceActual = 0;
                 ctx.lblTotalPdf.innerText = ctx.delSeleccionada ? ctx.delSeleccionada.nombre : 'Delegación';
