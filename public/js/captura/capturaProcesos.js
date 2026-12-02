@@ -56,7 +56,7 @@ const CapturaProcesos = (() => {
 
         // Aplicar delegación detectada automáticamente y bloquear campo Del. hasta nueva autorización
         if (typeof window.aplicarDelegacionDetectada === 'function') {
-            window.aplicarDelegacionDetectada(ctx, false);
+            window.aplicarDelegacionDetectada(ctx, false, false);
         }
         if (typeof window.ajustarTodosInputsDinamicos === 'function') {
             window.ajustarTodosInputsDinamicos();
@@ -1244,7 +1244,7 @@ const CapturaProcesos = (() => {
             if (previewEl) previewEl.textContent = '—';
             ctx.txtNombre.value = "";
             if (typeof window.aplicarDelegacionDetectada === 'function') {
-                window.aplicarDelegacionDetectada(ctx, !!ctx.delegacionDesbloqueada);
+                window.aplicarDelegacionDetectada(ctx, !!ctx.delegacionDesbloqueada, true);
             }
             if (typeof window.ajustarTodosInputsDinamicos === 'function') {
                 window.ajustarTodosInputsDinamicos();
