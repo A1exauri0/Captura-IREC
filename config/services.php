@@ -49,6 +49,7 @@ return [
         'pdf_low_speed_time'       => max(15, (int) env('PDF_LOW_SPEED_TIME', 45)),
         'pdf_multipart_chunks'     => max(1, min(12, (int) env('PDF_MULTIPART_CHUNKS', 4))),
         'pdf_multipart_min_mb'     => max(1, (int) env('PDF_MULTIPART_MIN_MB', 4)),
+        'indice_local_activo'      => (bool) env('INDICE_LOCAL_ACTIVO', false),
     ],
 
     'biometrico' => [

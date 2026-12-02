@@ -19,6 +19,7 @@ use App\Models\AsignacionCapturaUsuario;
 use App\Models\CatalogoInconsistencia;
 use App\Models\FraccionamientoColonia;
 use App\Models\SolicitudRotacion;
+use App\Services\IndicePdfLocalService;
 use App\Services\PdfCacheService;
 use App\Services\PdfService;
 use App\Services\RutaPropuestaService;
@@ -517,10 +518,22 @@ class CapturaController extends Controller
         }
 
         // 0. Liberar sesiones expiradas (> 45 min inactivas)
+        $idsExpirados = ArchivoSesion::where('estado', 'en_captura')
+            ->whereNotNull('expira_en')
+            ->where('expira_en', '<', now())
+            ->pluck('indice_pdf_id')
+            ->filter()
+            ->values()
+            ->all();
+
         ArchivoSesion::where('estado', 'en_captura')
             ->whereNotNull('expira_en')
             ->where('expira_en', '<', now())
             ->delete();
+
+        if (!empty($idsExpirados)) {
+            app(IndicePdfLocalService::class)->liberar($idsExpirados);
+        }
 
         // 0.2. Garantizar que ningún PDF o hash esté asignado a dos capturistas al mismo tiempo
         // y enviar automáticamente a inconsistencias cualquier archivo mal nombrado con "N-" (posible boleta de inscripción).
@@ -903,6 +916,144 @@ class CapturaController extends Controller
         $delFiltro = ($asignacionActiva && $asignacionActiva->delegacion_id)
             ? Delegaciones::find($asignacionActiva->delegacion_id)
             : null;
+
+        // 2. MODO ÍNDICE LOCAL (tabla indice_archivos_pdfs en captura_irec con reserva atómica FOR UPDATE SKIP LOCKED)
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            try {
+                $skipIdsSesion = (array) $request->session()->pull('admin_skip_ids_local', []);
+                $excluirIdsLocal = array_values(array_filter(array_map('intval', $skipIdsSesion)));
+
+                $lock = \Illuminate\Support\Facades\Cache::lock('captura_asignar_pdf_lock', 10);
+                $reserva = $lock->block(8, function () use (
+                    $indiceLocal,
+                    $userId,
+                    $tipoDoc,
+                    $delFiltro,
+                    $excluirIdsLocal,
+                    $enviarAutoInconsistenciaBoleta
+                ) {
+                    return $indiceLocal->reservarSiguiente(
+                        (int) $userId,
+                        $tipoDoc,
+                        $delFiltro,
+                        function (\App\Models\IndiceArchivoPdf $pdfBoleta) use ($delFiltro, $enviarAutoInconsistenciaBoleta) {
+                            $nomSinExt = preg_replace('/\.pdf$/i', '', (string) $pdfBoleta->nombre);
+                            $delAuto = $delFiltro;
+                            if (!$delAuto && preg_match('/^(\d{2})[_-]/', $nomSinExt, $mClvAuto)) {
+                                $delAuto = Delegaciones::where('clave', $mClvAuto[1])->first();
+                            }
+                            $enviarAutoInconsistenciaBoleta($pdfBoleta->toArray(), $delAuto);
+                        },
+                        $excluirIdsLocal
+                    );
+                });
+
+                if (!$reserva || empty($reserva['principal'])) {
+                    return response()->json([
+                        'ok' => false,
+                        'mensaje' => 'No hay archivos PDF disponibles en indice_archivos_pdfs para capturar.',
+                    ]);
+                }
+
+                $principal = $reserva['principal'];
+                $grupoReservado = $reserva['grupo'];
+                $autoInconsistenciasCount += (int) ($reserva['auto_inconsistencias'] ?? 0);
+
+                $nombreSinExt = preg_replace('/\.pdf$/i', '', (string) ($principal->nombre ?? 'archivo'));
+                $delItem = $delFiltro;
+                if (!$delItem && preg_match('/^(\d{2})[_-]/', $nombreSinExt, $mClave)) {
+                    $delItem = Delegaciones::where('clave', $mClave[1])->first();
+                }
+                if (!$delItem && !empty($principal->delegacion)) {
+                    $delItem = Delegaciones::whereRaw('LOWER(nombre) = ?', [strtolower(trim((string) $principal->delegacion))])->first();
+                }
+
+                $pcActual = $this->obtenerPcActual($request, $usuario);
+                $nuevaSesion = null;
+                $archivosAsignados = [];
+
+                foreach ($grupoReservado as $idxItem => $pdfRow) {
+                    $pId = (int) $pdfRow->id;
+                    $pRuta = (string) ($pdfRow->ruta ?: ('stellum:' . $pId));
+                    $pRutaHash = hash('sha256', $pRuta);
+                    $pNombre = preg_replace('/\.pdf$/i', '', (string) ($pdfRow->nombre ?? 'archivo'));
+
+                    try {
+                        $ses = ArchivoSesion::updateOrCreate(
+                            ['ruta_hash' => $pRutaHash],
+                            [
+                                'user_id'        => $userId,
+                                'indice_pdf_id'  => $pId,
+                                'disco'          => 'indice_archivos_pdfs',
+                                'tipo_archivo'   => $tipoDoc,
+                                'delegacion_id'  => $delItem?->id,
+                                'pc'             => $pcActual,
+                                'archivo_nombre' => $pNombre,
+                                'ruta_origen'    => $pRuta,
+                                'paginas'        => (int) ($pdfRow->paginas ?: 1),
+                                'hash_pdf'       => $pdfRow->hash ?: null,
+                                'estado'         => 'en_captura',
+                                'tomado_en'      => now(),
+                                'expira_en'      => now()->addMinutes(45),
+                                'completado_en'  => null,
+                            ]
+                        );
+                    } catch (\Throwable $eSes) {
+                        continue;
+                    }
+
+                    if ($nuevaSesion === null) {
+                        $nuevaSesion = $ses;
+                    }
+
+                    $archivosAsignados[] = [
+                        'sesion_id'      => $ses->id,
+                        'indice_pdf_id'  => $pId,
+                        'ruta'           => 'stellum:' . $pId,
+                        'ruta_origen'    => $pRuta,
+                        'nombre'         => $pNombre,
+                        'etiqueta_boton' => $extraerEtiqueta($pNombre, count($archivosAsignados) + 1),
+                        'paginas'        => (int) ($pdfRow->paginas ?: 1),
+                        'hash'           => $pdfRow->hash ?: null,
+                        'tipo'           => $pdfRow->tipo ?: $tipoDoc,
+                        'clasificacion'  => $pdfRow->clasificacion ?: 'entregable',
+                    ];
+                }
+
+                if (!$nuevaSesion || empty($archivosAsignados)) {
+                    $indiceLocal->liberar($grupoReservado->pluck('id')->all());
+                    return response()->json([
+                        'ok' => false,
+                        'mensaje' => 'No se pudo inicializar la sesión del PDF seleccionado. Intenta nuevamente.',
+                    ]);
+                }
+
+                return response()->json([
+                    'ok'                           => true,
+                    'prefetch'                     => $esPrefetch,
+                    'fuente'                       => 'local',
+                    'lote_id'                      => $nuevaSesion->id,
+                    'lote'                         => $nombreSinExt,
+                    'delegacion'                   => $delItem ? [
+                        'id'     => $delItem->id,
+                        'clave'  => str_pad($delItem->clave ?? $delItem->id, 2, '0', STR_PAD_LEFT),
+                        'nombre' => $delItem->nombre,
+                    ] : null,
+                    'tipo_documento'               => $tipoDoc,
+                    'archivos'                     => $archivosAsignados,
+                    'mismo_hash'                   => count($archivosAsignados) > 1,
+                    'auto_inconsistencias_boleta'  => $autoInconsistenciasCount,
+                    'fuera_horario'                => false,
+                ]);
+            } catch (\Throwable $eLocal) {
+                \Illuminate\Support\Facades\Log::error('CapturaController::buscarPdf (local) error: ' . $eLocal->getMessage());
+                return response()->json([
+                    'ok'      => false,
+                    'mensaje' => 'Error al buscar el siguiente PDF en el índice local: ' . $eLocal->getMessage(),
+                ], 500);
+            }
+        }
 
         // 2. Consultar EXCLUSIVAMENTE indice_archivos_pdfs en Stellum (todas las entregas)
         // Orden operativo obligatorio:
@@ -1371,7 +1522,14 @@ class CapturaController extends Controller
             $sinDatosRef = preg_match('/^\d{2}_(?:0+_){4,6}\d{4}_/', $nombreRef) ? 1 : 0;
             $anioRef     = preg_match('/_((?:18|19|20)\d{2})_[^_]+_[^_]+(?:\.pdf)?$/i', $nombreRef, $mAnio) ? (int) $mAnio[1] : 0;
 
+            $idsIndiceLiberar = $sesiones->whereIn('id', $idsEliminar)->pluck('indice_pdf_id')->filter()->map(fn ($v) => (int) $v)->values()->all();
+
             ArchivoSesion::whereIn('id', $idsEliminar)->delete();
+            if (!empty($idsIndiceLiberar)) {
+                app(IndicePdfLocalService::class)->liberar($idsIndiceLiberar);
+                $prevSkip = (array) $request->session()->get('admin_skip_ids_local', []);
+                $request->session()->put('admin_skip_ids_local', array_slice(array_values(array_unique(array_merge($prevSkip, $idsIndiceLiberar))), -100));
+            }
             if ($maxIdGrupo > 0) {
                 $request->session()->put('admin_skip_after_id', $maxIdGrupo);
                 $request->session()->put('admin_skip_cursor', [
@@ -1395,7 +1553,7 @@ class CapturaController extends Controller
         abort_unless($usuario && $usuario->hasAnyRole(['superadmin', 'administrador']), 403, 'Solo administradores.');
 
         $tipoDoc = 'sellos';
-        $bridge = app(StellumBridgeService::class);
+        $indiceLocal = app(IndicePdfLocalService::class);
 
         // Excluir hashes que el admin acaba de ver o ya están completados
         $excluirHashes = ArchivoSesion::whereNotNull('hash_pdf')
@@ -1409,11 +1567,17 @@ class CapturaController extends Controller
             ->pluck('hash_pdf')
             ->all();
 
-        $resp = $bridge->buscarGrupoMismoHash($tipoDoc, $excluirHashes);
+        if ($indiceLocal->estaActivo()) {
+            $resp = $indiceLocal->grupoMismoHash($tipoDoc, $excluirHashes);
+        } else {
+            $bridge = app(StellumBridgeService::class);
+            $resp = $bridge->buscarGrupoMismoHash($tipoDoc, $excluirHashes);
+        }
+
         if (empty($resp['ok']) || empty($resp['items']) || count($resp['items']) < 2) {
             return response()->json([
                 'ok'      => false,
-                'mensaje' => $resp['error'] ?? 'No se encontró un grupo de varios PDFs con el mismo hash en Stellum (asegúrate de hacer git pull en Stellum).',
+                'mensaje' => $resp['error'] ?? 'No se encontró un grupo de varios PDFs con el mismo hash.',
             ]);
         }
 
@@ -1421,6 +1585,16 @@ class CapturaController extends Controller
         ArchivoSesion::where('user_id', $usuario->id)
             ->where('estado', 'en_captura')
             ->delete();
+        if ($indiceLocal->estaActivo()) {
+            $indiceLocal->liberarUsuario($usuario->id);
+            $idsGrupoAdmin = collect($resp['items'])->pluck('id')->filter()->map(fn ($v) => (int) $v)->all();
+            if (!empty($idsGrupoAdmin)) {
+                \App\Models\IndiceArchivoPdf::whereIn('id', $idsGrupoAdmin)->where('trabajado', 0)->update([
+                    'asignado_a'  => $usuario->id,
+                    'asignado_en' => now(),
+                ]);
+            }
+        }
 
         $extraerEtiqueta = function (string $nombreSinExt, int $orden): string {
             if (preg_match('/_(?:18|19|20)\d{2}_([A-Z0-9]{1,8})(?:_|$)/i', $nombreSinExt, $m)) {
@@ -1974,11 +2148,18 @@ class CapturaController extends Controller
         $decisionRevision = null;
         $motivosRevision = [];
 
+        $indiceLocal = app(IndicePdfLocalService::class);
+        $usarIndiceLocal = $indiceLocal->estaActivo();
+
         if ($archivoNuevoLimpio !== '' && !in_array($accion, ['mover_libros', 'eliminar'], true)) {
-            $bridge = app(StellumBridgeService::class);
             // Cuando se agrega un sello nuevo ($esSelloAgregado), no excluir el indice_pdf_id actual para verificar toda la tabla indice_archivos_pdfs
             $idExcluir = $esSelloAgregado ? null : $indicePdfId;
-            $check = $bridge->verificarExistenciaEnEntregables($archivoNuevoLimpio, $tipoDocumento, $idExcluir);
+            if ($usarIndiceLocal) {
+                $check = $indiceLocal->existeNombre($archivoNuevoLimpio, $tipoDocumento, $idExcluir);
+            } else {
+                $bridge = app(StellumBridgeService::class);
+                $check = $bridge->verificarExistenciaEnEntregables($archivoNuevoLimpio, $tipoDocumento, $idExcluir);
+            }
             if (!empty($check['existe']) && !empty($check['coincidencia'])) {
                 $col = $check['coincidencia'];
                 $revisar = true;
@@ -1998,7 +2179,9 @@ class CapturaController extends Controller
         if (in_array($accion, ['validado', 'renombrado'], true) && ($hashPdf || $esSelloAgregado)) {
             $esGrupoMismoHash = $esSelloAgregado
                 || $request->boolean('mismo_hash')
-                || ($hashPdf && ArchivoSesion::where('hash_pdf', $hashPdf)->count() > 1);
+                || ($hashPdf && ($usarIndiceLocal
+                    ? $indiceLocal->hermanosPorHash($hashPdf, $tipoDocumento)->count() > 1
+                    : ArchivoSesion::where('hash_pdf', $hashPdf)->count() > 1));
             if ($esGrupoMismoHash) {
                 $partesNombre = explode('_', str_replace('-', '_', $archivoNuevoLimpio ?: $archivoOriginalLimpio));
                 $seccionStr = isset($partesNombre[1]) ? trim($partesNombre[1]) : '';
@@ -2120,23 +2303,47 @@ class CapturaController extends Controller
         // (si es un sello agregado y aún quedan otros registros pendientes en el mismo PDF, mantener la sesión abierta)
         $mantenerSesionAbierta = $esSelloAgregado && $request->boolean('quedan_pendientes_en_pdf');
         if ($accion !== 'duplicar' && !$mantenerSesionAbierta) {
-            if ($sesionActiva && $sesionActiva->estado === 'en_captura') {
-                $sesionActiva->update([
-                    'estado'          => 'completado',
-                    'completado_en'   => now(),
-                    'tiempo_segundos' => $segs,
-                ]);
-            }
-            // Garantizar que no quede ninguna otra sesión huérfana en_captura del mismo indice_pdf_id para este usuario
-            if ($usuario && $indicePdfId) {
-                ArchivoSesion::where('user_id', $usuario->id)
-                    ->where('indice_pdf_id', $indicePdfId)
-                    ->where('estado', 'en_captura')
-                    ->update([
+            if ($usarIndiceLocal) {
+                // Marcar como trabajado en el índice local y liberar la fila de archivos_sesiones
+                $idsMarcarTrabajado = [];
+                if ($indicePdfId) {
+                    $idsMarcarTrabajado[] = (int) $indicePdfId;
+                }
+                if ($sesionActiva && $sesionActiva->indice_pdf_id) {
+                    $idsMarcarTrabajado[] = (int) $sesionActiva->indice_pdf_id;
+                }
+                if (!empty($idsMarcarTrabajado)) {
+                    $indiceLocal->marcarTrabajado($idsMarcarTrabajado, $usuario?->id);
+                }
+
+                if ($sesionActiva && $sesionActiva->estado === 'en_captura') {
+                    $sesionActiva->delete();
+                }
+                if ($usuario && $indicePdfId) {
+                    ArchivoSesion::where('user_id', $usuario->id)
+                        ->where('indice_pdf_id', $indicePdfId)
+                        ->where('estado', 'en_captura')
+                        ->delete();
+                }
+            } else {
+                if ($sesionActiva && $sesionActiva->estado === 'en_captura') {
+                    $sesionActiva->update([
                         'estado'          => 'completado',
                         'completado_en'   => now(),
                         'tiempo_segundos' => $segs,
                     ]);
+                }
+                // Garantizar que no quede ninguna otra sesión huérfana en_captura del mismo indice_pdf_id para este usuario
+                if ($usuario && $indicePdfId) {
+                    ArchivoSesion::where('user_id', $usuario->id)
+                        ->where('indice_pdf_id', $indicePdfId)
+                        ->where('estado', 'en_captura')
+                        ->update([
+                            'estado'          => 'completado',
+                            'completado_en'   => now(),
+                            'tiempo_segundos' => $segs,
+                        ]);
+                }
             }
         }
 
@@ -2816,6 +3023,11 @@ class CapturaController extends Controller
                 }
             }
 
+            //    b.2) Actualizar el hash en la tabla local indice_archivos_pdfs si existe
+            if (!empty($indiceIdsGrupo) && $hashNuevo !== '') {
+                app(IndicePdfLocalService::class)->actualizarHash($indiceIdsGrupo, $hashNuevo);
+            }
+
             //    c) En cualquier ruta física local accesible (si Captura-IREC y los PDFs comparten disco local)
             $rutasLocalesEscritas = [];
             $candidatasLocales = [$rutaFuenteFisica, $rutaOrigenReq, $sesionBase?->ruta_origen];
@@ -3408,6 +3620,7 @@ class CapturaController extends Controller
 
         if ($liberar) {
             ArchivoSesion::where('user_id', $userId)->where('estado', 'en_captura')->delete();
+            app(IndicePdfLocalService::class)->liberarUsuario((int) $userId);
             return response()->json([
                 'ok' => true,
                 'mensaje' => 'Sesión de archivo liberada correctamente.',

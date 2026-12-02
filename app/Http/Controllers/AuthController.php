@@ -117,6 +117,7 @@ class AuthController extends Controller
 
                 if ($sesionesActivas->isNotEmpty()) {
                     ArchivoSesion::whereIn('id', $sesionesActivas->pluck('id'))->delete();
+                    app(\App\Services\IndicePdfLocalService::class)->liberarUsuario((int) $user->id);
 
                     foreach ($sesionesActivas as $sesion) {
                         try {

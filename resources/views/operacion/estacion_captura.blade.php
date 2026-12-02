@@ -290,9 +290,10 @@
                             class="sello-seg w-full px-1.5 py-2 text-center font-mono font-bold text-base bg-gray-50 dark:bg-gray-800 border-2 border-gray-300 dark:border-gray-600 rounded-lg focus:border-brand focus:bg-white dark:focus:bg-gray-700 focus:outline-none">
                     </div>
                     <div class="relative shrink">
-                        <div id="menuSelloFracc" class="hidden absolute bottom-full mb-1.5 left-0 z-[80] min-w-[280px] max-h-60 overflow-y-auto rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-2xl py-1 text-left"></div>
+                        <div id="menuSelloFracc" class="hidden absolute bottom-full mb-1.5 left-0 z-[80] min-w-[310px] max-h-60 overflow-y-auto rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-2xl py-1 text-left"></div>
                         <div class="flex items-center justify-center gap-1 mb-1">
-                            <label for="selloFracc" class="text-[11px] font-bold text-gray-600 dark:text-gray-300" title="Escribe para filtrar, ↑/↓ para elegir, Tab/Enter para seleccionar o F2 para ver todo">6. Fracc.</label>
+                            <label for="selloFracc" class="text-[11px] font-bold text-gray-600 dark:text-gray-300" title="Escribe el número o nombre para filtrar, ↑/↓ para elegir, Tab/Enter para seleccionar o F2 para ver todo">6. Fracc.</label>
+                            <span id="badgeNumFracc" class="hidden text-[10px] font-mono font-extrabold px-1.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 leading-tight" title="Número/código del fraccionamiento en el catálogo"></span>
                             <button type="button" id="btnToggleMenuFracc" tabindex="-1" title="Ver catálogo de Fraccionamiento (F2)" class="text-[10px] px-1 rounded bg-sky-100 dark:bg-sky-900/60 text-sky-700 dark:text-sky-300 hover:bg-sky-200">▾</button>
                             <label id="wrapChkFraccAuto" class="hidden inline-flex items-center gap-0.5 cursor-pointer select-none"
                                 title="Usar fraccionamiento automático según el número de Libro (desmarca para escribir números manualmente)">
@@ -1484,6 +1485,9 @@
                 const nombreArmado = hayAlguno ? valores.join('_') : '';
                 txtNombreEl.value = nombreArmado;
                 if (previewEl) previewEl.textContent = hayAlguno ? nombreArmado : '—';
+                if (typeof actualizarBadgeNumFracc === 'function') {
+                    actualizarBadgeNumFracc();
+                }
                 txtNombreEl.dispatchEvent(new Event('input'));
             }
 
@@ -1496,23 +1500,73 @@
                 5: { abierto: false, opciones: [], activo: 0 },
             };
 
+            const badgeNumFracc = document.getElementById('badgeNumFracc');
             const mapaFraccALibro = {};
             const listaFraccCatalogoBd = [];
-            Object.entries(window.CATALOGO_FRACCIONAMIENTOS_POR_ID || {}).forEach(([idLibro, nombre]) => {
-                const nomNorm = String(nombre || '').trim().toUpperCase();
-                if (!nomNorm) return;
-                const num = parseInt(idLibro, 10);
-                if (num > 0 && !mapaFraccALibro[nomNorm]) {
-                    mapaFraccALibro[nomNorm] = String(num).padStart(2, '0');
-                }
-                if (!listaFraccCatalogoBd.includes(nomNorm)) {
-                    listaFraccCatalogoBd.push(nomNorm);
-                }
-            });
+            Object.entries(window.CATALOGO_FRACCIONAMIENTOS_POR_ID || {})
+                .map(([idLibro, nombre]) => {
+                    const id = parseInt(idLibro, 10);
+                    return {
+                        id,
+                        codigo: id > 0 ? String(id).padStart(2, '0') : '',
+                        valor: String(nombre || '').trim().toUpperCase(),
+                    };
+                })
+                .filter(item => item.id > 0 && item.valor)
+                .sort((a, b) => a.id - b.id)
+                .forEach((item) => {
+                    if (!mapaFraccALibro[item.valor]) {
+                        mapaFraccALibro[item.valor] = item.codigo;
+                    }
+                    listaFraccCatalogoBd.push(item);
+                });
 
             function buscarLibroPorFraccionamiento(valor) {
                 const v = String(valor || '').trim().toUpperCase().replace(/^\d+_/, '');
                 return mapaFraccALibro[v] || null;
+            }
+
+            function actualizarBadgeNumFracc(codigoForzado = null) {
+                if (!badgeNumFracc) return;
+                const fraccActual = (campos[5]?.value || '').trim().toUpperCase();
+                if (!fraccActual || /^\d+$/.test(fraccActual)) {
+                    badgeNumFracc.textContent = '';
+                    badgeNumFracc.classList.add('hidden');
+                    if (campos[5]) delete campos[5].dataset.codigoFracc;
+                    return;
+                }
+
+                let codigo = codigoForzado || null;
+                if (!codigo && campos[2]) {
+                    const libroVal = (campos[2].value || '').trim();
+                    if (/^\d+$/.test(libroVal)) {
+                        const numLib = parseInt(libroVal, 10);
+                        const nomPorLib = window.CATALOGO_FRACCIONAMIENTOS_POR_ID?.[numLib];
+                        if (nomPorLib && String(nomPorLib).trim().toUpperCase() === fraccActual.replace(/^\d+_/, '')) {
+                            codigo = String(numLib).padStart(2, '0');
+                        }
+                    }
+                }
+                if (!codigo && campos[5]?.dataset.codigoFracc) {
+                    const idGuardado = parseInt(campos[5].dataset.codigoFracc, 10);
+                    const nomGuardado = window.CATALOGO_FRACCIONAMIENTOS_POR_ID?.[idGuardado];
+                    if (nomGuardado && String(nomGuardado).trim().toUpperCase() === fraccActual.replace(/^\d+_/, '')) {
+                        codigo = String(idGuardado).padStart(2, '0');
+                    }
+                }
+                if (!codigo) {
+                    codigo = buscarLibroPorFraccionamiento(fraccActual);
+                }
+
+                if (codigo) {
+                    badgeNumFracc.textContent = '#' + codigo;
+                    badgeNumFracc.classList.remove('hidden');
+                    if (campos[5]) campos[5].dataset.codigoFracc = codigo;
+                } else {
+                    badgeNumFracc.textContent = '';
+                    badgeNumFracc.classList.add('hidden');
+                    if (campos[5]) delete campos[5].dataset.codigoFracc;
+                }
             }
 
             function establecerBloqueoLibro(bloqueado) {
@@ -1532,8 +1586,8 @@
             }
             window.establecerBloqueoLibro = establecerBloqueoLibro;
 
-            function sincronizarLibroDesdeFraccionamiento(valorFracc) {
-                const libroAuto = buscarLibroPorFraccionamiento(valorFracc);
+            function sincronizarLibroDesdeFraccionamiento(valorFracc, codigoExplicito = null) {
+                const libroAuto = codigoExplicito || buscarLibroPorFraccionamiento(valorFracc);
                 if (libroAuto && campos[2]) {
                     campos[2].value = libroAuto;
                     if (typeof window.ajustarAnchoInputDinamico === 'function') {
@@ -1544,20 +1598,22 @@
                     if (!window._fraccBloqueadoPorCatalogo) {
                         establecerBloqueoLibro(true);
                     }
-                } else if (window._libroBloqueadoPorFracc) {
-                    establecerBloqueoLibro(false);
+                    actualizarBadgeNumFracc(libroAuto);
+                } else {
+                    if (window._libroBloqueadoPorFracc) {
+                        establecerBloqueoLibro(false);
+                    }
+                    actualizarBadgeNumFracc(null);
                 }
             }
 
             function obtenerListaCatalogo(idx) {
-                if (idx === 3) return CapturaReglas.CATALOGO_TOMOS || [];
+                if (idx === 3) {
+                    return (CapturaReglas.CATALOGO_TOMOS || []).map(valor => ({ valor, codigo: null, id: null }));
+                }
                 if (idx === 5) {
-                    const base = CapturaReglas.CATALOGO_FRACCIONAMIENTO || [];
-                    const combinada = [...base];
-                    listaFraccCatalogoBd.forEach((nom) => {
-                        if (!combinada.includes(nom)) combinada.push(nom);
-                    });
-                    return combinada;
+                    const base = (CapturaReglas.CATALOGO_FRACCIONAMIENTO || []).map(valor => ({ valor, codigo: null, id: null }));
+                    return [...base, ...listaFraccCatalogoBd];
                 }
                 return [];
             }
@@ -1565,18 +1621,41 @@
             function filtrarOpcionesCatalogo(idx, valor, mostrarTodasSiVacio = false) {
                 const lista = obtenerListaCatalogo(idx);
                 const v = (valor || '').trim().toUpperCase();
-                if (!v || /^\d+$/.test(v)) {
+                if (!v) {
                     return mostrarTodasSiVacio ? lista.slice() : [];
+                }
+                if (/^\d+$/.test(v)) {
+                    if (idx !== 5) {
+                        return mostrarTodasSiVacio ? lista.slice() : [];
+                    }
+                    // '00' significa sin fraccionamiento (permite salto rápido a 7. Año)
+                    if (/^0{2,}$/.test(v)) {
+                        return [];
+                    }
+                    const numBuscado = parseInt(v, 10);
+                    const exactos = [];
+                    const empiezaCodigo = [];
+                    const contieneNombre = [];
+                    lista.forEach((item) => {
+                        if (item.id && numBuscado > 0 && item.id === numBuscado) {
+                            exactos.push(item);
+                        } else if (item.id && (String(item.id).startsWith(v) || (item.codigo && item.codigo.startsWith(v)))) {
+                            empiezaCodigo.push(item);
+                        } else if (item.valor.includes(v)) {
+                            contieneNombre.push(item);
+                        }
+                    });
+                    return [...exactos, ...empiezaCodigo, ...contieneNombre];
                 }
                 const mNum = v.match(/^(\d+_)(.*)$/);
                 const prefNum = mNum ? mNum[1] : '';
                 const base = mNum ? mNum[2] : v;
                 if (!base) {
-                    return mostrarTodasSiVacio ? lista.map(p => prefNum + p) : [];
+                    return mostrarTodasSiVacio ? lista.map(p => ({ ...p, valor: prefNum + p.valor })) : [];
                 }
-                const empieza = lista.filter(p => p.startsWith(base));
-                const contiene = lista.filter(p => !p.startsWith(base) && p.includes(base));
-                return [...empieza, ...contiene].map(p => prefNum + p);
+                const empieza = lista.filter(p => p.valor.startsWith(base));
+                const contiene = lista.filter(p => !p.valor.startsWith(base) && p.valor.includes(base));
+                return [...empieza, ...contiene].map(p => ({ ...p, valor: prefNum + p.valor }));
             }
 
             function cerrarMenuCatalogo(idx) {
@@ -1593,21 +1672,38 @@
             function aplicarOpcionCatalogo(idx, opcion) {
                 const campo = campos[idx];
                 if (!campo || !opcion) return;
+                const textoOpcion = typeof opcion === 'string' ? opcion : opcion.valor;
+                const codigoOpcion = (typeof opcion === 'object' && opcion) ? (opcion.codigo || null) : null;
+                if (!textoOpcion) return;
                 const maxLen = parseInt(campo.getAttribute('maxlength') || '55', 10);
-                campo.value = opcion.slice(0, maxLen);
+                campo.value = textoOpcion.slice(0, maxLen);
                 if (typeof window.ajustarAnchoInputDinamico === 'function') {
                     window.ajustarAnchoInputDinamico(campo);
                 }
-                if (idx === 3 && (opcion.toUpperCase().includes('ACTOS_Y_CONTRATOS') || opcion.toUpperCase().includes('CREDITO_AGRICOLA')) && campos[1]) {
+                if (idx === 3 && (textoOpcion.toUpperCase().includes('ACTOS_Y_CONTRATOS') || textoOpcion.toUpperCase().includes('CREDITO_AGRICOLA')) && campos[1]) {
                     campos[1].value = '02';
                 }
                 if (idx === 5) {
-                    sincronizarLibroDesdeFraccionamiento(campo.value);
+                    sincronizarLibroDesdeFraccionamiento(campo.value, codigoOpcion);
                 }
                 cerrarMenuCatalogo(idx);
                 construirNombreSellos();
                 campos[idx + 1]?.focus();
                 campos[idx + 1]?.select();
+            }
+
+            function formatearContenidoOpcionMenu(idx, op, activo) {
+                const texto = typeof op === 'string' ? op : op.valor;
+                const codigo = idx === 5
+                    ? ((typeof op === 'object' && op && op.codigo) ? op.codigo : buscarLibroPorFraccionamiento(texto))
+                    : null;
+                const etiquetaIzquierda = codigo
+                    ? `<span class="truncate flex items-center gap-1.5"><span class="inline-block px-1.5 rounded text-[11px] font-mono font-extrabold shrink-0 ${activo ? 'bg-white/20 text-white' : 'bg-sky-100 dark:bg-sky-900/70 text-sky-700 dark:text-sky-300'}">${codigo}</span><span class="truncate">${texto}</span></span>`
+                    : `<span class="truncate">${texto}</span>`;
+                const sufijoDerecha = activo
+                    ? `<span class="text-[10px] opacity-85 ml-2 shrink-0">Tab ↵</span>`
+                    : '';
+                return `${etiquetaIzquierda}${sufijoDerecha}`;
             }
 
             function renderMenuCatalogo(idx, opciones) {
@@ -1625,7 +1721,7 @@
                 menu.innerHTML = '';
                 const header = document.createElement('div');
                 header.className = 'px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 border-b border-gray-100 dark:border-gray-700 flex justify-between';
-                header.innerHTML = `<span>${idx === 3 ? 'Catálogo Tomo' : 'Catálogo Fracc.'}</span><span>↑↓ · Tab/Enter</span>`;
+                header.innerHTML = `<span>${idx === 3 ? 'Catálogo Tomo' : 'Catálogo Fracc. (Núm. / Nombre)'}</span><span>↑↓ · Tab/Enter</span>`;
                 menu.appendChild(header);
 
                 opciones.forEach((op, i) => {
@@ -1637,11 +1733,7 @@
                         (activo
                             ? 'bg-sky-600 text-white'
                             : 'text-gray-800 dark:text-gray-100 hover:bg-sky-50 dark:hover:bg-gray-700');
-                    const libroHint = idx === 5 ? buscarLibroPorFraccionamiento(op) : null;
-                    const sufijoDerecha = activo
-                        ? `<span class="text-[10px] opacity-85 ml-2 shrink-0">${libroHint ? 'L.' + libroHint + ' · ' : ''}Tab ↵</span>`
-                        : (libroHint ? `<span class="text-[10px] opacity-65 ml-2 shrink-0">L.${libroHint}</span>` : '');
-                    item.innerHTML = `<span class="truncate">${op}</span>${sufijoDerecha}`;
+                    item.innerHTML = formatearContenidoOpcionMenu(idx, op, activo);
                     item.addEventListener('mousedown', (ev) => {
                         ev.preventDefault();
                         aplicarOpcionCatalogo(idx, op);
@@ -1669,7 +1761,7 @@
                         (activo
                             ? 'bg-sky-600 text-white'
                             : 'text-gray-800 dark:text-gray-100 hover:bg-sky-50 dark:hover:bg-gray-700');
-                    btn.innerHTML = `<span>${est.opciones[i]}</span>${activo ? '<span class="text-[10px] opacity-85 ml-2">Tab ↵</span>' : ''}`;
+                    btn.innerHTML = formatearContenidoOpcionMenu(idx, est.opciones[i], activo);
                     if (activo) btn.scrollIntoView({ block: 'nearest' });
                 });
             }
@@ -1830,7 +1922,8 @@
                     const val = campo.value;
                     const maxLen = parseInt(campo.getAttribute('maxlength') || '0', 10);
                     const esSaltoDosDigitos = !isDeleting && (
-                        ((idx === 1 || idx === 3 || idx === 5) && /^\d{2}$/.test(val)) ||
+                        ((idx === 1 || idx === 3) && /^\d{2}$/.test(val)) ||
+                        (idx === 5 && /^\d{2}$/.test(val) && (esModoNumericoManualFracc() || val === '00' || !estadoMenu[5]?.abierto)) ||
                         ((idx === 2 || idx === 4) && /^0\d$/.test(val))
                     );
 

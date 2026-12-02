@@ -664,6 +664,37 @@ class PdfCacheService
                 ->all();
         }
 
+        // Si el índice local está activo, proteger asignado_a y marcar trabajado=1 como completados para purga
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            $asignadosLocal = \App\Models\IndiceArchivoPdf::where('trabajado', 0)
+                ->whereNotNull('asignado_a')
+                ->pluck('id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+            foreach ($asignadosLocal as $aid) {
+                $enCapturaIds[$aid] = true;
+            }
+
+            $idsEnDisco = [];
+            foreach (glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $fTmp) {
+                $fid = (int) basename($fTmp, '.pdf');
+                if ($fid > 0) {
+                    $idsEnDisco[] = $fid;
+                }
+            }
+            if (!empty($idsEnDisco)) {
+                $trabajadosDisco = \App\Models\IndiceArchivoPdf::whereIn('id', $idsEnDisco)
+                    ->where('trabajado', 1)
+                    ->pluck('id')
+                    ->map(fn ($v) => (int) $v)
+                    ->all();
+                foreach ($trabajadosDisco as $tid) {
+                    $completadosIds[$tid] = true;
+                }
+            }
+        }
+
         $archivos = [];
         $totalBytes = 0;
 
@@ -820,7 +851,46 @@ class PdfCacheService
             }
         }
 
-        // 2. Mismas fases exactas que CapturaController::buscarPdf()
+        // 2. MODO ÍNDICE LOCAL: consumir EXACTAMENTE la misma cola ordenada que CapturaController::buscarPdf()
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            $faltanLocal = max(0, $limite - count($candidatos));
+            if ($faltanLocal > 0) {
+                $idsYaMap = array_fill_keys(array_keys($candidatos), true);
+                $siguientesLocal = $indiceLocal->proximosEnCola($tipo, $faltanLocal, $hashesVistos, $idsYaMap);
+                foreach ($siguientesLocal as $lid => $lmeta) {
+                    $candidatos[$lid] = $lmeta;
+                }
+            }
+
+            $resultado = [];
+            $pos = 1;
+            foreach ($candidatos as $id => $meta) {
+                $path = $this->rutaArchivo($id);
+                $enCache = is_file($path) && (int) @filesize($path) > 100;
+                $bytes = $enCache ? (int) @filesize($path) : 0;
+                $resultado[] = [
+                    'pos'        => $pos++,
+                    'id'         => (int) $id,
+                    'nombre'     => $meta['nombre'],
+                    'delegacion' => $meta['delegacion'],
+                    'paginas'    => (int) $meta['paginas'],
+                    'hash'       => $meta['hash'],
+                    'en_captura' => (bool) $meta['en_captura'],
+                    'en_cache'   => $enCache,
+                    'mb'         => $enCache ? round($bytes / 1048576, 2) : 0.0,
+                    'bytes'      => $bytes,
+                ];
+            }
+
+            return [
+                'ok'    => true,
+                'error' => null,
+                'items' => $resultado,
+            ];
+        }
+
+        // 2. Mismas fases exactas que CapturaController::buscarPdf() (modo fallback Stellum)
         $fases = [
             ['delegacion' => null,               'q' => '01_', 'clave_requerida' => '01'],
             ['delegacion' => 'Tuxtla Gutiérrez', 'q' => null,  'clave_requerida' => '01'],
@@ -1201,6 +1271,18 @@ class PdfCacheService
                 ->map(fn ($v) => (int) $v)
                 ->flip()
                 ->all();
+        }
+
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            $asignadosLocal = \App\Models\IndiceArchivoPdf::where('trabajado', 0)
+                ->whereNotNull('asignado_a')
+                ->pluck('id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+            foreach ($asignadosLocal as $aid) {
+                $enCapturaIds[$aid] = true;
+            }
         }
 
         $deleted = 0;

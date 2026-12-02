@@ -5525,31 +5525,57 @@ class AuditoriaSellosController extends Controller
         // -----------------------------------------------------------------
         if (in_array($estado_trabajo, ['pendientes', 'todos'], true)) {
             $delFiltro = $delegacion_id ? DB::table('delegaciones')->where('id', $delegacion_id)->first() : null;
-            $bridge = app(\App\Services\StellumBridgeService::class);
             $tipoConsulta = $tipo_archivo ?: 'sellos';
+            $indiceLocal = app(\App\Services\IndicePdfLocalService::class);
 
             $itemsStellum = [];
-            $afterId = 0;
-            $maxPaginas = 4; // hasta 400 registros rápidos desde Stellum
-            for ($p = 0; $p < $maxPaginas; $p++) {
-                $resp = $bridge->listarIndice([
-                    'tipo'          => $tipoConsulta,
-                    'clasificacion' => 'entregable',
-                    'delegacion'    => $delFiltro?->nombre,
-                    'q'             => $busqueda,
-                    'after_id'      => $afterId,
-                    'limit'         => 100,
-                ]);
-                if (empty($resp['ok']) || empty($resp['items'])) {
-                    break;
+            if ($indiceLocal->estaActivo()) {
+                $qLocal = \App\Models\IndiceArchivoPdf::query()
+                    ->where('tipo', $tipoConsulta);
+                if ($estado_trabajo === 'pendientes') {
+                    $qLocal->where('trabajado', 0)->whereNull('asignado_a');
                 }
-                foreach ($resp['items'] as $it) {
-                    $itemsStellum[] = $it;
+                if ($delFiltro) {
+                    $claveDel = str_pad((string) ($delFiltro->clave ?? $delFiltro->id), 2, '0', STR_PAD_LEFT);
+                    $qLocal->where(function ($qd) use ($claveDel, $delFiltro) {
+                        $qd->where('clave_delegacion', $claveDel)
+                           ->orWhere('delegacion', $delFiltro->nombre);
+                    });
                 }
-                if (empty($resp['has_more']) || count($itemsStellum) >= 250) {
-                    break;
+                if (!empty($busqueda)) {
+                    $qLocal->where('nombre', 'like', $busqueda . '%');
                 }
-                $afterId = (int) ($resp['last_id'] ?? $afterId);
+                $itemsStellum = $qLocal
+                    ->orderBy('sin_datos_nombre', 'asc')
+                    ->orderBy('anio_nombre', 'desc')
+                    ->orderBy('id', 'desc')
+                    ->limit(250)
+                    ->get(['id', 'hash', 'delegacion', 'paginas', 'ruta', 'nombre', 'tipo', 'trabajado', 'asignado_a'])
+                    ->toArray();
+            } else {
+                $bridge = app(\App\Services\StellumBridgeService::class);
+                $afterId = 0;
+                $maxPaginas = 4; // hasta 400 registros rápidos desde Stellum
+                for ($p = 0; $p < $maxPaginas; $p++) {
+                    $resp = $bridge->listarIndice([
+                        'tipo'          => $tipoConsulta,
+                        'clasificacion' => 'entregable',
+                        'delegacion'    => $delFiltro?->nombre,
+                        'q'             => $busqueda,
+                        'after_id'      => $afterId,
+                        'limit'         => 100,
+                    ]);
+                    if (empty($resp['ok']) || empty($resp['items'])) {
+                        break;
+                    }
+                    foreach ($resp['items'] as $it) {
+                        $itemsStellum[] = $it;
+                    }
+                    if (empty($resp['has_more']) || count($itemsStellum) >= 250) {
+                        break;
+                    }
+                    $afterId = (int) ($resp['last_id'] ?? $afterId);
+                }
             }
 
             $idsIndice = collect($itemsStellum)->pluck('id')->filter()->values()->all();

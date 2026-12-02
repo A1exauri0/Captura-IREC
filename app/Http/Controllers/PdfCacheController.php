@@ -56,16 +56,25 @@ class PdfCacheController extends Controller
             ? min(100, round(($stats['total_mb'] / $stats['max_mb']) * 100, 1))
             : 0;
 
+        $indiceLocal = app(\App\Services\IndicePdfLocalService::class);
+        $resumenIndice = $indiceLocal->estaActivo()
+            ? $indiceLocal->resumenEstadisticas($tipo)
+            : null;
+
         return response()->json([
             'ok'               => true,
             'stats'            => array_merge($stats, ['porcentaje' => $porcentajeDisco]),
             'semaforo'         => $semaforo,
             'stellum_ok'       => (bool) ($proximos['ok'] ?? false),
             'stellum_error'    => $proximos['error'] ?? null,
+            'indice_local'     => $indiceLocal->estaActivo(),
             'resumen_proximos' => [
-                'total'      => count($itemsProximos),
-                'en_cache'   => $listosEnCache,
-                'pendientes' => max(0, count($itemsProximos) - $listosEnCache),
+                'total'              => count($itemsProximos),
+                'en_cache'           => $listosEnCache,
+                'pendientes'         => max(0, count($itemsProximos) - $listosEnCache),
+                'pendientes_totales' => $resumenIndice['pendientes'] ?? null,
+                'trabajados'         => $resumenIndice['trabajados'] ?? null,
+                'asignados'          => $resumenIndice['asignados'] ?? null,
             ],
             'proximos'         => $itemsProximos,
             'en_disco'         => $enDisco,
@@ -122,8 +131,10 @@ class PdfCacheController extends Controller
             return response()->json(['ok' => false, 'mensaje' => 'ID inválido.'], 422);
         }
 
-        $enCaptura = Schema::hasTable('archivos_sesiones')
-            && ArchivoSesion::where('indice_pdf_id', $id)->where('estado', 'en_captura')->exists();
+        $enCaptura = (Schema::hasTable('archivos_sesiones')
+            && ArchivoSesion::where('indice_pdf_id', $id)->where('estado', 'en_captura')->exists())
+            || (app(\App\Services\IndicePdfLocalService::class)->estaActivo()
+                && \App\Models\IndiceArchivoPdf::where('id', $id)->where('trabajado', 0)->whereNotNull('asignado_a')->exists());
 
         if ($enCaptura && !$request->boolean('forzar', false)) {
             return response()->json([
