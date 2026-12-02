@@ -1135,8 +1135,11 @@ class PdfCacheService
                 $path = $this->rutaArchivo($id);
                 $enCache = is_file($path) && (int) @filesize($path) > 100;
                 $bytes = $enCache ? (int) @filesize($path) : 0;
+                $mtime = $enCache ? (int) @filemtime($path) : null;
+                $posicionActual = $pos++;
                 $resultado[] = [
-                    'pos'        => $pos++,
+                    'posicion'   => $posicionActual,
+                    'pos'        => $posicionActual,
                     'id'         => (int) $id,
                     'nombre'     => $meta['nombre'],
                     'delegacion' => $meta['delegacion'],
@@ -1146,6 +1149,7 @@ class PdfCacheService
                     'en_cache'   => $enCache,
                     'mb'         => $enCache ? round($bytes / 1048576, 2) : 0.0,
                     'bytes'      => $bytes,
+                    'mtime'      => $mtime ? date('Y-m-d H:i:s', $mtime) : null,
                 ];
             }
 
