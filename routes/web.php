@@ -18,6 +18,7 @@ use App\Http\Controllers\PcCapturaController;
 use App\Http\Controllers\PdfCacheController;
 use App\Http\Controllers\RotacionesCalidadController;
 use App\Http\Controllers\ReporteErrorController;
+use App\Http\Controllers\AsistenciaReporteController;
 
 // =========================================================================
 // AUTENTICACIÓN
@@ -199,6 +200,13 @@ Route::middleware(['auth'])->group(function () {
             Route::put('/{id}', [TurnoController::class, 'update'])->name('update');
             Route::delete('/{id}', [TurnoController::class, 'destroy'])->name('destroy');
             Route::post('/asignar', [TurnoController::class, 'asignarUsuarios'])->name('asignar');
+        });
+
+        // Asistencias biométricas y reportes (Excel matriz RE/RS + CSV Detallado)
+        Route::name('admin.asistencias.')->prefix('asistencias')->group(function () {
+            Route::get('/', [AsistenciaReporteController::class, 'index'])->name('index');
+            Route::get('/exportar-excel', [AsistenciaReporteController::class, 'exportarExcel'])->name('exportar_excel');
+            Route::get('/exportar-csv', [AsistenciaReporteController::class, 'exportarCsv'])->name('exportar_csv');
         });
 
         // Catálogos: Rutas PDF, CRUD Delegaciones y CRUD Municipios/Localidades
