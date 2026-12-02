@@ -744,9 +744,10 @@ class CapturaController extends Controller
             $hashGrupo = trim((string) ($primera->hash_pdf ?? ''));
 
             // Si el PDF pertenece a un grupo con el mismo hash y el usuario ya capturó algunos sellos pero aún le faltan otros
-            // (por ejemplo tras recargar la página), incluir todos los hermanos del grupo marcando capturado=true en los ya completados
+            // (por ejemplo tras recargar la página), incluir los hermanos del mismo lote marcando capturado=true en los ya completados
+            // (excluyendo los que fueron marcados como eliminar/mover_libros/inconsistencia).
             if ($hashGrupo !== '' && $userId) {
-                $ventanaInicio = $primera->tomado_en ? $primera->tomado_en->copy()->subHours(12) : now()->subHours(12);
+                $ventanaInicio = $primera->tomado_en ? $primera->tomado_en->copy()->subMinutes(5) : now()->subMinutes(5);
                 $todasDelGrupo = ArchivoSesion::where('user_id', $userId)
                     ->where(function ($q) use ($hashGrupo) {
                         $q->where('hash_pdf', $hashGrupo)
@@ -777,9 +778,6 @@ class CapturaController extends Controller
             $primeraPendiente = null;
             foreach (array_values($grupoSesiones) as $idx => $ses) {
                 $yaCapturado = ($ses->estado === 'completado');
-                if (!$yaCapturado && !$primeraPendiente) {
-                    $primeraPendiente = $ses;
-                }
                 $nombreCapturado = null;
                 $auditoriaIdSes = null;
                 if ($yaCapturado) {
@@ -792,12 +790,21 @@ class CapturaController extends Controller
                                 $q->where('archivo_original', preg_replace('/\.pdf$/i', '', (string) $ses->archivo_nombre));
                             }
                         })
+                        ->where('accion', '!=', 'rotar_pagina')
                         ->orderByDesc('id')
-                        ->first(['id', 'archivo_nuevo']);
+                        ->first(['id', 'archivo_nuevo', 'accion']);
+                    // Si el hermano fue eliminado explícitamente (×), movido a libros o marcado como inconsistencia,
+                    // NO volver a mostrarlo en la barra como "ya capturado".
+                    if ($audPrev && in_array($audPrev->accion, ['eliminar', 'mover_libros', 'inconsistencia'], true)) {
+                        continue;
+                    }
                     if ($audPrev) {
                         $auditoriaIdSes = (int) $audPrev->id;
                         $nombreCapturado = $audPrev->archivo_nuevo ?: null;
                     }
+                }
+                if (!$yaCapturado && !$primeraPendiente) {
+                    $primeraPendiente = $ses;
                 }
                 $archivosGrupo[] = [
                     'sesion_id'        => $ses->id,
@@ -807,7 +814,7 @@ class CapturaController extends Controller
                     'ruta_origen'      => $ses->ruta_origen,
                     'nombre'           => $ses->archivo_nombre,
                     'nombre_capturado' => $nombreCapturado,
-                    'etiqueta_boton'   => $extraerEtiqueta((string) $ses->archivo_nombre, $idx + 1),
+                    'etiqueta_boton'   => $extraerEtiqueta((string) $ses->archivo_nombre, count($archivosGrupo) + 1),
                     'paginas'          => (int) $ses->paginas,
                     'hash'             => $ses->hash_pdf,
                     'hash_anterior'    => $ses->hash_anterior ?: $ses->hash_pdf,
@@ -838,13 +845,45 @@ class CapturaController extends Controller
                 ->update(['expira_en' => now()->addMinutes(45)]);
 
             // Si es petición de precarga en segundo plano (prefetch=1):
-            // - Si ya tiene un 2.º PDF en sesión, devolver ese 2.º PDF sin abrir un 3.º.
-            // - Si solo tiene 1 PDF en sesión, continuar abajo para asignarle el 2.º PDF en archivos_sesiones.
+            // - Nunca devolver el mismo grupo/hash que el usuario ya tiene activo en pantalla.
+            // - Si ya existe otro grupo activo en sesión distinto al actual, devolver ese sin abrir un 3.º.
+            // - Si solo tiene 1 PDF en sesión (el actual), continuar abajo para asignarle el 2.º PDF en archivos_sesiones.
             if ($esPrefetch) {
-                if (count($listaGruposActivos) >= 2) {
-                    $payloadPrefetch = $formatearGrupoSesion($listaGruposActivos[1]);
+                $excluirHash = strtolower(trim((string) $request->query('excluir_hash', '')));
+                $excluirSesIds = array_values(array_filter(array_map(
+                    'intval',
+                    explode(',', (string) $request->query('excluir_sesion_ids', ''))
+                )));
+
+                $grupoPrefetch = null;
+                foreach ($listaGruposActivos as $idxG => $gSes) {
+                    $hG = strtolower(trim((string) ($gSes[0]->hash_pdf ?? '')));
+                    $idsG = array_map(fn ($s) => (int) $s->id, $gSes);
+                    $esMismoQueActual = ($excluirHash !== '' && $hG !== '' && $hG === $excluirHash)
+                        || (!empty($excluirSesIds) && count(array_intersect($idsG, $excluirSesIds)) > 0);
+                    if ($esMismoQueActual) {
+                        continue;
+                    }
+                    // Compatibilidad si un cliente viejo no envía exclusión: omitir el 1.er grupo activo
+                    if ($excluirHash === '' && empty($excluirSesIds) && $idxG === 0) {
+                        continue;
+                    }
+                    $grupoPrefetch = $gSes;
+                    break;
+                }
+
+                if ($grupoPrefetch !== null) {
+                    $payloadPrefetch = $formatearGrupoSesion($grupoPrefetch);
                     $payloadPrefetch['prefetch'] = true;
                     return response()->json($payloadPrefetch);
+                }
+
+                if (count($listaGruposActivos) >= 2) {
+                    return response()->json([
+                        'ok'       => false,
+                        'prefetch' => true,
+                        'mensaje'  => 'Ya existen grupos activos en sesión.',
+                    ]);
                 }
             } else {
                 // Petición principal: devolver el PDF #1 como activo y, si ya existe el PDF #2 en sesión, adjuntarlo en prefetch_data

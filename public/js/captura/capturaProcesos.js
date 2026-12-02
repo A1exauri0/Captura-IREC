@@ -238,6 +238,7 @@ const CapturaProcesos = (() => {
         if (item.es_sello_agregado) {
             ctx.listaPdfs.splice(idxEliminar, 1);
             if (ctx.listaPdfs.length === 0 || ctx.listaPdfs.every(p => p.capturado)) {
+                invalidarPrefetchPendiente(ctx, false);
                 ctx.listaPdfs = [];
                 renderizarBarraGrupoHash(ctx);
                 await cargarLoteDesdeServidor(ctx);
@@ -295,6 +296,7 @@ const CapturaProcesos = (() => {
             ctx.listaPdfs.splice(idxEliminar, 1);
 
             if (ctx.listaPdfs.length === 0 || ctx.listaPdfs.every(p => p.capturado)) {
+                invalidarPrefetchPendiente(ctx, false);
                 ctx.listaPdfs = [];
                 renderizarBarraGrupoHash(ctx);
                 await cargarLoteDesdeServidor(ctx);
@@ -498,6 +500,145 @@ const CapturaProcesos = (() => {
     }
 
     /**
+     * Verifica si dos grupos de PDFs (arrays de items de listaPdfs) se solapan por hash, sesion_id o indice_pdf_id.
+     */
+    function gruposPdfSeSolapan(grupoA, grupoB) {
+        if (!Array.isArray(grupoA) || !Array.isArray(grupoB) || grupoA.length === 0 || grupoB.length === 0) {
+            return false;
+        }
+        const hashesA = new Set();
+        const sesionesA = new Set();
+        const indicesA = new Set();
+        grupoA.forEach(item => {
+            if (!item) return;
+            const h1 = String(item.hash || '').trim().toLowerCase();
+            const h2 = String(item.hash_anterior || '').trim().toLowerCase();
+            if (h1) hashesA.add(h1);
+            if (h2) hashesA.add(h2);
+            if (item.sesion_id) sesionesA.add(String(item.sesion_id));
+            if (item.indice_pdf_id) indicesA.add(String(item.indice_pdf_id));
+        });
+        return grupoB.some(item => {
+            if (!item) return false;
+            const h1 = String(item.hash || '').trim().toLowerCase();
+            const h2 = String(item.hash_anterior || '').trim().toLowerCase();
+            if ((h1 && hashesA.has(h1)) || (h2 && hashesA.has(h2))) return true;
+            if (item.sesion_id && sesionesA.has(String(item.sesion_id))) return true;
+            if (item.indice_pdf_id && indicesA.has(String(item.indice_pdf_id))) return true;
+            return false;
+        });
+    }
+
+    function revocarBlobSeguro(blobUrl) {
+        if (!blobUrl || typeof blobUrl !== 'string' || !blobUrl.startsWith('blob:')) return;
+        setTimeout(() => {
+            try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+        }, 2000);
+    }
+
+    async function validarBlobPdf(blob) {
+        if (!blob || !(blob instanceof Blob) || blob.size < 100) {
+            return null;
+        }
+        try {
+            const header = await blob.slice(0, 16).text();
+            if (!header.includes('%PDF')) {
+                return null;
+            }
+        } catch (_) {
+            return null;
+        }
+        return blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+    }
+
+    function blobMetaCoincideConPdf(meta, pdf) {
+        if (!meta || !pdf) return false;
+        const hMeta = String(meta.hash || '').trim().toLowerCase();
+        const hPdf1 = String(pdf.hash || '').trim().toLowerCase();
+        const hPdf2 = String(pdf.hash_anterior || '').trim().toLowerCase();
+        if (hMeta && (hMeta === hPdf1 || hMeta === hPdf2)) return true;
+        if (meta.indice_pdf_id && pdf.indice_pdf_id && String(meta.indice_pdf_id) === String(pdf.indice_pdf_id)) return true;
+        if (meta.sesion_id && pdf.sesion_id && String(meta.sesion_id) === String(pdf.sesion_id)) return true;
+        return false;
+    }
+
+    function limpiarVisorPdf(visor) {
+        if (!visor) return;
+        const prevBlob = visor.dataset.blobUrl || null;
+        visor.onload = null;
+        visor.dataset.blobUrl = "";
+        visor.dataset.pdfId = "";
+        visor.style.transform = "none";
+        visor.dataset.rotation = "0";
+        if (visor.src !== 'about:blank') {
+            visor.src = "about:blank";
+        }
+        if (prevBlob) {
+            revocarBlobSeguro(prevBlob);
+        }
+    }
+
+    function montarBlobEnVisor(ctx, visor, blobUrl, pdf, miCargaSeq, alCargar = null) {
+        if (!visor || miCargaSeq !== ctx.cargaPdfSeq) {
+            revocarBlobSeguro(blobUrl);
+            return;
+        }
+        const prevBlob = (visor.dataset.blobUrl && visor.dataset.blobUrl !== blobUrl) ? visor.dataset.blobUrl : null;
+        const pdfIdTag = String((pdf && (pdf.indice_pdf_id || pdf.sesion_id || pdf.nombre)) || '');
+        const asignarSrc = () => {
+            if (miCargaSeq !== ctx.cargaPdfSeq) {
+                revocarBlobSeguro(blobUrl);
+                return;
+            }
+            visor.dataset.blobUrl = blobUrl;
+            visor.dataset.pdfId = pdfIdTag;
+            visor.style.transform = "none";
+            visor.dataset.rotation = "0";
+            let listoLlamado = false;
+            const finalizar = () => {
+                if (listoLlamado || miCargaSeq !== ctx.cargaPdfSeq) return;
+                listoLlamado = true;
+                visor.onload = null;
+                ocultarCargando();
+                if (typeof alCargar === 'function') alCargar();
+            };
+            visor.onload = finalizar;
+            visor.src = blobUrl;
+            if (typeof window.sincronizarPaginasDesdeBlob === 'function') {
+                window.sincronizarPaginasDesdeBlob(blobUrl);
+            }
+            // Fallback por si el visor PDF nativo no dispara onload en blob:
+            setTimeout(finalizar, 900);
+            if (prevBlob) {
+                revocarBlobSeguro(prevBlob);
+            }
+        };
+
+        // Forzar reinicio limpio del plugin PDF de Chrome/Edge si ya tenía otro documento montado
+        if (prevBlob || (visor.src && visor.src !== 'about:blank')) {
+            visor.onload = null;
+            visor.src = "about:blank";
+            requestAnimationFrame(asignarSrc);
+        } else {
+            asignarSrc();
+        }
+    }
+
+    function invalidarPrefetchPendiente(ctx, conservarColaSiValida = false) {
+        ctx.prefetchSeq = (ctx.prefetchSeq || 0) + 1;
+        if (ctx.timerPrefetch) {
+            clearTimeout(ctx.timerPrefetch);
+            ctx.timerPrefetch = null;
+        }
+        if (!conservarColaSiValida && ctx.colaPrefetch) {
+            if (ctx.colaPrefetch.blobUrl) {
+                revocarBlobSeguro(ctx.colaPrefetch.blobUrl);
+            }
+            ctx.colaPrefetch = null;
+        }
+    }
+
+    /**
      * Precarga en segundo plano el 2.º PDF que trabajará el capturista (reservándolo en archivos_sesiones
      * y descargando su Blob PDF en memoria) para que el cambio al terminar el actual sea instantáneo.
      * Aplica un retraso escalonado aleatorio (6–14 s) cuando se llama automáticamente para evitar que
@@ -513,44 +654,86 @@ const CapturaProcesos = (() => {
                 clearTimeout(ctx.timerPrefetch);
                 ctx.timerPrefetch = null;
             }
+            const seqProgramado = ctx.prefetchSeq || 0;
             const delayMs = 6000 + Math.floor(Math.random() * 8000);
             ctx.timerPrefetch = setTimeout(() => {
                 ctx.timerPrefetch = null;
+                if ((ctx.prefetchSeq || 0) !== seqProgramado) return;
                 precargarSiguientePdfEnSegundoPlano(ctx, null, true);
             }, delayMs);
             return;
         }
 
+        const miSeq = ctx.prefetchSeq || 0;
+        const grupoActualSnapshot = Array.isArray(ctx.listaPdfs) ? ctx.listaPdfs.slice() : [];
+        const excluirHash = grupoActualSnapshot
+            .map(p => String((p && (p.hash || p.hash_anterior)) || '').trim())
+            .find(h => h !== '') || '';
+        const excluirSesionIds = grupoActualSnapshot
+            .map(p => p && p.sesion_id ? String(p.sesion_id) : '')
+            .filter(id => id !== '');
+
         ctx.precargandoEnCurso = true;
         try {
             const dirId = ctx.dirSeleccionado ? ctx.dirSeleccionado.id : 'irec';
-            const resp = datosPrefetchExistentes || await CapturaArchivos.buscarPdf(dirId, null, { prefetch: true });
+            const resp = datosPrefetchExistentes || await CapturaArchivos.buscarPdf(dirId, null, {
+                prefetch: true,
+                excluir_hash: excluirHash,
+                excluir_sesion_ids: excluirSesionIds,
+            });
+            if ((ctx.prefetchSeq || 0) !== miSeq) {
+                return;
+            }
             if (!resp || !resp.ok || !Array.isArray(resp.archivos) || resp.archivos.length === 0) {
+                return;
+            }
+            // Descartar si el prefetch devolvió el mismo grupo/hash que ya está en pantalla o sin pendientes
+            if (
+                gruposPdfSeSolapan(ctx.listaPdfs, resp.archivos) ||
+                gruposPdfSeSolapan(grupoActualSnapshot, resp.archivos) ||
+                !resp.archivos.some(p => !p.capturado)
+            ) {
                 return;
             }
 
             let blobUrl = null;
+            const primerPdf = resp.archivos.find(p => !p.capturado) || resp.archivos[0];
             try {
-                const primerPdf = resp.archivos[0];
-                if (vpnDirHandle && primerPdf.ruta_origen) {
-                    const blobVpn = await leerPdfDesdeCarpetaVpn(primerPdf.ruta_origen);
-                    if (blobVpn) {
-                        blobUrl = URL.createObjectURL(blobVpn);
-                    }
+                let blobRaw = null;
+                if ((vpnDirHandle || vpnArchivosMapa) && primerPdf.ruta_origen) {
+                    blobRaw = await leerPdfDesdeCarpetaVpn(primerPdf.ruta_origen);
                 }
-                if (!blobUrl) {
+                if (!blobRaw) {
                     const url = CapturaArchivos.urlVerPdf(dirId, primerPdf.ruta);
                     const rBlob = await fetch(url, { credentials: 'same-origin' });
                     if (rBlob.ok) {
-                        const blob = await rBlob.blob();
-                        blobUrl = URL.createObjectURL(blob);
+                        blobRaw = await rBlob.blob();
                     }
+                }
+                const blobValido = await validarBlobPdf(blobRaw);
+                if (blobValido) {
+                    blobUrl = URL.createObjectURL(blobValido);
                 }
             } catch (eBlob) {
                 console.warn("No se pudo pre-descargar el Blob del 2.º PDF en segundo plano:", eBlob);
             }
 
-            ctx.colaPrefetch = { resp, blobUrl };
+            if ((ctx.prefetchSeq || 0) !== miSeq || gruposPdfSeSolapan(ctx.listaPdfs, resp.archivos)) {
+                if (blobUrl) {
+                    revocarBlobSeguro(blobUrl);
+                }
+                return;
+            }
+
+            ctx.colaPrefetch = {
+                resp,
+                blobUrl,
+                meta: primerPdf ? {
+                    indice_pdf_id: primerPdf.indice_pdf_id || null,
+                    sesion_id: primerPdf.sesion_id || null,
+                    hash: primerPdf.hash || primerPdf.hash_anterior || null,
+                } : null,
+            };
             console.log(
                 "⚡ [2.º PDF en sesión listo en segundo plano]:",
                 resp.archivos.map(a => a.nombre)
@@ -567,11 +750,19 @@ const CapturaProcesos = (() => {
      * @param {object} ctx - Contexto de ejecución.
      */
     function cargarPdfActual(ctx) {
+        // Secuencia monotónica para descartar cualquier descarga/VPN lenta de un PDF anterior
+        const miCargaSeq = (ctx.cargaPdfSeq = (ctx.cargaPdfSeq || 0) + 1);
+        if (ctx.abortPdfFetch) {
+            try { ctx.abortPdfFetch.abort(); } catch (_) {}
+            ctx.abortPdfFetch = null;
+        }
+
+        const visor = document.getElementById("pdfViewer");
         renderizarBarraGrupoHash(ctx);
         if (ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) {
             ctx.lblEstado.innerHTML =
                 '<span class="text-gray-500">No hay más PDFs en este lote</span>';
-            document.getElementById("pdfViewer").src = "about:blank";
+            limpiarVisorPdf(visor);
             return;
         }
         if (ctx.indiceActual >= ctx.listaPdfs.length) {
@@ -624,29 +815,26 @@ const CapturaProcesos = (() => {
             delegacion: ctx.delSeleccionada || null,
         });
 
-        // Si el Blob ya fue pre-descargado en segundo plano, mostrarlo de forma instantánea (0 ms)
-        if (ctx.blobPrecargadoActual) {
-            const blobUrlListo = ctx.blobPrecargadoActual;
-            ctx.blobPrecargadoActual = null;
-            const visor = document.getElementById("pdfViewer");
-            if (visor.dataset.blobUrl && visor.dataset.blobUrl !== blobUrlListo) {
-                URL.revokeObjectURL(visor.dataset.blobUrl);
-            }
-            visor.dataset.blobUrl = blobUrlListo;
-            visor.style.transform = "none";
-            visor.dataset.rotation = "0";
-            visor.src = blobUrlListo;
-            if (typeof window.sincronizarPaginasDesdeBlob === 'function') {
-                window.sincronizarPaginasDesdeBlob(blobUrlListo);
-            }
-            ocultarCargando();
+        // Si el Blob ya fue pre-descargado en segundo plano Y corresponde exactamente a este PDF, montarlo con refresco limpio
+        const blobPre = ctx.blobPrecargadoActual || null;
+        const metaPre = ctx.blobPrecargadoMeta || null;
+        ctx.blobPrecargadoActual = null;
+        ctx.blobPrecargadoMeta = null;
+
+        if (blobPre && (!metaPre || blobMetaCoincideConPdf(metaPre, pdf))) {
+            montarBlobEnVisor(ctx, visor, blobPre, pdf, miCargaSeq);
             reiniciarCaptura(ctx);
             precargarNumeroRegistroSiGrupoHash(ctx);
             const pfPend = ctx.pendingPrefetchData || null;
             ctx.pendingPrefetchData = null;
             precargarSiguientePdfEnSegundoPlano(ctx, pfPend);
             return;
+        } else if (blobPre) {
+            revocarBlobSeguro(blobPre);
         }
+
+        // Limpiar de inmediato el visor para que NUNCA quede el PDF anterior visible mientras descarga el nuevo
+        limpiarVisorPdf(visor);
 
         mostrarCargando((vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto) ? "Cargando PDF vía conexión directa (VPN)..." : "Cargando PDF...");
         const boxVpnCargando = document.getElementById('boxAccionVpnCargando');
@@ -660,9 +848,6 @@ const CapturaProcesos = (() => {
 
         // Si el usuario activó Conexión Directa (VPN), leerlo directo desde su carpeta compartida
         // creando un Blob anónimo (sin exponer nunca el nombre del PDF); si falla o no está activo, usar Stellum.
-        if (ctx.abortPdfFetch) {
-            try { ctx.abortPdfFetch.abort(); } catch (_) {}
-        }
         const abortCtrl = new AbortController();
         ctx.abortPdfFetch = abortCtrl;
 
@@ -675,9 +860,10 @@ const CapturaProcesos = (() => {
             }
             if ((vpnDirHandle || vpnArchivosMapa) && pdf.ruta_origen) {
                 const blobVpn = await leerPdfDesdeCarpetaVpn(pdf.ruta_origen);
-                if (blobVpn) {
+                const blobVpnValido = await validarBlobPdf(blobVpn);
+                if (blobVpnValido) {
                     console.log('🔌 [Conexión PDF] Conectado a: VPN Directo (Carpeta de red / PC)');
-                    return blobVpn;
+                    return blobVpnValido;
                 }
             }
             const urlFinal = vpnForzarStellum ? `${url}&forzar_stellum=1` : url;
@@ -695,30 +881,22 @@ const CapturaProcesos = (() => {
                 vpnServidorDirecto = true;
                 actualizarUiEstadoVpn();
             }
-            return await response.blob();
+            const blobHttp = await response.blob();
+            const blobHttpValido = await validarBlobPdf(blobHttp);
+            if (!blobHttpValido) {
+                throw new Error('La respuesta recibida no contiene un PDF válido (archivo vacío o dañado).');
+            }
+            return blobHttpValido;
         };
 
         obtenerBlobPdf()
             .then(blob => {
-                const visor = document.getElementById("pdfViewer");
-                if (visor.dataset.blobUrl) {
-                    URL.revokeObjectURL(visor.dataset.blobUrl);
+                // Descartar si mientras descargaba (latencia VPN/red) el usuario ya avanzó a otro PDF
+                if (miCargaSeq !== ctx.cargaPdfSeq) {
+                    return;
                 }
                 const blobUrl = URL.createObjectURL(blob);
-                visor.dataset.blobUrl = blobUrl;
-                visor.style.transform = "none";
-                visor.dataset.rotation = "0";
-
-                visor.onload = function () {
-                    ocultarCargando();
-                    visor.onload = null;
-                };
-                visor.src = blobUrl;
-                if (typeof window.sincronizarPaginasDesdeBlob === 'function') {
-                    window.sincronizarPaginasDesdeBlob(blobUrl);
-                }
-                // Fallback por si el visor PDF del navegador no dispara onload en blob:
-                setTimeout(() => ocultarCargando(), 800);
+                montarBlobEnVisor(ctx, visor, blobUrl, pdf, miCargaSeq);
 
                 reiniciarCaptura(ctx);
                 precargarNumeroRegistroSiGrupoHash(ctx);
@@ -727,6 +905,9 @@ const CapturaProcesos = (() => {
                 precargarSiguientePdfEnSegundoPlano(ctx, pfPendiente);
             })
             .catch(async err => {
+                if (miCargaSeq !== ctx.cargaPdfSeq) {
+                    return;
+                }
                 if (err && err.name === 'AbortError') {
                     return; // Cancelado intencionalmente al cambiar a VPN Directo o cambiar de PDF
                 }
@@ -755,7 +936,10 @@ const CapturaProcesos = (() => {
                     "text-red-500"
                 );
                 if (pasarSiguiente) {
-                    avanzarSiguiente(ctx);
+                    invalidarPrefetchPendiente(ctx, false);
+                    ctx.listaPdfs = [];
+                    renderizarBarraGrupoHash(ctx);
+                    cargarLoteDesdeServidor(ctx);
                 } else {
                     ctx.lblEstado.innerHTML = `<span class="text-red-500 font-bold">Error: ${err.message}</span>`;
                 }
@@ -769,6 +953,7 @@ const CapturaProcesos = (() => {
      */
     async function avanzarSiguiente(ctx) {
         const anterior = ctx.listaPdfs[ctx.indiceActual] || null;
+        const grupoAnterior = Array.isArray(ctx.listaPdfs) ? ctx.listaPdfs.slice() : [];
 
         // Si hay múltiples registros en el mismo PDF (mismo hash o sellos agregados):
         // NO eliminar el badge capturado; marcarlo con palomita (capturado = true) para que pueda volver a capturarse si lo necesita,
@@ -813,35 +998,39 @@ const CapturaProcesos = (() => {
             ctx.loteActualNombre = siguiente.nombre || ctx.loteActualNombre;
             cargarPdfActual(ctx);
         } else {
+            // Invalidar cualquier prefetch en vuelo del PDF recién terminado
+            invalidarPrefetchPendiente(ctx, true);
             renderizarBarraGrupoHash(ctx);
             // Si ya tenemos el 2.º PDF precargado en sesión y memoria, promoverlo al instante
-            // (verificando que no sea el mismo archivo recién guardado)
+            // verificando que NO se solape por hash/sesión/índice con ningún registro del grupo recién terminado
             if (ctx.colaPrefetch && ctx.colaPrefetch.resp && Array.isArray(ctx.colaPrefetch.resp.archivos) && ctx.colaPrefetch.resp.archivos.length > 0) {
                 const pre = ctx.colaPrefetch;
                 ctx.colaPrefetch = null;
                 const resp = pre.resp;
-                const primerPre = resp.archivos[0];
-                const esMismoQueAnterior = !!(anterior && primerPre && (
-                    (anterior.indice_pdf_id && primerPre.indice_pdf_id && String(anterior.indice_pdf_id) === String(primerPre.indice_pdf_id)) ||
-                    (anterior.sesion_id && primerPre.sesion_id && String(anterior.sesion_id) === String(primerPre.sesion_id))
-                ));
-                if (!esMismoQueAnterior) {
+                const esMismoQueAnterior = gruposPdfSeSolapan(grupoAnterior, resp.archivos);
+                const idxPendientePre = resp.archivos.findIndex(p => !p.capturado);
+                if (!esMismoQueAnterior && idxPendientePre !== -1) {
                     if (resp.delegacion) {
                         ctx.delSeleccionada = resp.delegacion;
                         localStorage.setItem('val_ultima_delegacion_id', resp.delegacion.id);
                         localStorage.setItem('val_delegacion_nombre', resp.delegacion.nombre);
                         localStorage.setItem('val_delegacion_clave', resp.delegacion.clave);
                     }
-                    ctx.loteActualId = resp.lote_id;
-                    ctx.loteActualNombre = resp.lote;
-                    ctx.loteRutaRelativa = resp.ruta_relativa;
                     ctx.listaPdfs = resp.archivos;
-                    ctx.indiceActual = 0;
+                    ctx.indiceActual = idxPendientePre;
+                    const itemPreActivo = ctx.listaPdfs[idxPendientePre] || resp.archivos[0];
+                    ctx.loteActualId = (itemPreActivo && itemPreActivo.sesion_id) ? itemPreActivo.sesion_id : resp.lote_id;
+                    ctx.loteActualNombre = (itemPreActivo && itemPreActivo.nombre) ? itemPreActivo.nombre : resp.lote;
+                    ctx.loteRutaRelativa = resp.ruta_relativa;
                     ctx.blobPrecargadoActual = pre.blobUrl || null;
+                    ctx.blobPrecargadoMeta = pre.meta || null;
                     const nombreDelFinal = ctx.delSeleccionada ? ctx.delSeleccionada.nombre : 'Delegación';
                     ctx.lblTotalPdf.innerText = `${nombreDelFinal}`;
                     cargarPdfActual(ctx);
                     return;
+                }
+                if (pre.blobUrl) {
+                    revocarBlobSeguro(pre.blobUrl);
                 }
             }
             await cargarLoteDesdeServidor(ctx);
@@ -991,6 +1180,9 @@ const CapturaProcesos = (() => {
      * @param {object} ctx - Contexto de ejecución.
      */
     async function cargarLoteDesdeServidor(ctx) {
+        const miLoteSeq = (ctx.buscandoLoteSeq = (ctx.buscandoLoteSeq || 0) + 1);
+        invalidarPrefetchPendiente(ctx, false);
+        limpiarVisorPdf(document.getElementById("pdfViewer"));
         if (!ctx.dirSeleccionado) {
             ctx.dirSeleccionado = { id: 'irec', nombre: 'IREC', reglas: ['Regla2'] };
         }
@@ -1007,6 +1199,9 @@ const CapturaProcesos = (() => {
                 ctx.dirSeleccionado.id,
                 delegacionId,
             );
+            if (miLoteSeq !== ctx.buscandoLoteSeq) {
+                return;
+            }
             console.log(' Respuesta /captura/buscar-pdf:', resp);
             if (!resp.ok) {
                 ocultarCargando();
@@ -1806,6 +2001,7 @@ const CapturaProcesos = (() => {
                 throw new Error((resp && resp.mensaje) || 'No se pudo posponer el PDF.');
             }
             // Pasar al SIGUIENTE PDF físico completo (no al siguiente sello del mismo PDF)
+            invalidarPrefetchPendiente(ctx, false);
             ctx.listaPdfs = [];
             ctx.indiceActual = 0;
             reiniciarCaptura(ctx);

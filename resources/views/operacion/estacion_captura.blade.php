@@ -1079,8 +1079,10 @@
                 }
                 if (ctx.colaPrefetch && ctx.colaPrefetch.resp && ctx.colaPrefetch.resp.lote_id === data.lote_id && ctx.colaPrefetch.blobUrl) {
                     ctx.blobPrecargadoActual = ctx.colaPrefetch.blobUrl;
+                    ctx.blobPrecargadoMeta = ctx.colaPrefetch.meta || null;
                 } else {
                     ctx.blobPrecargadoActual = null;
+                    ctx.blobPrecargadoMeta = null;
                 }
                 ctx.colaPrefetch = null;
                 ctx.loteActualId = data.lote_id;
@@ -1313,8 +1315,15 @@
                 if (!blobUrl || typeof window.pdfjsLib === 'undefined') return;
                 try {
                     if (pdfBlobUrlCache !== blobUrl || !pdfDocCache) {
-                        pdfDocCache = await window.pdfjsLib.getDocument(blobUrl).promise;
+                        const docNuevo = await window.pdfjsLib.getDocument(blobUrl).promise;
+                        if (visorIframe && visorIframe.dataset.blobUrl && visorIframe.dataset.blobUrl !== blobUrl) {
+                            return;
+                        }
+                        pdfDocCache = docNuevo;
                         pdfBlobUrlCache = blobUrl;
+                    }
+                    if (visorIframe && visorIframe.dataset.blobUrl && visorIframe.dataset.blobUrl !== blobUrl) {
+                        return;
                     }
                     if (pdfDocCache && pdfDocCache.numPages) {
                         totalPaginasDetectadas = pdfDocCache.numPages;

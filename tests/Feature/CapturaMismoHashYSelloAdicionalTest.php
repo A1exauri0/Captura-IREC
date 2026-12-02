@@ -248,4 +248,126 @@ class CapturaMismoHashYSelloAdicionalTest extends TestCase
         $this->assertCount(1, $archivos);
         $this->assertSame(5002, $archivos[0]['indice_pdf_id']);
     }
+
+    public function test_prefetch_excluye_grupo_actual_y_no_reaparecen_hermanos_eliminados(): void
+    {
+        $user = $this->crearCapturista();
+        $hashG1 = '1111111111111111111111111111111111111111111111111111111111111111';
+        $hashG2 = '2222222222222222222222222222222222222222222222222222222222222222';
+
+        // Grupo 1 (más antiguo): pendiente en_captura
+        $sesG1 = ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 6001,
+            'disco'          => 'indice_archivos_pdfs',
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => '01_01_17_01_00_00_2010_4001_00',
+            'ruta_origen'    => '\\\\172.40.5.84\\ssdirec\\6001.PDF',
+            'ruta_hash'      => hash('sha256', 'ruta-6001'),
+            'paginas'        => 2,
+            'hash_pdf'       => $hashG1,
+            'estado'         => 'en_captura',
+            'tomado_en'      => now()->subMinutes(2),
+            'expira_en'      => now()->addMinutes(40),
+        ]);
+
+        // Grupo 2 (en pantalla): 3 hermanos -> 6002 validado, 6003 eliminado (×), 6004 en_captura
+        $sesG2Val = ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 6002,
+            'disco'          => 'indice_archivos_pdfs',
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => '01_01_17_01_00_00_2010_4002_00',
+            'ruta_origen'    => '\\\\172.40.5.84\\ssdirec\\6002.PDF',
+            'ruta_hash'      => hash('sha256', 'ruta-6002'),
+            'paginas'        => 3,
+            'hash_pdf'       => $hashG2,
+            'estado'         => 'completado',
+            'tomado_en'      => now()->subMinute(),
+            'completado_en'  => now()->subSeconds(30),
+            'expira_en'      => now()->addMinutes(40),
+        ]);
+        $sesG2Elim = ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 6003,
+            'disco'          => 'indice_archivos_pdfs',
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => '01_02_09_00_00_00_2010_4003_00',
+            'ruta_origen'    => '\\\\172.40.5.84\\ssdirec\\6003.PDF',
+            'ruta_hash'      => hash('sha256', 'ruta-6003'),
+            'paginas'        => 3,
+            'hash_pdf'       => $hashG2,
+            'estado'         => 'completado',
+            'tomado_en'      => now()->subMinute(),
+            'completado_en'  => now()->subSeconds(25),
+            'expira_en'      => now()->addMinutes(40),
+        ]);
+        $sesG2Pend = ArchivoSesion::create([
+            'user_id'        => $user->id,
+            'indice_pdf_id'  => 6004,
+            'disco'          => 'indice_archivos_pdfs',
+            'tipo_archivo'   => 'sellos',
+            'archivo_nombre' => '01_02_09_00_00_00_2010_4004_00',
+            'ruta_origen'    => '\\\\172.40.5.84\\ssdirec\\6004.PDF',
+            'ruta_hash'      => hash('sha256', 'ruta-6004'),
+            'paginas'        => 3,
+            'hash_pdf'       => $hashG2,
+            'estado'         => 'en_captura',
+            'tomado_en'      => now()->subMinute(),
+            'expira_en'      => now()->addMinutes(40),
+        ]);
+
+        DB::table('auditoria_sellos')->insert([
+            [
+                'user_id'          => $user->id,
+                'pc'               => 'PC-TEST',
+                'lote'             => 'LOTE',
+                'accion'           => 'validado',
+                'archivo_original' => '01_01_17_01_00_00_2010_4002_00',
+                'archivo_nuevo'    => '01_01_17_01_00_00_2010_4002_00',
+                'indice_pdf_id'    => 6002,
+                'hash'             => $hashG2,
+                'paginas'          => 3,
+                'fecha_hora'       => now()->subSeconds(30),
+                'created_at'       => now()->subSeconds(30),
+                'updated_at'       => now()->subSeconds(30),
+            ],
+            [
+                'user_id'          => $user->id,
+                'pc'               => 'PC-TEST',
+                'lote'             => 'LOTE',
+                'accion'           => 'eliminar',
+                'archivo_original' => '01_02_09_00_00_00_2010_4003_00',
+                'archivo_nuevo'    => '01_02_09_00_00_00_2010_4003_00',
+                'indice_pdf_id'    => 6003,
+                'hash'             => $hashG2,
+                'paginas'          => 3,
+                'fecha_hora'       => now()->subSeconds(25),
+                'created_at'       => now()->subSeconds(25),
+                'updated_at'       => now()->subSeconds(25),
+            ],
+        ]);
+
+        // 1) Si el usuario está trabajando Grupo 2 y pide prefetch excluyendo hashG2, debe devolver Grupo 1 (NO Grupo 2)
+        $respPref = $this->actingAs($user)->getJson(route('admin.captura.buscarPdf', [
+            'prefetch'           => 1,
+            'excluir_hash'       => $hashG2,
+            'excluir_sesion_ids' => implode(',', [$sesG2Val->id, $sesG2Pend->id]),
+        ]));
+        $respPref->assertOk();
+        $this->assertTrue((bool) $respPref->json('ok'));
+        $this->assertCount(1, $respPref->json('archivos'));
+        $this->assertSame(6001, $respPref->json('archivos.0.indice_pdf_id'));
+
+        // 2) Al recargar Grupo 2 (marcando Grupo 1 completado para que Grupo 2 sea el principal),
+        //    debe devolver 6002 (capturado=true) y 6004 (capturado=false), NUNCA 6003 (eliminado)
+        $sesG1->update(['estado' => 'completado', 'completado_en' => now()]);
+        $respG2 = $this->actingAs($user)->getJson(route('admin.captura.buscarPdf'));
+        $respG2->assertOk();
+        $archivosG2 = $respG2->json('archivos');
+        $idsG2 = array_column($archivosG2, 'indice_pdf_id');
+        $this->assertSame([6002, 6004], $idsG2);
+        $this->assertTrue((bool) $archivosG2[0]['capturado']);
+        $this->assertFalse((bool) $archivosG2[1]['capturado']);
+    }
 }
