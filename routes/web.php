@@ -18,6 +18,7 @@ use App\Http\Controllers\PcCapturaController;
 use App\Http\Controllers\PdfCacheController;
 use App\Http\Controllers\RotacionesCalidadController;
 use App\Http\Controllers\ReporteErrorController;
+use App\Http\Controllers\AsistenciaReporteController;
 
 // =========================================================================
 // AUTENTICACIÓN
@@ -26,7 +27,7 @@ Route::get('/login', [AuthController::class, 'showLoginForm'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->name('login.submit');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
 
     Route::get('/', function () {
         $user = auth()->user();
@@ -139,6 +140,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/descargar-excel-resumen', [AuditoriaSellosController::class, 'descargar_excel_resumen'])->name('descargar_excel_resumen');
             Route::post('/descargar-excel-delegaciones', [AuditoriaSellosController::class, 'descargar_excel_delegaciones'])->name('descargar_excel_delegaciones');
             Route::post('/descargar-excel-dias', [AuditoriaSellosController::class, 'descargar_excel_dias'])->name('descargar_excel_dias');
+            Route::post('/descargar-excel-resumen-fechas', [AuditoriaSellosController::class, 'descargar_excel_resumen_fechas'])->name('descargar_excel_resumen_fechas');
             Route::get('/ver-pdf/{id}', [AuditoriaSellosController::class, 'ver_pdf'])->name('ver_pdf');
             Route::post('/editar-renombre', [AuditoriaSellosController::class, 'editar_renombre'])->name('editar_renombre');
             Route::post('/regresar-pdf', [AuditoriaSellosController::class, 'regresar_pdf'])->name('regresar_pdf');
@@ -200,6 +202,13 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/asignar', [TurnoController::class, 'asignarUsuarios'])->name('asignar');
         });
 
+        // Asistencias biométricas y reportes (Excel matriz RE/RS + CSV Detallado)
+        Route::name('admin.asistencias.')->prefix('asistencias')->group(function () {
+            Route::get('/', [AsistenciaReporteController::class, 'index'])->name('index');
+            Route::get('/exportar-excel', [AsistenciaReporteController::class, 'exportarExcel'])->name('exportar_excel');
+            Route::get('/exportar-csv', [AsistenciaReporteController::class, 'exportarCsv'])->name('exportar_csv');
+        });
+
         // Catálogos: Rutas PDF, CRUD Delegaciones y CRUD Municipios/Localidades
         Route::name('admin.catalogos.')->prefix('catalogos')->group(function () {
             Route::get('/', [CatalogoController::class, 'index'])->name('index');
@@ -237,6 +246,7 @@ Route::middleware(['auth'])->group(function () {
             Route::get('/', [MuestreoController::class, 'index'])->name('index');
             Route::post('/generar', [MuestreoController::class, 'generar'])->name('generar');
             Route::get('/{id}/detalle', [MuestreoController::class, 'detalle'])->name('detalle');
+            Route::get('/archivo/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
             Route::delete('/{id}', [MuestreoController::class, 'destroy'])->name('destroy');
         });
 

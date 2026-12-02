@@ -648,21 +648,33 @@ class CapturaController extends Controller
                 $hMi = trim((string) $miSes->hash_pdf);
                 $idMi = $miSes->indice_pdf_id ? (int) $miSes->indice_pdf_id : null;
                 $colisionOtro = ArchivoSesion::where('user_id', '!=', $userId)
-                    ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
                     ->where(function ($q) use ($miSes, $idMi, $hMi) {
-                        $q->where('ruta_hash', $miSes->ruta_hash);
-                        if ($idMi) {
-                            $q->orWhere('indice_pdf_id', $idMi);
-                        }
-                        if ($hMi !== '') {
-                            $q->orWhere('hash_pdf', $hMi)
-                              ->orWhere('hash_anterior', $hMi)
-                              ->orWhere('hash_nuevo', $hMi);
-                        }
-                    })
-                    ->where(function ($q) use ($miSes) {
-                        $q->where('estado', 'completado')
-                          ->orWhere('id', '<', $miSes->id);
+                        // Si otro usuario ya completó este EXACTO archivo (mismo ruta_hash o indice_pdf_id)
+                        $q->where(function ($qComp) use ($miSes, $idMi) {
+                            $qComp->where('estado', 'completado')
+                                ->where(function ($qId) use ($miSes, $idMi) {
+                                    $qId->where('ruta_hash', $miSes->ruta_hash);
+                                    if ($idMi) {
+                                        $qId->orWhere('indice_pdf_id', $idMi);
+                                    }
+                                });
+                        })
+                        // O si otro usuario tiene actualmente en_captura o pospuesto este archivo o su mismo hash (con sesión anterior)
+                        ->orWhere(function ($qAct) use ($miSes, $idMi, $hMi) {
+                            $qAct->whereIn('estado', ['en_captura', 'pospuesto'])
+                                ->where('id', '<', $miSes->id)
+                                ->where(function ($qId) use ($miSes, $idMi, $hMi) {
+                                    $qId->where('ruta_hash', $miSes->ruta_hash);
+                                    if ($idMi) {
+                                        $qId->orWhere('indice_pdf_id', $idMi);
+                                    }
+                                    if ($hMi !== '') {
+                                        $qId->orWhere('hash_pdf', $hMi)
+                                            ->orWhere('hash_anterior', $hMi)
+                                            ->orWhere('hash_nuevo', $hMi);
+                                    }
+                                });
+                        });
                     })
                     ->exists();
                 if ($colisionOtro) {
@@ -732,9 +744,10 @@ class CapturaController extends Controller
             $hashGrupo = trim((string) ($primera->hash_pdf ?? ''));
 
             // Si el PDF pertenece a un grupo con el mismo hash y el usuario ya capturó algunos sellos pero aún le faltan otros
-            // (por ejemplo tras recargar la página), incluir todos los hermanos del grupo marcando capturado=true en los ya completados
+            // (por ejemplo tras recargar la página), incluir los hermanos del mismo lote marcando capturado=true en los ya completados
+            // (excluyendo los que fueron marcados como eliminar/mover_libros/inconsistencia).
             if ($hashGrupo !== '' && $userId) {
-                $ventanaInicio = $primera->tomado_en ? $primera->tomado_en->copy()->subHours(12) : now()->subHours(12);
+                $ventanaInicio = $primera->tomado_en ? $primera->tomado_en->copy()->subMinutes(5) : now()->subMinutes(5);
                 $todasDelGrupo = ArchivoSesion::where('user_id', $userId)
                     ->where(function ($q) use ($hashGrupo) {
                         $q->where('hash_pdf', $hashGrupo)
@@ -765,9 +778,6 @@ class CapturaController extends Controller
             $primeraPendiente = null;
             foreach (array_values($grupoSesiones) as $idx => $ses) {
                 $yaCapturado = ($ses->estado === 'completado');
-                if (!$yaCapturado && !$primeraPendiente) {
-                    $primeraPendiente = $ses;
-                }
                 $nombreCapturado = null;
                 $auditoriaIdSes = null;
                 if ($yaCapturado) {
@@ -780,12 +790,21 @@ class CapturaController extends Controller
                                 $q->where('archivo_original', preg_replace('/\.pdf$/i', '', (string) $ses->archivo_nombre));
                             }
                         })
+                        ->where('accion', '!=', 'rotar_pagina')
                         ->orderByDesc('id')
-                        ->first(['id', 'archivo_nuevo']);
+                        ->first(['id', 'archivo_nuevo', 'accion']);
+                    // Si el hermano fue eliminado explícitamente (×), movido a libros o marcado como inconsistencia,
+                    // NO volver a mostrarlo en la barra como "ya capturado".
+                    if ($audPrev && in_array($audPrev->accion, ['eliminar', 'mover_libros', 'inconsistencia'], true)) {
+                        continue;
+                    }
                     if ($audPrev) {
                         $auditoriaIdSes = (int) $audPrev->id;
                         $nombreCapturado = $audPrev->archivo_nuevo ?: null;
                     }
+                }
+                if (!$yaCapturado && !$primeraPendiente) {
+                    $primeraPendiente = $ses;
                 }
                 $archivosGrupo[] = [
                     'sesion_id'        => $ses->id,
@@ -795,7 +814,7 @@ class CapturaController extends Controller
                     'ruta_origen'      => $ses->ruta_origen,
                     'nombre'           => $ses->archivo_nombre,
                     'nombre_capturado' => $nombreCapturado,
-                    'etiqueta_boton'   => $extraerEtiqueta((string) $ses->archivo_nombre, $idx + 1),
+                    'etiqueta_boton'   => $extraerEtiqueta((string) $ses->archivo_nombre, count($archivosGrupo) + 1),
                     'paginas'          => (int) $ses->paginas,
                     'hash'             => $ses->hash_pdf,
                     'hash_anterior'    => $ses->hash_anterior ?: $ses->hash_pdf,
@@ -826,13 +845,45 @@ class CapturaController extends Controller
                 ->update(['expira_en' => now()->addMinutes(45)]);
 
             // Si es petición de precarga en segundo plano (prefetch=1):
-            // - Si ya tiene un 2.º PDF en sesión, devolver ese 2.º PDF sin abrir un 3.º.
-            // - Si solo tiene 1 PDF en sesión, continuar abajo para asignarle el 2.º PDF en archivos_sesiones.
+            // - Nunca devolver el mismo grupo/hash que el usuario ya tiene activo en pantalla.
+            // - Si ya existe otro grupo activo en sesión distinto al actual, devolver ese sin abrir un 3.º.
+            // - Si solo tiene 1 PDF en sesión (el actual), continuar abajo para asignarle el 2.º PDF en archivos_sesiones.
             if ($esPrefetch) {
-                if (count($listaGruposActivos) >= 2) {
-                    $payloadPrefetch = $formatearGrupoSesion($listaGruposActivos[1]);
+                $excluirHash = strtolower(trim((string) $request->query('excluir_hash', '')));
+                $excluirSesIds = array_values(array_filter(array_map(
+                    'intval',
+                    explode(',', (string) $request->query('excluir_sesion_ids', ''))
+                )));
+
+                $grupoPrefetch = null;
+                foreach ($listaGruposActivos as $idxG => $gSes) {
+                    $hG = strtolower(trim((string) ($gSes[0]->hash_pdf ?? '')));
+                    $idsG = array_map(fn ($s) => (int) $s->id, $gSes);
+                    $esMismoQueActual = ($excluirHash !== '' && $hG !== '' && $hG === $excluirHash)
+                        || (!empty($excluirSesIds) && count(array_intersect($idsG, $excluirSesIds)) > 0);
+                    if ($esMismoQueActual) {
+                        continue;
+                    }
+                    // Compatibilidad si un cliente viejo no envía exclusión: omitir el 1.er grupo activo
+                    if ($excluirHash === '' && empty($excluirSesIds) && $idxG === 0) {
+                        continue;
+                    }
+                    $grupoPrefetch = $gSes;
+                    break;
+                }
+
+                if ($grupoPrefetch !== null) {
+                    $payloadPrefetch = $formatearGrupoSesion($grupoPrefetch);
                     $payloadPrefetch['prefetch'] = true;
                     return response()->json($payloadPrefetch);
+                }
+
+                if (count($listaGruposActivos) >= 2) {
+                    return response()->json([
+                        'ok'       => false,
+                        'prefetch' => true,
+                        'mensaje'  => 'Ya existen grupos activos en sesión.',
+                    ]);
                 }
             } else {
                 // Petición principal: devolver el PDF #1 como activo y, si ya existe el PDF #2 en sesión, adjuntarlo en prefetch_data
@@ -964,7 +1015,7 @@ class CapturaController extends Controller
                         : [];
                     $hashesOcupadosSesion = !empty($batchHashes)
                         ? ArchivoSesion::whereIn('hash_pdf', array_unique($batchHashes))
-                            ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
+                            ->whereIn('estado', ['en_captura', 'pospuesto'])
                             ->pluck('hash_pdf')
                             ->flip()
                             ->all()
@@ -977,26 +1028,6 @@ class CapturaController extends Controller
                             ->flip()
                             ->all()
                         : [];
-                    $hashesOcupadosAuditoria = [];
-                    if (!empty($batchHashes)) {
-                        $uHashes = array_values(array_unique($batchHashes));
-                        $rowsHashAud = DB::table('auditoria_sellos')
-                            ->where('accion', '!=', 'rotar_pagina')
-                            ->where(function ($q) use ($uHashes) {
-                                $q->whereIn('hash', $uHashes)
-                                  ->orWhereIn('hash_anterior', $uHashes)
-                                  ->orWhereIn('hash_nuevo', $uHashes);
-                            })
-                            ->get(['hash', 'hash_anterior', 'hash_nuevo']);
-                        foreach ($rowsHashAud as $rha) {
-                            foreach (['hash', 'hash_anterior', 'hash_nuevo'] as $colH) {
-                                $hv = trim((string) ($rha->$colH ?? ''));
-                                if ($hv !== '') {
-                                    $hashesOcupadosAuditoria[$hv] = true;
-                                }
-                            }
-                        }
-                    }
 
                     foreach ($items as $item) {
                         $indiceId = isset($item['id']) ? (int) $item['id'] : null;
@@ -1006,10 +1037,11 @@ class CapturaController extends Controller
                         $hashItem = trim((string) ($item['hash'] ?? ''));
 
                         // Descarte instantáneo en memoria O(1) antes de tocar la BD individualmente
+                        // (por hash solo se descartan sesiones activas en_captura/pospuesto para no bloquear hermanos huérfanos)
                         if (
                             isset($idsOcupadosSesion[$indiceId]) ||
                             isset($idsOcupadosAuditoria[$indiceId]) ||
-                            ($hashItem !== '' && (isset($hashesOcupadosSesion[$hashItem]) || isset($hashesOcupadosAuditoria[$hashItem])))
+                            ($hashItem !== '' && isset($hashesOcupadosSesion[$hashItem]))
                         ) {
                             continue;
                         }
@@ -1039,29 +1071,38 @@ class CapturaController extends Controller
                         }
 
                         $verificarOcupado = function () use ($rutaHash, $indiceId, $hashItem, $nombreSinExt): bool {
+                            // 1. Bloquear por hash SOLO si otro registro con ese hash está actualmente en_captura o pospuesto
+                            //    (evita que dos capturistas trabajen hermanos del mismo hash simultáneamente),
+                            //    y bloquear por ruta_hash / indice_pdf_id si ya fue completado.
                             $enSesion = ArchivoSesion::where(function ($q) use ($rutaHash, $indiceId, $hashItem) {
-                                    $q->where('ruta_hash', $rutaHash)
-                                      ->orWhere('indice_pdf_id', $indiceId);
+                                    $q->where(function ($qExacto) use ($rutaHash, $indiceId) {
+                                        $qExacto->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
+                                            ->where(function ($qId) use ($rutaHash, $indiceId) {
+                                                $qId->where('ruta_hash', $rutaHash)
+                                                    ->orWhere('indice_pdf_id', $indiceId);
+                                            });
+                                    });
                                     if ($hashItem !== '') {
-                                        $q->orWhere('hash_pdf', $hashItem)
-                                          ->orWhere('hash_anterior', $hashItem)
-                                          ->orWhere('hash_nuevo', $hashItem);
+                                        $q->orWhere(function ($qHash) use ($hashItem) {
+                                            $qHash->whereIn('estado', ['en_captura', 'pospuesto'])
+                                                ->where(function ($qH) use ($hashItem) {
+                                                    $qH->where('hash_pdf', $hashItem)
+                                                       ->orWhere('hash_anterior', $hashItem)
+                                                       ->orWhere('hash_nuevo', $hashItem);
+                                                });
+                                        });
                                     }
                                 })
-                                ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
                                 ->exists();
                             if ($enSesion) {
                                 return true;
                             }
+                            // 2. Verificar en auditoria_sellos por archivo exacto (indice_pdf_id / archivo_original),
+                            //    sin bloquear por hash para que un hermano huérfano nunca quede bloqueado para siempre.
                             return DB::table('auditoria_sellos')
-                                ->where(function ($q) use ($indiceId, $nombreSinExt, $hashItem) {
+                                ->where(function ($q) use ($indiceId, $nombreSinExt) {
                                     $q->where('indice_pdf_id', $indiceId)
                                       ->orWhere('archivo_original', $nombreSinExt);
-                                    if ($hashItem !== '') {
-                                        $q->orWhere('hash', $hashItem)
-                                          ->orWhere('hash_anterior', $hashItem)
-                                          ->orWhere('hash_nuevo', $hashItem);
-                                    }
                                 })
                                 ->where('accion', '!=', 'rotar_pagina')
                                 ->exists();
@@ -1099,7 +1140,25 @@ class CapturaController extends Controller
                                 'hash'          => $hashPdf,
                                 'limit'         => 100,
                             ]);
-                            if (!empty($respHash['ok']) && !empty($respHash['items'])) {
+                            if (empty($respHash['ok'])) {
+                                usleep(300000);
+                                $respHash = $bridge->listarIndice([
+                                    'tipo'          => $tipoDoc,
+                                    'clasificacion' => 'entregable',
+                                    'hash'          => $hashPdf,
+                                    'limit'         => 100,
+                                ]);
+                            }
+                            if (empty($respHash['ok'])) {
+                                // No asignar un grupo de hash incompleto si Stellum no pudo responder sus hermanos
+                                \Illuminate\Support\Facades\Log::warning('CapturaController::buscarPdf omitiendo asignación por fallo al consultar hermanos de hash', [
+                                    'indice_pdf_id' => $indiceId,
+                                    'hash'          => $hashPdf,
+                                    'error'         => $respHash['error'] ?? 'desconocido',
+                                ]);
+                                continue;
+                            }
+                            if (!empty($respHash['items'])) {
                                 foreach ($respHash['items'] as $itRemoto) {
                                     $hRem = trim((string) ($itRemoto['hash'] ?? ''));
                                     if ($hRem !== '' && strcasecmp($hRem, $hashPdf) === 0) {
@@ -1174,16 +1233,23 @@ class CapturaController extends Controller
                                         }
                                         $dupRuta = (string) ($itDup['ruta'] ?? ('stellum:' . $dupId));
                                         $dupRutaHash = hash('sha256', $dupRuta);
+                                        $dupNombre = preg_replace('/\.pdf$/i', '', (string) ($itDup['nombre'] ?? 'archivo'));
                                         $dupYaTomado = ArchivoSesion::where(function ($q) use ($dupRutaHash, $dupId) {
                                                 $q->where('ruta_hash', $dupRutaHash)
                                                   ->orWhere('indice_pdf_id', $dupId);
                                             })
                                             ->whereIn('estado', ['en_captura', 'completado', 'pospuesto'])
-                                            ->exists();
+                                            ->exists()
+                                            || DB::table('auditoria_sellos')
+                                                ->where(function ($q) use ($dupId, $dupNombre) {
+                                                    $q->where('indice_pdf_id', $dupId)
+                                                      ->orWhere('archivo_original', $dupNombre);
+                                                })
+                                                ->where('accion', '!=', 'rotar_pagina')
+                                                ->exists();
                                         if ($dupYaTomado) {
                                             continue;
                                         }
-                                        $dupNombre = preg_replace('/\.pdf$/i', '', (string) ($itDup['nombre'] ?? 'archivo'));
                                         try {
                                             $sesDup = ArchivoSesion::create([
                                                 'user_id'        => $userId,
@@ -2021,8 +2087,10 @@ class CapturaController extends Controller
                 ->first();
         }
         if (!$rowRotacionPrevia && $tabla === 'auditoria_sellos' && !$esSelloAgregado) {
+            // Actualizar en sitio únicamente un registro intermedio de 'rotar_pagina' (nunca sobreescribir un sello adicional ni otra captura ya guardada)
             $rowRotacionPrevia = DB::table('auditoria_sellos')
                 ->when($usuario, fn ($q) => $q->where('user_id', $usuario->id))
+                ->where('accion', 'rotar_pagina')
                 ->where(function ($q) use ($indicePdfId, $archivoOriginalLimpio) {
                     if ($indicePdfId) {
                         $q->where('indice_pdf_id', $indicePdfId);
@@ -2096,6 +2164,18 @@ class CapturaController extends Controller
             }
         }
 
+        // Si el usuario está en periodo de gracia de fin de turno pero aún tiene hermanos del MISMO hash en_captura,
+        // permitir terminar el PDF completo antes de bloquear por fin de horario
+        $quedanHermanosMismoHash = (bool) ($usuario && $hashPdf && ArchivoSesion::where('user_id', $usuario->id)
+            ->where('estado', 'en_captura')
+            ->where(function ($q) use ($hashPdf) {
+                $q->where('hash_pdf', $hashPdf)
+                  ->orWhere('hash_anterior', $hashPdf)
+                  ->orWhere('hash_nuevo', $hashPdf);
+            })
+            ->exists());
+        $bloquearPorFinHorario = !$quedanHermanosMismoHash && (bool) ($evalHorario['ultimo_registro_gracia'] ?? false);
+
         return response()->json([
             'ok'                               => true,
             'solo_bd'                          => true,
@@ -2109,8 +2189,8 @@ class CapturaController extends Controller
             'ruta_propuesta'                   => $rutaPropuesta,
             'ruta_nueva'                       => $rutaOrigen,
             'paginas'                          => $paginas,
-            'fuera_horario_despues_de_guardar' => (bool) ($evalHorario['ultimo_registro_gracia'] ?? false),
-            'aviso_horario'                    => ($evalHorario['ultimo_registro_gracia'] ?? false) ? $evalHorario['mensaje'] : null,
+            'fuera_horario_despues_de_guardar' => $bloquearPorFinHorario,
+            'aviso_horario'                    => $bloquearPorFinHorario ? ($evalHorario['mensaje'] ?? null) : null,
             'mensaje'                          => $revisar
                 ? ('Registrado en BD y enviado a revisión: ' . implode(' ', $motivosRevision))
                 : "Acción '{$accion}' registrada únicamente en BD (sin modificar archivo físico).",

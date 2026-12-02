@@ -119,6 +119,21 @@
                                 Excel General
                             </button>
                         </div>
+
+                        <div class="col-sm-6 col-md-3 col-lg-1-5 col-xl mb-2">
+                            <label class="form-label"
+                                style="visibility: hidden; display: block; margin-bottom: 8px;">Por Fecha:</label>
+                            <button type="button" id="btnDescargarExcelResumenFechas" class="btn btn-block"
+                                style="background-color: #1F497D; border-color: #1F497D; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem;"
+                                title="Resumen simplificado de capturas totales por persona y por fecha">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
+                                    class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
+                                    <path
+                                        d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
+                                </svg>
+                                Resumen por Fecha
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -151,6 +166,15 @@
         <input type="hidden" name="fin" id="excelGeneralFechaFin">
         <input type="hidden" name="tipo_sello" id="excelGeneralTipoSello">
         <input type="hidden" name="tipo" value="sellos">
+    </form>
+
+    <!-- Formulario oculto para descarga de resumen simplificado por fecha -->
+    <form action="{{ route('admin.analytics_sellos.reportes.descargar_excel_resumen_fechas') }}" method="POST"
+        id="formDescargarExcelResumenFechas" style="display: none;">
+        @csrf
+        <input type="hidden" name="inicio" id="excelResumenFechasInicio">
+        <input type="hidden" name="fin" id="excelResumenFechasFin">
+        <input type="hidden" name="tipo_sello" id="excelResumenFechasTipoSello">
     </form>
 
     <div class="mb-4">
@@ -365,7 +389,19 @@
                 btnDescargarExcelGeneral.addEventListener('click', function () {
                     document.getElementById('excelGeneralFechaInicio').value = fechaInicioInput.value;
                     document.getElementById('excelGeneralFechaFin').value = fechaFinInput.value;
+                    document.getElementById('excelGeneralTipoSello').value = tipoSelloInput.value;
                     document.getElementById('formDescargarExcelGeneral').submit();
+                });
+            }
+
+            // Descarga Resumen por Fecha (simplificado)
+            const btnDescargarExcelResumenFechas = document.getElementById('btnDescargarExcelResumenFechas');
+            if (btnDescargarExcelResumenFechas) {
+                btnDescargarExcelResumenFechas.addEventListener('click', function () {
+                    document.getElementById('excelResumenFechasInicio').value = fechaInicioInput.value;
+                    document.getElementById('excelResumenFechasFin').value = fechaFinInput.value;
+                    document.getElementById('excelResumenFechasTipoSello').value = tipoSelloInput.value;
+                    document.getElementById('formDescargarExcelResumenFechas').submit();
                 });
             }
 

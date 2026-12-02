@@ -22,6 +22,7 @@ class RolesSeeder extends Seeder
             'Calidad',
             'Auditor',
             'Captura',
+            'Solo Asistencia',
         ];
 
         foreach ($roles as $r) {

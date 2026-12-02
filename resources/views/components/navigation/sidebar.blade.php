@@ -132,6 +132,12 @@
                 "active_routes": ["admin.turnos.*"]
             },
             {
+                "label": "Asistencias y Reportes",
+                "icon": "fa-solid fa-fingerprint",
+                "route": "admin.asistencias.index",
+                "active_routes": ["admin.asistencias.*"]
+            },
+            {
                 "label": "Asignación de Captura",
                 "icon": "fa-solid fa-user-tag",
                 "route": "admin.asignaciones.index",

@@ -70,6 +70,12 @@ const CapturaArchivos = (() => {
         if (delegacionId) params.append('delegacion_id', delegacionId);
         if (opciones && opciones.prefetch) {
             params.append('prefetch', '1');
+            if (opciones.excluir_hash) {
+                params.append('excluir_hash', String(opciones.excluir_hash));
+            }
+            if (Array.isArray(opciones.excluir_sesion_ids) && opciones.excluir_sesion_ids.length > 0) {
+                params.append('excluir_sesion_ids', opciones.excluir_sesion_ids.join(','));
+            }
         }
         if (typeof window !== 'undefined' && window.MODO_OPERACION_CAPTURA === 'muestreo') {
             params.append('modo', 'muestreo');

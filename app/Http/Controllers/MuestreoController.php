@@ -418,10 +418,17 @@ class MuestreoController extends Controller
     public function detalle(int $id)
     {
         $control = ControlMuestreo::findOrFail($id);
-        $archivos = ArchivoMuestreo::with(['capturista:id,name,user', 'revisorCalidad:id,name,user'])
+        $archivos = ArchivoMuestreo::with([
+                'capturista:id,name,user',
+                'revisorCalidad:id,name,user',
+            ])
             ->where('control_muestreo_id', $control->id)
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->map(function (ArchivoMuestreo $a) {
+                $a->setAttribute('url_pdf', route('admin.muestreo.ver_pdf', $a->id));
+                return $a;
+            });
 
         return response()->json([
             'ok'       => true,
@@ -907,11 +914,15 @@ class MuestreoController extends Controller
     {
         $usuario = Auth::user();
         abort_unless(
-            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS', 'Auditor']),
             403
         );
 
-        $item = ArchivoMuestreo::findOrFail($id);
+        if (session()->isStarted()) {
+            session()->save();
+        }
+
+        $item = ArchivoMuestreo::with('auditoriaSello:id,indice_pdf_id,ruta_origen,ruta')->findOrFail($id);
         $nombre = ($item->archivo_capturado ?: $item->archivo_original ?: ('muestreo_' . $item->id));
         if (!str_ends_with(strtolower($nombre), '.pdf')) {
             $nombre .= '.pdf';
@@ -923,15 +934,17 @@ class MuestreoController extends Controller
         ];
 
         // 1. Intentar ruta directa del servidor (VPN SMB con verificación rápida 150ms o ruta local)
-        $rutaDirecta = $this->resolverRutaDirectaServidor($item->ruta_origen);
+        $rutaOrigen = $item->ruta_origen ?: $item->auditoriaSello?->ruta_origen ?: $item->auditoriaSello?->ruta;
+        $rutaDirecta = $this->resolverRutaDirectaServidor($rutaOrigen);
         if ($rutaDirecta) {
             $headers['X-Pdf-Origen'] = 'vpn-directo-servidor';
             return response()->file($rutaDirecta, $headers);
         }
 
         // 2. Intentar desde caché local SSD / Stellum Bridge
-        $indiceId = (int) ($item->indice_pdf_id ?? 0);
+        $indiceId = (int) ($item->indice_pdf_id ?: $item->auditoriaSello?->indice_pdf_id ?: 0);
         if ($indiceId > 0) {
+            @set_time_limit(240);
             $cache = app(PdfCacheService::class);
             $res = $cache->asegurarEnCache($indiceId, 180);
             if (!empty($res['ok']) && !empty($res['path']) && is_file($res['path'])) {
@@ -944,7 +957,7 @@ class MuestreoController extends Controller
             }
         }
 
-        abort(404, 'No se pudo cargar el archivo PDF del muestreo. Conecta VPN Directo en la barra superior.');
+        abort(404, 'No se pudo cargar el archivo PDF del muestreo.');
     }
 
     /**
