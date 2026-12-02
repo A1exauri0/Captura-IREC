@@ -11,20 +11,21 @@ class CatalogoInconsistenciasSeeder extends Seeder
     {
         $items = [
             // Tipo: imagenes
-            ['codigo' => 'P',  'tipo' => 'imagenes',   'motivo_rechazo' => 'POST-IT', 'accion_correctiva' => 'Retirar post-it y reescanear'],
-            ['codigo' => 'HE', 'tipo' => 'imagenes',   'motivo_rechazo' => 'HOJA ENCIMADA', 'accion_correctiva' => 'Separar hojas y reescanear'],
-            ['codigo' => 'SC', 'tipo' => 'imagenes',   'motivo_rechazo' => 'SIN CARÁTULAS', 'accion_correctiva' => 'Localizar carátulas y completar escaneo'],
-            ['codigo' => 'SA', 'tipo' => 'imagenes',   'motivo_rechazo' => 'SIN ANEXOS', 'accion_correctiva' => 'Localizar anexos faltantes y completar'],
-            ['codigo' => 'NL', 'tipo' => 'imagenes',   'motivo_rechazo' => 'NO LEGIBLES', 'accion_correctiva' => 'Solicitar reescaneo legible'],
-            ['codigo' => 'HD', 'tipo' => 'imagenes',   'motivo_rechazo' => 'HOJAS DOBLADAS', 'accion_correctiva' => 'Desdoblar hojas y reescanear'],
-            ['codigo' => 'AD', 'tipo' => 'imagenes',   'motivo_rechazo' => 'ARCHIVO DAÑADO', 'accion_correctiva' => 'Regenerar archivo PDF'],
-            ['codigo' => 'SD', 'tipo' => 'imagenes',   'motivo_rechazo' => 'SIN DÚPLEX', 'accion_correctiva' => 'Reescanear en modo dúplex'],
-            ['codigo' => 'SF', 'tipo' => 'imagenes',   'motivo_rechazo' => 'SIN FIRMA', 'accion_correctiva' => 'Verificar firma en libro físico'],
-            ['codigo' => 'EE', 'tipo' => 'imagenes',   'motivo_rechazo' => 'ERROR DE ESCANEO (IMÁGENES DE LADO CON BORDES NEGROS)', 'accion_correctiva' => 'Reescanear y recortar bordes correctamente'],
-            ['codigo' => 'RI', 'tipo' => 'imagenes',   'motivo_rechazo' => 'REGISTRO INCOMPLETO', 'accion_correctiva' => 'Completar escaneo del registro'],
-            ['codigo' => 'NR', 'tipo' => 'imagenes',   'motivo_rechazo' => 'NO SE ROTÓ LA HOJA', 'accion_correctiva' => 'Rotar página en módulo de Calidad'],
-            ['codigo' => 'OI', 'tipo' => 'imagenes',   'motivo_rechazo' => 'ORDEN INCORRECTO', 'accion_correctiva' => 'Reordenar páginas de PDF'],
-            ['codigo' => 'HR', 'tipo' => 'imagenes',   'motivo_rechazo' => 'Hojas repetidas', 'accion_correctiva' => 'Revisar'],
+            ['codigo' => 'P', 'tipo' => 'imagenes', 'motivo_rechazo' => 'POST-IT', 'accion_correctiva' => 'Retirar post-it y reescanear'],
+            ['codigo' => 'HE', 'tipo' => 'imagenes', 'motivo_rechazo' => 'HOJA ENCIMADA', 'accion_correctiva' => 'Separar hojas y reescanear'],
+            ['codigo' => 'SC', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SIN CARÁTULAS', 'accion_correctiva' => 'Localizar carátulas y completar escaneo'],
+            ['codigo' => 'SA', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SIN ANEXOS', 'accion_correctiva' => 'Localizar anexos faltantes y completar'],
+            ['codigo' => 'NL', 'tipo' => 'imagenes', 'motivo_rechazo' => 'NO LEGIBLES', 'accion_correctiva' => 'Solicitar reescaneo legible'],
+            ['codigo' => 'HD', 'tipo' => 'imagenes', 'motivo_rechazo' => 'HOJAS DOBLADAS', 'accion_correctiva' => 'Desdoblar hojas y reescanear'],
+            ['codigo' => 'AD', 'tipo' => 'imagenes', 'motivo_rechazo' => 'ARCHIVO DAÑADO', 'accion_correctiva' => 'Regenerar archivo PDF'],
+            ['codigo' => 'SD', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SIN DÚPLEX', 'accion_correctiva' => 'Reescanear en modo dúplex'],
+            ['codigo' => 'SF', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SIN FIRMA', 'accion_correctiva' => 'Verificar firma en libro físico'],
+            ['codigo' => 'EE', 'tipo' => 'imagenes', 'motivo_rechazo' => 'ERROR DE ESCANEO (IMÁGENES DE LADO CON BORDES NEGROS)', 'accion_correctiva' => 'Reescanear y recortar bordes correctamente'],
+            ['codigo' => 'RI', 'tipo' => 'imagenes', 'motivo_rechazo' => 'REGISTRO INCOMPLETO', 'accion_correctiva' => 'Completar escaneo del registro'],
+            ['codigo' => 'NR', 'tipo' => 'imagenes', 'motivo_rechazo' => 'NO SE ROTÓ LA HOJA', 'accion_correctiva' => 'Rotar página en módulo de Calidad'],
+            ['codigo' => 'OI', 'tipo' => 'imagenes', 'motivo_rechazo' => 'ORDEN INCORRECTO', 'accion_correctiva' => 'Reordenar páginas de PDF'],
+            ['codigo' => 'HR', 'tipo' => 'imagenes', 'motivo_rechazo' => 'Hojas repetidas', 'accion_correctiva' => 'Revisar'],
+            ['codigo' => 'EH', 'tipo' => 'imagenes', 'motivo_rechazo' => 'EXCESO DE HOJAS', 'accion_correctiva' => 'Remover hojas en exceso'],
 
             // Tipo: indexacion
             ['codigo' => 'EI', 'tipo' => 'indexacion', 'motivo_rechazo' => 'ERROR DE INDEXACIÓN', 'accion_correctiva' => 'Corregir captura / reindexar documento'],
@@ -39,10 +40,10 @@ class CatalogoInconsistenciasSeeder extends Seeder
             CatalogoInconsistencia::updateOrCreate(
                 ['codigo' => $item['codigo']],
                 [
-                    'tipo'              => $item['tipo'],
-                    'motivo_rechazo'    => $item['motivo_rechazo'],
+                    'tipo' => $item['tipo'],
+                    'motivo_rechazo' => $item['motivo_rechazo'],
                     'accion_correctiva' => $item['accion_correctiva'],
-                    'activo'            => true,
+                    'activo' => true,
                 ]
             );
         }
