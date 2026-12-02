@@ -3816,6 +3816,355 @@ class AuditoriaSellosController extends Controller
     }
 
     /**
+     * Descarga el reporte simplificado de capturas totales por persona y por fecha
+     * (sin distinguir entre validado, renombrado, eliminado, inconsistencia, etc.),
+     * siguiendo el mismo formato visual del Excel General.
+     */
+    public function descargar_excel_resumen_fechas(Request $request)
+    {
+        $inicioRaw = trim((string) $request->input('inicio', ''));
+        $finRaw = trim((string) $request->input('fin', ''));
+        $tipoSello = trim((string) $request->input('tipo_sello', ''));
+
+        $hoy = date('Y-m-d');
+        $inicio = preg_match('/^\d{4}-\d{2}-\d{2}$/', $inicioRaw) ? $inicioRaw : $hoy;
+        $fin = preg_match('/^\d{4}-\d{2}-\d{2}$/', $finRaw) ? $finRaw : $inicio;
+        if ($inicio > $fin) {
+            [$inicio, $fin] = [$fin, $inicio];
+        }
+
+        // Generar lista continua de fechas desde inicio hasta fin (máx. 366 días)
+        $fechas = [];
+        $cursor = new \DateTimeImmutable($inicio);
+        $limite = new \DateTimeImmutable($fin);
+        $maxDias = 366;
+        while ($cursor <= $limite && count($fechas) < $maxDias) {
+            $fechas[] = $cursor->format('Y-m-d');
+            $cursor = $cursor->modify('+1 day');
+        }
+        if (empty($fechas)) {
+            $fechas = [$hoy];
+        }
+        $inicioEfectivo = $fechas[0];
+        $finEfectivo = $fechas[count($fechas) - 1];
+
+        $normalizarTurno = function (?string $turno): string {
+            $t = trim((string) $turno);
+            if ($t === '') {
+                return 'Matutino';
+            }
+            if (stripos($t, 'matutino') !== false) {
+                return 'Matutino';
+            }
+            if (stripos($t, 'vespertino') !== false) {
+                return 'Vespertino';
+            }
+            if (stripos($t, 'nocturno') !== false) {
+                return 'Nocturno';
+            }
+            return ucfirst(strtolower($t));
+        };
+
+        $obtenerFechaLaboral = function ($fechaCompleta, $turno = null) {
+            if (empty($fechaCompleta) || $fechaCompleta === '1900-01-01 00:00:00' || strlen((string) $fechaCompleta) < 19) {
+                if (strlen((string) $fechaCompleta) === 10) {
+                    return (string) $fechaCompleta;
+                }
+                return null;
+            }
+            $timestamp = strtotime((string) $fechaCompleta);
+            if ($timestamp === false) {
+                return null;
+            }
+            $w = (int) date('w', $timestamp);
+            $hora = (int) date('H', $timestamp);
+            if ($turno && (
+                stripos($turno, 'matutino') !== false ||
+                stripos($turno, 'vespertino') !== false ||
+                stripos($turno, 'mixto') !== false ||
+                stripos($turno, 'calidad') !== false ||
+                stripos($turno, 'sabado') !== false ||
+                stripos($turno, 'sábado') !== false ||
+                stripos($turno, 'domingo') !== false
+            )) {
+                return date('Y-m-d', $timestamp);
+            }
+            if (($w === 6 || $w === 0) && $hora < 9) {
+                return date('Y-m-d', strtotime('-1 day', $timestamp));
+            }
+            if ($hora < 9) {
+                return date('Y-m-d', strtotime('-1 day', $timestamp));
+            }
+            return date('Y-m-d', $timestamp);
+        };
+
+        // 1. Cargar todas las personas con rol Captura activas (para que aparezcan incluso con 0 capturas)
+        $personas = []; // [user_id => ['nombre' => ..., 'turno' => ..., 'fechas' => [Y-m-d => int]]]
+        $tieneTablasRoles = Schema::hasTable('roles') && Schema::hasTable('model_has_roles');
+
+        if ($tieneTablasRoles) {
+            $capturistas = DB::table('users as u')
+                ->join('model_has_roles as mr', 'mr.model_id', '=', 'u.id')
+                ->join('roles as r', 'r.id', '=', 'mr.role_id')
+                ->whereRaw('LOWER(r.name) = ?', ['captura'])
+                ->where('u.estatus', 1)
+                ->select('u.id', 'u.name', 'u.user', 'u.turno')
+                ->get();
+
+            foreach ($capturistas as $u) {
+                $uid = (int) $u->id;
+                $nombre = trim((string) ($u->name ?: $u->user ?: "Usuario #{$uid}"));
+                $personas[$uid] = [
+                    'nombre' => $nombre,
+                    'turno'  => $normalizarTurno($u->turno),
+                    'fechas' => [],
+                ];
+            }
+        }
+
+        // 2. Consultar TODAS las capturas del rango sin distinguir tipo de acción
+        //    (solo se excluyen acciones técnicas internas: rotar_pagina y Correccion renombre)
+        $fechaMinima = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($inicioEfectivo)));
+        $fechaMaxima = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($finEfectivo)));
+
+        $query = DB::table('auditoria_sellos as ac')
+            ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
+            ->select(
+                'ac.user_id',
+                'ac.fecha_hora as FechaHora',
+                'u.user as Usuario',
+                'u.name as NombreCompleto',
+                DB::raw("COALESCE(NULLIF(u.turno, ''), NULLIF(ac.turno, ''), 'Matutino') as TurnoUsuario"),
+                DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as TurnoRegistro")
+            )
+            ->whereRaw('LOWER(COALESCE(ac.accion, "")) NOT IN (?, ?)', ['rotar_pagina', 'correccion renombre'])
+            ->where('ac.fecha_hora', '>=', $fechaMinima)
+            ->where('ac.fecha_hora', '<=', $fechaMaxima);
+
+        if ($tipoSello !== '') {
+            $query->where('ac.tipo_sello', '=', $tipoSello);
+        }
+
+        $registros = $query->get();
+
+        foreach ($registros as $row) {
+            $fechaLab = $obtenerFechaLaboral($row->FechaHora, $row->TurnoRegistro);
+            if (!$fechaLab && !empty($row->FechaHora)) {
+                $ts = strtotime((string) $row->FechaHora);
+                $fechaLab = $ts ? date('Y-m-d', $ts) : null;
+            }
+            if (!$fechaLab || $fechaLab < $inicioEfectivo || $fechaLab > $finEfectivo) {
+                continue;
+            }
+
+            $uid = $row->user_id !== null ? (int) $row->user_id : -1;
+            $keyPersona = $uid > 0 ? $uid : ('ext_' . strtolower(trim((string) ($row->NombreCompleto ?: $row->Usuario ?: 'desconocido'))));
+
+            if (!isset($personas[$keyPersona])) {
+                $nombre = trim((string) ($row->NombreCompleto ?: $row->Usuario ?: 'Desconocido'));
+                $personas[$keyPersona] = [
+                    'nombre' => $nombre,
+                    'turno'  => $normalizarTurno($row->TurnoUsuario),
+                    'fechas' => [],
+                ];
+            }
+
+            if (!isset($personas[$keyPersona]['fechas'][$fechaLab])) {
+                $personas[$keyPersona]['fechas'][$fechaLab] = 0;
+            }
+            $personas[$keyPersona]['fechas'][$fechaLab]++;
+        }
+
+        // Si en entornos sin roles ni capturas todavía no hay personas, cargar usuarios activos
+        if (empty($personas)) {
+            $activos = DB::table('users')
+                ->where('estatus', 1)
+                ->select('id', 'name', 'user', 'turno')
+                ->get();
+            foreach ($activos as $u) {
+                $personas[(int) $u->id] = [
+                    'nombre' => trim((string) ($u->name ?: $u->user ?: "Usuario #{$u->id}")),
+                    'turno'  => $normalizarTurno($u->turno),
+                    'fechas' => [],
+                ];
+            }
+        }
+
+        // Ordenar por Turno (Matutino, Vespertino, Nocturno, otros) y luego alfabéticamente por Nombre
+        $pesoTurno = function (string $t): int {
+            return match ($t) {
+                'Matutino'   => 1,
+                'Vespertino' => 2,
+                'Nocturno'   => 3,
+                default      => 4,
+            };
+        };
+
+        $listaPersonas = array_values($personas);
+        usort($listaPersonas, function (array $a, array $b) use ($pesoTurno): int {
+            $cmpTurno = $pesoTurno($a['turno']) <=> $pesoTurno($b['turno']);
+            if ($cmpTurno !== 0) {
+                return $cmpTurno;
+            }
+            return strcasecmp($a['nombre'], $b['nombre']);
+        });
+
+        // 3. Construir el libro de Excel con el mismo estilo visual que Excel General
+        $spreadsheet = new Spreadsheet();
+        $worksheet = $spreadsheet->getActiveSheet();
+        $worksheet->setTitle('Resumen por Fecha');
+
+        $worksheet->setCellValue('A1', 'NOMBRE');
+        $worksheet->setCellValue('B1', 'TURNO');
+
+        $colIdx = 3; // Columna C en adelante: una columna por cada fecha del rango
+        $mapaColsFechas = [];
+        foreach ($fechas as $fechaIso) {
+            $colLetra = Coordinate::stringFromColumnIndex($colIdx);
+            $worksheet->setCellValue("{$colLetra}1", date('d-m-Y', strtotime($fechaIso)));
+            $mapaColsFechas[$fechaIso] = $colLetra;
+            $colIdx++;
+        }
+
+        $colTotal = Coordinate::stringFromColumnIndex($colIdx);
+        $worksheet->setCellValue("{$colTotal}1", 'TOTAL');
+
+        $primeraColFecha = Coordinate::stringFromColumnIndex(3);
+        $ultimaColFecha = Coordinate::stringFromColumnIndex($colIdx - 1);
+
+        // Estilo de cabecera idéntico a Excel General (#1F497D, texto blanco negrita, bordes blancos)
+        $worksheet->getStyle("A1:{$colTotal}1")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => [
+                'fillType'   => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '1F497D'],
+            ],
+            'alignment' => [
+                'horizontal' => Alignment::HORIZONTAL_CENTER,
+                'vertical'   => Alignment::VERTICAL_CENTER,
+            ],
+            'borders' => [
+                'allBorders' => [
+                    'borderStyle' => Border::BORDER_THIN,
+                    'color'       => ['rgb' => 'FFFFFF'],
+                ],
+            ],
+        ]);
+        $worksheet->getRowDimension(1)->setRowHeight(26);
+
+        $filaActual = 2;
+        foreach ($listaPersonas as $p) {
+            $worksheet->setCellValue("A{$filaActual}", $p['nombre']);
+            $worksheet->setCellValue("B{$filaActual}", strtoupper($p['turno']));
+
+            foreach ($fechas as $fechaIso) {
+                $colLetra = $mapaColsFechas[$fechaIso];
+                $cant = $p['fechas'][$fechaIso] ?? 0;
+                $worksheet->setCellValue("{$colLetra}{$filaActual}", $cant > 0 ? $cant : '');
+            }
+
+            $worksheet->setCellValue("{$colTotal}{$filaActual}", "=SUM({$primeraColFecha}{$filaActual}:{$ultimaColFecha}{$filaActual})");
+
+            // Color de fila por turno idéntico a Excel General
+            $colorCol = 'FFFFFF';
+            if ($p['turno'] === 'Matutino') {
+                $colorCol = 'E2EFDA'; // Verde claro
+            } elseif ($p['turno'] === 'Vespertino') {
+                $colorCol = 'FFF2CC'; // Amarillo claro
+            } elseif ($p['turno'] === 'Nocturno') {
+                $colorCol = 'DDEBF7'; // Azul claro
+            }
+
+            $worksheet->getStyle("A{$filaActual}:{$colTotal}{$filaActual}")->applyFromArray([
+                'fill' => [
+                    'fillType'   => Fill::FILL_SOLID,
+                    'startColor' => ['rgb' => $colorCol],
+                ],
+                'borders' => [
+                    'allBorders' => [
+                        'borderStyle' => Border::BORDER_THIN,
+                        'color'       => ['rgb' => 'D9D9D9'],
+                    ],
+                ],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical'   => Alignment::VERTICAL_CENTER,
+                ],
+            ]);
+
+            // Nombre alineado a la izquierda y TOTAL en negrita
+            $worksheet->getStyle("A{$filaActual}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+            $worksheet->getStyle("{$colTotal}{$filaActual}")->getFont()->setBold(true);
+
+            $filaActual++;
+        }
+
+        // Fila final de TOTAL GENERAL
+        $ultimaFilaDatos = $filaActual - 1;
+        $filaTotal = $filaActual;
+        $worksheet->mergeCells("A{$filaTotal}:B{$filaTotal}");
+        $worksheet->setCellValue("A{$filaTotal}", 'TOTAL GENERAL');
+
+        if ($ultimaFilaDatos >= 2) {
+            foreach ($fechas as $fechaIso) {
+                $colLetra = $mapaColsFechas[$fechaIso];
+                $worksheet->setCellValue("{$colLetra}{$filaTotal}", "=SUM({$colLetra}2:{$colLetra}{$ultimaFilaDatos})");
+            }
+            $worksheet->setCellValue("{$colTotal}{$filaTotal}", "=SUM({$colTotal}2:{$colTotal}{$ultimaFilaDatos})");
+        } else {
+            foreach ($fechas as $fechaIso) {
+                $colLetra = $mapaColsFechas[$fechaIso];
+                $worksheet->setCellValue("{$colLetra}{$filaTotal}", 0);
+            }
+            $worksheet->setCellValue("{$colTotal}{$filaTotal}", 0);
+        }
+
+        $worksheet->getStyle("A{$filaTotal}:{$colTotal}{$filaTotal}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => [
+                'fillType'   => Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '1F497D'],
+            ],
+            'alignment' => [
+                'horizontal' => Alignment::HORIZONTAL_CENTER,
+                'vertical'   => Alignment::VERTICAL_CENTER,
+            ],
+            'borders' => [
+                'allBorders' => [
+                    'borderStyle' => Border::BORDER_THIN,
+                    'color'       => ['rgb' => 'FFFFFF'],
+                ],
+            ],
+        ]);
+        $worksheet->getRowDimension($filaTotal)->setRowHeight(24);
+
+        // Formato numérico con separadores de miles (#,##0) idéntico a Excel General
+        $worksheet->getStyle("{$primeraColFecha}2:{$colTotal}{$filaTotal}")
+            ->getNumberFormat()
+            ->setFormatCode('#,##0');
+
+        // Congelar paneles para mantener fijos NOMBRE y TURNO al desplazarse por fechas
+        $worksheet->freezePane('C2');
+
+        // Autoajustar columnas
+        $maxColIndex = Coordinate::columnIndexFromString($colTotal);
+        for ($col = 1; $col <= $maxColIndex; $col++) {
+            $colLetter = Coordinate::stringFromColumnIndex($col);
+            $worksheet->getColumnDimension($colLetter)->setAutoSize(true);
+        }
+
+        $fileName = "Resumen_Capturas_Por_Fecha_{$inicioEfectivo}_a_{$finEfectivo}.xlsx";
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $fileName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'max-age=0',
+        ]);
+    }
+
+    /**
      * Descarga el reporte en Excel para el Bono de Capturistas de Sellos y Boletas.
      * Evalúa estrictamente el periodo del 04 al 25 de agosto de 2026.
      * Los domingos están exentos. Si no realizaron registros en cualquier día laboral transcurrido (lunes a sábado)

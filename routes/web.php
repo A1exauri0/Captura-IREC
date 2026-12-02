@@ -139,6 +139,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/descargar-excel-resumen', [AuditoriaSellosController::class, 'descargar_excel_resumen'])->name('descargar_excel_resumen');
             Route::post('/descargar-excel-delegaciones', [AuditoriaSellosController::class, 'descargar_excel_delegaciones'])->name('descargar_excel_delegaciones');
             Route::post('/descargar-excel-dias', [AuditoriaSellosController::class, 'descargar_excel_dias'])->name('descargar_excel_dias');
+            Route::post('/descargar-excel-resumen-fechas', [AuditoriaSellosController::class, 'descargar_excel_resumen_fechas'])->name('descargar_excel_resumen_fechas');
             Route::get('/ver-pdf/{id}', [AuditoriaSellosController::class, 'ver_pdf'])->name('ver_pdf');
             Route::post('/editar-renombre', [AuditoriaSellosController::class, 'editar_renombre'])->name('editar_renombre');
             Route::post('/regresar-pdf', [AuditoriaSellosController::class, 'regresar_pdf'])->name('regresar_pdf');
