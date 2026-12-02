@@ -1132,27 +1132,27 @@ class MuestreoController extends Controller
     }
 
     /**
-     * Construye y descarga el archivo Excel clonando la plantilla storage/app/plantillas/excel_muestreo.xlsx.
+     * Construye y descarga el archivo Excel clonando la plantilla resources/plantillas/excel_muestreo.xlsx.
      */
     private function generarRespuestaExcelMuestreos($controles, string $nombreArchivo)
     {
-        $rutaPlantilla = storage_path('app/plantillas/excel_muestreo.xlsx');
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+
+        $rutaPlantilla = resource_path('plantillas/excel_muestreo.xlsx');
         if (!is_file($rutaPlantilla)) {
-            abort(500, 'No se encontró la plantilla excel_muestreo.xlsx en storage/app/plantillas/.');
+            $rutaPlantilla = storage_path('app/plantillas/excel_muestreo.xlsx');
+        }
+        if (!is_file($rutaPlantilla)) {
+            abort(500, 'No se encontró la plantilla excel_muestreo.xlsx en resources/plantillas/ ni en storage/app/plantillas/.');
         }
 
         $spreadsheet = IOFactory::load($rutaPlantilla);
-        $hojaPlantilla = $spreadsheet->getSheet(0);
+        $hojaPlantillaVirgen = clone $spreadsheet->getSheet(0);
+        $spreadsheet->getSheet(0)->setTitle('__PLANTILLA_TMP__');
         $hojasUsadas = [];
 
-        foreach ($controles->values() as $idxLote => $control) {
-            if ($idxLote === 0) {
-                $sheet = $hojaPlantilla;
-            } else {
-                $sheet = clone $hojaPlantilla;
-                $spreadsheet->addSheet($sheet);
-            }
-
+        foreach ($controles->values() as $control) {
             // Nombre de hoja único: VAL-M-001, VAL-V-001, ...
             $tituloBase = $this->obtenerNombreHojaMuestreo($control);
             $tituloFinal = $tituloBase;
@@ -1162,7 +1162,11 @@ class MuestreoController extends Controller
                 $suf++;
             }
             $hojasUsadas[$tituloFinal] = true;
+
+            // Clonar siempre desde la plantilla virgen y renombrar ANTES de agregar al libro
+            $sheet = clone $hojaPlantillaVirgen;
             $sheet->setTitle($tituloFinal);
+            $spreadsheet->addSheet($sheet);
 
             $archivos = ArchivoMuestreo::with('revisorCalidad:id,name,user')
                 ->where('control_muestreo_id', $control->id)
@@ -1245,6 +1249,8 @@ class MuestreoController extends Controller
             $sheet->setCellValue("H{$filaTotal}", "=COUNTIF(H{$filaInicio}:H{$ultimaFilaDatos},\"❌*\")+COUNTIF(H{$filaInicio}:H{$ultimaFilaDatos},\"📝*\")");
         }
 
+        // Eliminar la hoja temporal de la plantilla original y activar la primera hoja generada
+        $spreadsheet->removeSheetByIndex(0);
         $spreadsheet->setActiveSheetIndex(0);
 
         $writer = new Xlsx($spreadsheet);
