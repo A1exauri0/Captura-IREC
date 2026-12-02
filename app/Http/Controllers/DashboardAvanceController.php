@@ -46,6 +46,7 @@ class DashboardAvanceController extends Controller
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%inconsistencia%' THEN 1 ELSE 0 END) as inconsistencias,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%no_considerado%' OR LOWER(COALESCE(accion, '')) LIKE '%no considerado%' THEN 1 ELSE 0 END) as no_considerados,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%rotar%' OR LOWER(COALESCE(accion, '')) LIKE '%rotac%' THEN 1 ELSE 0 END) as rotaciones_auditoria,
                 SUM(CASE WHEN estado_aplicacion = 'aplicado' THEN 1 ELSE 0 END) as aplicados_stellum,
                 SUM(COALESCE(paginas, 0)) as paginas_trabajadas,
@@ -58,6 +59,7 @@ class DashboardAvanceController extends Controller
         $validados           = (int) ($resumen->validados ?? 0);
         $inconsistencias     = (int) ($resumen->inconsistencias ?? 0);
         $eliminados          = (int) ($resumen->eliminados ?? 0);
+        $noConsiderados      = (int) ($resumen->no_considerados ?? 0);
         $rotacionesAuditoria = (int) ($resumen->rotaciones_auditoria ?? 0);
         $aplicadosStellum    = (int) ($resumen->aplicados_stellum ?? 0);
         $paginasTrabajadas   = (int) ($resumen->paginas_trabajadas ?? 0);
@@ -103,6 +105,7 @@ class DashboardAvanceController extends Controller
                 SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
                 SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%inconsistencia%' THEN 1 ELSE 0 END) as inconsistencias,
                 SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(a.accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados,
+                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%no_considerado%' OR LOWER(COALESCE(a.accion, '')) LIKE '%no considerado%' THEN 1 ELSE 0 END) as no_considerados,
                 SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) LIKE '%rotar%' OR LOWER(COALESCE(a.accion, '')) LIKE '%rotac%' THEN 1 ELSE 0 END) as rotaciones,
                 SUM(COALESCE(a.paginas, 0)) as paginas
             ")
@@ -113,7 +116,7 @@ class DashboardAvanceController extends Controller
         foreach ($trabajadosPorDel as $row) {
             $clave = self::normalizarNombre((string) $row->del_nombre);
             if (!isset($mapaDel[$clave])) {
-                $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'paginas' => 0];
+                $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'no_considerados' => 0, 'paginas' => 0];
             }
             $mapaDel[$clave]['total']           += (int) $row->total;
             $mapaDel[$clave]['renombrados']     += (int) $row->renombrados;
@@ -121,6 +124,7 @@ class DashboardAvanceController extends Controller
             $mapaDel[$clave]['inconsistencias'] += (int) $row->inconsistencias;
             $mapaDel[$clave]['rotaciones']      += (int) $row->rotaciones;
             $mapaDel[$clave]['eliminados']      += (int) $row->eliminados;
+            $mapaDel[$clave]['no_considerados'] += (int) $row->no_considerados;
             $mapaDel[$clave]['paginas']         += (int) $row->paginas;
         }
 
@@ -134,7 +138,7 @@ class DashboardAvanceController extends Controller
             foreach ($rotPorDel as $row) {
                 $clave = self::normalizarNombre((string) $row->del_nombre);
                 if (!isset($mapaDel[$clave])) {
-                    $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'paginas' => 0];
+                    $mapaDel[$clave] = ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'no_considerados' => 0, 'paginas' => 0];
                 }
                 $mapaDel[$clave]['rotaciones'] += (int) $row->total;
             }
@@ -143,7 +147,7 @@ class DashboardAvanceController extends Controller
         $delegacionesAvance = [];
         foreach ($metasDel as $m) {
             $clave = self::normalizarNombre($m['nombre']);
-            $est = $mapaDel[$clave] ?? ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'paginas' => 0];
+            $est = $mapaDel[$clave] ?? ['total' => 0, 'renombrados' => 0, 'validados' => 0, 'inconsistencias' => 0, 'rotaciones' => 0, 'eliminados' => 0, 'no_considerados' => 0, 'paginas' => 0];
             $meta = (int) $m['meta'];
             $trab = $est['total'];
             $falt = max(0, $meta - $trab);
@@ -159,6 +163,7 @@ class DashboardAvanceController extends Controller
                 'inconsistencias' => $est['inconsistencias'],
                 'rotaciones'      => $est['rotaciones'],
                 'eliminados'      => $est['eliminados'],
+                'no_considerados' => $est['no_considerados'],
                 'paginas_avance'  => $est['paginas'],
                 'faltantes'       => $falt,
                 'porcentaje'      => $pct,
@@ -175,7 +180,8 @@ class DashboardAvanceController extends Controller
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%inconsistencia%' THEN 1 ELSE 0 END) as inconsistencias,
                 SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%rotar%' OR LOWER(COALESCE(accion, '')) LIKE '%rotac%' THEN 1 ELSE 0 END) as rotaciones,
-                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%eliminad%' OR LOWER(COALESCE(accion, '')) LIKE '%eliminar%' THEN 1 ELSE 0 END) as eliminados,
+                SUM(CASE WHEN LOWER(COALESCE(accion, '')) LIKE '%no_considerado%' OR LOWER(COALESCE(accion, '')) LIKE '%no considerado%' THEN 1 ELSE 0 END) as no_considerados
             ")
             ->groupBy('dia')
             ->orderBy('dia')
@@ -205,6 +211,7 @@ class DashboardAvanceController extends Controller
                 'inconsistencias' => (int) ($r->inconsistencias ?? 0),
                 'rotaciones'      => (int) ($r->rotaciones ?? 0) + (int) ($rr->total ?? 0),
                 'eliminados'      => (int) ($r->eliminados ?? 0),
+                'no_considerados' => (int) ($r->no_considerados ?? 0),
             ];
         }
 
@@ -234,6 +241,7 @@ class DashboardAvanceController extends Controller
             'validados',
             'inconsistencias',
             'eliminados',
+            'noConsiderados',
             'rotacionesTotal',
             'rotacionesPendientes',
             'rotacionesAplicadas',
