@@ -473,17 +473,23 @@ const CapturaProcesos = (() => {
                 wrapper.appendChild(btnRecapturar);
             }
 
-            if (ctx.listaPdfs.length > 1) {
-                const btnEliminar = document.createElement("button");
-                btnEliminar.type = "button";
-                btnEliminar.disabled = true;
-                btnEliminar.className = "px-1.5 py-1 font-extrabold text-xs bg-gray-300/70 dark:bg-gray-700/70 text-gray-500 dark:text-gray-400 border-l border-gray-400/40 dark:border-gray-600/60 opacity-60 cursor-not-allowed select-none";
-                btnEliminar.innerHTML = "&times;";
-                btnEliminar.title = "Eliminación manual deshabilitada (criterio 02/12/2026)";
-                wrapper.appendChild(btnEliminar);
-            }
+            // En criterio 02/12/2026 no se muestra botón "×" de eliminar manual: el no elegido se elimina automáticamente
             cont.appendChild(wrapper);
         });
+
+        // Botón compacto para desbloquear y volver a elegir cuál de las 2 copias conservar
+        if (ctx.listaPdfs.length > 1 && ctx.eleccionDuplicadoBloqueada) {
+            const btnCambiar = document.createElement("button");
+            btnCambiar.type = "button";
+            btnCambiar.className = "px-2 py-1 text-[11px] font-bold rounded-md bg-amber-500 hover:bg-amber-600 text-white shadow-sm transition flex items-center gap-1 shrink-0";
+            btnCambiar.innerHTML = '<i class="fa-solid fa-rotate-left"></i><span>Cambiar elección</span>';
+            btnCambiar.title = "Desbloquear para volver a elegir qué archivo conservar";
+            btnCambiar.addEventListener("click", () => {
+                ctx.eleccionDuplicadoBloqueada = false;
+                renderizarBarraGrupoHash(ctx);
+            });
+            cont.appendChild(btnCambiar);
+        }
     }
 
     /**
