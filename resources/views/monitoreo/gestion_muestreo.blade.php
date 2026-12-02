@@ -260,6 +260,62 @@
             </div>
         </div>
     </div>
+
+    <!-- Modal Visor de PDF con Nombre y Detalle de Dictamen / Rechazo -->
+    <div class="modal fade" id="modalVerPdfMuestreo" tabindex="-1" role="dialog" aria-hidden="true" style="z-index: 1060;">
+        <div class="modal-dialog modal-xl modal-dialog-centered" role="document" style="max-width: 96%;">
+            <div class="modal-content shadow-lg border-0">
+                <div class="modal-header py-2 px-3 bg-dark text-white align-items-center">
+                    <div class="d-flex align-items-center" style="gap: 8px;">
+                        <i class="fa-solid fa-file-pdf text-danger"></i>
+                        <h6 class="modal-title font-weight-bold mb-0" style="font-size: 0.9rem;">
+                            Visor de PDF — Muestreo
+                        </h6>
+                        <span id="badgePdfModalAccion" class="badge badge-secondary">PENDIENTE</span>
+                    </div>
+                    <div class="d-flex align-items-center ml-2" style="gap: 8px;">
+                        <a href="#" id="lnkPdfModalNuevaPestana" target="_blank" rel="noopener"
+                            class="btn btn-xs btn-outline-light text-nowrap" title="Abrir PDF en otra pestaña">
+                            <i class="fa-solid fa-up-right-from-square mr-1"></i>Nueva pestaña
+                        </a>
+                        <button type="button" class="close text-white ml-1" data-dismiss="modal" aria-label="Cerrar" style="opacity: 0.9;">
+                            <span aria-hidden="true">&times;</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="modal-body p-0 bg-secondary position-relative" style="height: 74vh;">
+                    <iframe id="iframePdfModalMuestreo" src="" style="width: 100%; height: 100%; border: 0; background: #525659;"></iframe>
+                </div>
+                <div class="px-3 py-2 border-top" id="boxPdfModalDetalle" style="background: #f8fafc;">
+                    <div class="text-center pb-2 mb-2 border-bottom">
+                        <div class="text-xs text-uppercase text-muted font-weight-bold">Nombre del PDF</div>
+                        <div id="lblPdfModalNombre" class="font-mono font-weight-bold text-slate-900 text-break" style="font-size: 1rem;">
+                            Nombre del PDF
+                        </div>
+                        <div id="rowPdfModalOriginal" class="text-xs text-muted mt-1" style="display: none;">
+                            Original: <span class="font-mono" id="lblPdfModalOriginal">-</span>
+                        </div>
+                    </div>
+                    <div class="row align-items-center text-xs">
+                        <div class="col-md-6 mb-2 mb-md-0">
+                            <div class="font-weight-bold text-uppercase text-muted mb-1">
+                                <i class="fa-solid fa-circle-info mr-1"></i>Motivo / Detalle del Dictamen
+                            </div>
+                            <div id="lblPdfModalMotivo" class="text-sm font-weight-bold text-slate-800" style="white-space: pre-wrap;">—</div>
+                        </div>
+                        <div class="col-md-3 mb-2 mb-md-0 text-md-center">
+                            <div class="font-weight-bold text-uppercase text-muted">Capturista</div>
+                            <div id="lblPdfModalCapturista" class="font-weight-bold text-slate-800">-</div>
+                        </div>
+                        <div class="col-md-3 text-md-right">
+                            <div class="font-weight-bold text-uppercase text-muted">Validador / Calidad</div>
+                            <div id="lblPdfModalValidador" class="font-weight-bold text-slate-800">-</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 @endsection
 
 @section('pos-script')
@@ -338,11 +394,12 @@
                     const detalleTxt = escaparHtml(a.detalles || a.archivo_muestreo || '—');
                     const urlPdf = a.url_pdf || '';
                     const pdfCelda = urlPdf
-                        ? `<a href="${escaparHtml(urlPdf)}" target="_blank" rel="noopener"
-                                       class="btn btn-xs btn-outline-danger text-nowrap"
-                                       title="Abrir PDF en otra pestaña">
+                        ? `<button type="button"
+                                       class="btn btn-xs btn-outline-danger text-nowrap btn-abrir-pdf-muestreo"
+                                       data-archivo-id="${a.id}"
+                                       title="Ver PDF con nombre y detalle del dictamen">
                                        <i class="fa-solid fa-file-pdf mr-1"></i>Ver PDF
-                                   </a>`
+                                   </button>`
                         : '<span class="text-muted">—</span>';
 
                     return `<tr>
@@ -357,6 +414,97 @@
                                 </tr>`;
                 }).join('');
             }
+
+            function abrirModalPdfMuestreo(archivo) {
+                if (!archivo || !archivo.url_pdf) return;
+
+                const lblNombre = document.getElementById('lblPdfModalNombre');
+                const badgeAcc = document.getElementById('badgePdfModalAccion');
+                const lnkNueva = document.getElementById('lnkPdfModalNuevaPestana');
+                const boxDetalle = document.getElementById('boxPdfModalDetalle');
+                const lblMotivo = document.getElementById('lblPdfModalMotivo');
+                const lblCap = document.getElementById('lblPdfModalCapturista');
+                const lblVal = document.getElementById('lblPdfModalValidador');
+                const rowOrig = document.getElementById('rowPdfModalOriginal');
+                const lblOrig = document.getElementById('lblPdfModalOriginal');
+                const iframe = document.getElementById('iframePdfModalMuestreo');
+
+                const nombreCap = archivo.archivo_capturado || archivo.archivo_original || ('Archivo #' + archivo.id);
+                const nombreOrig = archivo.archivo_original || '';
+
+                if (lblNombre) lblNombre.textContent = nombreCap;
+                if (lnkNueva) lnkNueva.href = archivo.url_pdf;
+                if (lblCap) lblCap.textContent = archivo.capturista ? archivo.capturista.name : '-';
+                if (lblVal) lblVal.textContent = archivo.revisor_calidad ? archivo.revisor_calidad.name : 'Sin asignar';
+
+                if (rowOrig && lblOrig) {
+                    if (nombreOrig && nombreOrig !== nombreCap) {
+                        lblOrig.textContent = nombreOrig;
+                        rowOrig.style.display = 'block';
+                    } else {
+                        rowOrig.style.display = 'none';
+                    }
+                }
+
+                let badgeCls = 'badge badge-secondary';
+                let badgeTxt = 'PENDIENTE';
+                let bgDetalle = '#f8fafc';
+                let motivoCls = 'text-sm font-weight-bold text-slate-800';
+
+                if (archivo.accion_muestreo === 'validado') {
+                    badgeCls = 'badge badge-success';
+                    badgeTxt = '✅ VALIDADO';
+                    bgDetalle = '#f0fdf4';
+                    motivoCls = 'text-sm font-weight-bold text-success';
+                } else if (archivo.accion_muestreo === 'observacion') {
+                    badgeCls = 'badge badge-warning';
+                    badgeTxt = '📝 OBSERVACIÓN';
+                    bgDetalle = '#fefce8';
+                    motivoCls = 'text-sm font-weight-bold text-amber-800';
+                } else if (archivo.accion_muestreo === 'rechazado' || archivo.es_correcto === false) {
+                    badgeCls = 'badge badge-danger';
+                    badgeTxt = archivo.accion_muestreo === 'renombrado' ? 'RENOMBRADO (ERROR)' : '❌ RECHAZADO (ERROR)';
+                    bgDetalle = '#fef2f2';
+                    motivoCls = 'text-sm font-weight-bold text-danger';
+                }
+
+                if (badgeAcc) {
+                    badgeAcc.className = badgeCls;
+                    badgeAcc.textContent = badgeTxt;
+                }
+                if (boxDetalle) boxDetalle.style.background = bgDetalle;
+                if (lblMotivo) {
+                    lblMotivo.className = motivoCls;
+                    const txtDet = (archivo.detalles || archivo.archivo_muestreo || '').trim();
+                    lblMotivo.textContent = txtDet !== ''
+                        ? txtDet
+                        : (archivo.estado === 'completado' ? 'Sin observaciones registradas.' : 'Pendiente de validación en muestreo.');
+                }
+
+                if (iframe) {
+                    iframe.src = archivo.url_pdf;
+                }
+
+                $('#modalVerPdfMuestreo').modal('show');
+            }
+
+            tbody?.addEventListener('click', function (e) {
+                const btn = e.target.closest('.btn-abrir-pdf-muestreo');
+                if (!btn) return;
+                const id = Number(btn.dataset.archivoId || 0);
+                const archivo = archivosDetalleActual.find(item => Number(item.id) === id);
+                if (archivo) {
+                    abrirModalPdfMuestreo(archivo);
+                }
+            });
+
+            $('#modalVerPdfMuestreo').on('hidden.bs.modal', function () {
+                const iframe = document.getElementById('iframePdfModalMuestreo');
+                if (iframe) iframe.src = '';
+                if ($('#modalDetalleMuestreo').hasClass('show')) {
+                    $('body').addClass('modal-open');
+                }
+            });
 
             filtroAccion?.addEventListener('change', renderTablaDetalle);
             inputBuscar?.addEventListener('input', renderTablaDetalle);
