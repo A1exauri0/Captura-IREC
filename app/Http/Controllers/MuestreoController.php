@@ -916,7 +916,7 @@ class MuestreoController extends Controller
     {
         $usuario = Auth::user();
         abort_unless(
-            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS', 'Auditor']),
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS', 'Auditor', 'Estadísticas']),
             403
         );
 
