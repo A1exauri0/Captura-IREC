@@ -12,6 +12,11 @@ return new class extends Migration
             return;
         }
 
+        if (DB::getDriverName() === 'sqlite') {
+            DB::statement('CREATE TABLE `archivos_sesiones_historico` AS SELECT * FROM `archivos_sesiones` WHERE 0');
+            return;
+        }
+
         DB::statement('CREATE TABLE `archivos_sesiones_historico` LIKE `archivos_sesiones`');
     }
 

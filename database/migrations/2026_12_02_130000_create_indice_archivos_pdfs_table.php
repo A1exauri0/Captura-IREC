@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -9,6 +10,31 @@ return new class extends Migration
     public function up(): void
     {
         if (Schema::hasTable('indice_archivos_pdfs')) {
+            return;
+        }
+
+        if (DB::getDriverName() === 'sqlite') {
+            Schema::create('indice_archivos_pdfs', function (Blueprint $table) {
+                $table->unsignedBigInteger('id')->primary();
+                $table->string('hash', 64)->nullable()->index();
+                $table->string('delegacion', 100)->nullable();
+                $table->unsignedInteger('paginas')->nullable();
+                $table->text('ruta');
+                $table->string('nombre', 255)->index();
+                $table->string('tipo', 50);
+                $table->string('clasificacion', 50)->default('entregable');
+                $table->text('observaciones')->nullable();
+                $table->timestamps();
+                $table->boolean('trabajado')->default(false);
+                $table->timestamp('trabajado_en')->nullable();
+                $table->unsignedBigInteger('trabajado_por')->nullable();
+                $table->unsignedBigInteger('asignado_a')->nullable();
+                $table->timestamp('asignado_en')->nullable();
+                $table->string('clave_delegacion', 2)->nullable();
+                $table->unsignedTinyInteger('sin_datos_nombre')->default(0);
+                $table->unsignedSmallInteger('anio_nombre')->default(0);
+            });
+
             return;
         }
 

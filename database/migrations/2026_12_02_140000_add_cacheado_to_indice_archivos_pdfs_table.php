@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -9,6 +10,16 @@ return new class extends Migration
     public function up(): void
     {
         if (!Schema::hasTable('indice_archivos_pdfs')) {
+            return;
+        }
+
+        if (DB::getDriverName() === 'sqlite') {
+            if (!Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
+                Schema::table('indice_archivos_pdfs', function (Blueprint $table) {
+                    $table->boolean('cacheado')->default(false);
+                });
+            }
+
             return;
         }
 

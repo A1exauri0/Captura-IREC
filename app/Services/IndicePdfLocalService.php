@@ -12,6 +12,8 @@ class IndicePdfLocalService
 {
     private static ?bool $tablaExisteCache = null;
 
+    private static ?bool $colParaTrabajarCache = null;
+
     /**
      * Indica si el modo de índice local está habilitado en configuración y la tabla existe.
      */
@@ -26,6 +28,28 @@ class IndicePdfLocalService
         }
 
         return self::$tablaExisteCache;
+    }
+
+    /**
+     * Indica si la columna para_trabajar existe en indice_archivos_pdfs.
+     */
+    public function tieneColumnaParaTrabajar(): bool
+    {
+        if (self::$colParaTrabajarCache === null) {
+            self::$colParaTrabajarCache = Schema::hasTable('indice_archivos_pdfs')
+                && Schema::hasColumn('indice_archivos_pdfs', 'para_trabajar');
+        }
+
+        return self::$colParaTrabajarCache;
+    }
+
+    /**
+     * Reinicia el caché estático de esquema (útil en pruebas automatizadas).
+     */
+    public static function resetSchemaCache(): void
+    {
+        self::$tablaExisteCache = null;
+        self::$colParaTrabajarCache = null;
     }
 
     /**
@@ -92,6 +116,7 @@ class IndicePdfLocalService
     public function consultaCola(string $tipo, array $fase, int $sinDatos = 0, array $excluirIds = [], ?int $anioFijo = null, ?bool $soloCacheados = null)
     {
         $query = IndiceArchivoPdf::query()
+            ->when($this->tieneColumnaParaTrabajar(), fn ($q) => $q->where('para_trabajar', 1))
             ->where('trabajado', 0)
             ->whereNull('asignado_a')
             ->where('tipo', $tipo)
@@ -124,6 +149,7 @@ class IndicePdfLocalService
     private function obtenerAnioMaximoPendiente(string $tipo, array $fase, int $sinDatos, ?int $menorQueAnio = null, ?bool $soloCacheados = null): ?int
     {
         $q = IndiceArchivoPdf::query()
+            ->when($this->tieneColumnaParaTrabajar(), fn ($qb) => $qb->where('para_trabajar', 1))
             ->where('trabajado', 0)
             ->whereNull('asignado_a')
             ->where('tipo', $tipo)
@@ -183,10 +209,15 @@ class IndicePdfLocalService
                         $intentos++;
 
                         try {
-                            $resultado = DB::transaction(function () use ($userId, $tipo, $fase, $sinDatos, $anioActual, $soloCacheados, &$excluirIds, $claveReq) {
-                                $candidato = $this->consultaCola($tipo, $fase, $sinDatos, $excluirIds, $anioActual, $soloCacheados ?: null)
-                                    ->lock('FOR UPDATE SKIP LOCKED')
-                                    ->first();
+                            $tieneParaTrabajar = $this->tieneColumnaParaTrabajar();
+                            $esSqlite = DB::getDriverName() === 'sqlite';
+
+                            $resultado = DB::transaction(function () use ($userId, $tipo, $fase, $sinDatos, $anioActual, $soloCacheados, &$excluirIds, $claveReq, $tieneParaTrabajar, $esSqlite) {
+                                $qCand = $this->consultaCola($tipo, $fase, $sinDatos, $excluirIds, $anioActual, $soloCacheados ?: null);
+                                if (!$esSqlite) {
+                                    $qCand->lock('FOR UPDATE SKIP LOCKED');
+                                }
+                                $candidato = $qCand->first();
 
                                 if (!$candidato) {
                                     return ['estado' => 'sin_datos'];
@@ -217,11 +248,21 @@ class IndicePdfLocalService
                                 // Determinar el grupo completo (principal + hermanos libres con el mismo hash)
                                 $hashPdf = trim((string) ($candidato->hash ?? ''));
                                 if ($hashPdf !== '') {
-                                    $hermanos = IndiceArchivoPdf::where('hash', $hashPdf)
+                                    $qHermanos = IndiceArchivoPdf::where('hash', $hashPdf)
                                         ->where('tipo', $tipo)
-                                        ->where('trabajado', 0)
-                                        ->lockForUpdate()
-                                        ->get();
+                                        ->where('trabajado', 0);
+                                    if (!$esSqlite) {
+                                        $qHermanos->lockForUpdate();
+                                    }
+                                    $hermanos = $qHermanos->get();
+
+                                    // Si algún hermano está marcado como para_trabajar = 0, omitir todo el grupo
+                                    if ($tieneParaTrabajar && $hermanos->contains(fn (IndiceArchivoPdf $h) => !$h->para_trabajar)) {
+                                        foreach ($hermanos as $h) {
+                                            $excluirIds[] = $h->id;
+                                        }
+                                        return ['estado' => 'reintentar'];
+                                    }
 
                                     // Si algún hermano ya está asignado a otro usuario, omitir este grupo por ahora
                                     $algunoOcupado = $hermanos->contains(fn (IndiceArchivoPdf $h) => $h->asignado_a !== null && (int) $h->asignado_a !== $userId);
@@ -239,6 +280,7 @@ class IndicePdfLocalService
 
                                 $ahora = now();
                                 $afectados = IndiceArchivoPdf::whereIn('id', $idsGrupo)
+                                    ->when($tieneParaTrabajar, fn ($q) => $q->where('para_trabajar', 1))
                                     ->where('trabajado', 0)
                                     ->where(function ($q) use ($userId) {
                                         $q->whereNull('asignado_a')
@@ -443,8 +485,11 @@ class IndicePdfLocalService
      */
     public function grupoMismoHash(string $tipo = 'sellos', array $excluirHashes = []): array
     {
+        $tieneParaTrabajar = $this->tieneColumnaParaTrabajar();
+
         $q = DB::table('indice_archivos_pdfs')
             ->select('hash', DB::raw('COUNT(*) as total'))
+            ->when($tieneParaTrabajar, fn ($qb) => $qb->where('para_trabajar', 1))
             ->where('trabajado', 0)
             ->whereNull('asignado_a')
             ->whereNotNull('hash')
@@ -471,6 +516,7 @@ class IndicePdfLocalService
         }
 
         $items = IndiceArchivoPdf::where('hash', $grupo->hash)
+            ->when($tieneParaTrabajar, fn ($qb) => $qb->where('para_trabajar', 1))
             ->where('trabajado', 0)
             ->when(!empty($tipo), fn ($qb) => $qb->where('tipo', $tipo))
             ->orderBy('id', 'asc')
@@ -561,24 +607,38 @@ class IndicePdfLocalService
     public function resumenEstadisticas(string $tipo = 'sellos'): array
     {
         if (!Schema::hasTable('indice_archivos_pdfs')) {
-            return ['total' => 0, 'trabajados' => 0, 'asignados' => 0, 'pendientes' => 0];
+            return ['total' => 0, 'trabajados' => 0, 'asignados' => 0, 'pendientes' => 0, 'descartados' => 0];
         }
 
-        $row = DB::table('indice_archivos_pdfs')
-            ->where('tipo', $tipo)
-            ->selectRaw('
+        $tieneParaTrabajar = $this->tieneColumnaParaTrabajar();
+
+        $selectSql = $tieneParaTrabajar
+            ? '
                 COUNT(*) as total,
                 SUM(CASE WHEN trabajado = 1 THEN 1 ELSE 0 END) as trabajados,
                 SUM(CASE WHEN trabajado = 0 AND asignado_a IS NOT NULL THEN 1 ELSE 0 END) as asignados,
-                SUM(CASE WHEN trabajado = 0 AND asignado_a IS NULL THEN 1 ELSE 0 END) as pendientes
-            ')
+                SUM(CASE WHEN para_trabajar = 1 AND trabajado = 0 AND asignado_a IS NULL THEN 1 ELSE 0 END) as pendientes,
+                SUM(CASE WHEN para_trabajar = 0 THEN 1 ELSE 0 END) as descartados
+            '
+            : '
+                COUNT(*) as total,
+                SUM(CASE WHEN trabajado = 1 THEN 1 ELSE 0 END) as trabajados,
+                SUM(CASE WHEN trabajado = 0 AND asignado_a IS NOT NULL THEN 1 ELSE 0 END) as asignados,
+                SUM(CASE WHEN trabajado = 0 AND asignado_a IS NULL THEN 1 ELSE 0 END) as pendientes,
+                0 as descartados
+            ';
+
+        $row = DB::table('indice_archivos_pdfs')
+            ->where('tipo', $tipo)
+            ->selectRaw($selectSql)
             ->first();
 
         return [
-            'total'      => (int) ($row->total ?? 0),
-            'trabajados' => (int) ($row->trabajados ?? 0),
-            'asignados'  => (int) ($row->asignados ?? 0),
-            'pendientes' => (int) ($row->pendientes ?? 0),
+            'total'       => (int) ($row->total ?? 0),
+            'trabajados'  => (int) ($row->trabajados ?? 0),
+            'asignados'   => (int) ($row->asignados ?? 0),
+            'pendientes'  => (int) ($row->pendientes ?? 0),
+            'descartados' => (int) ($row->descartados ?? 0),
         ];
     }
 }

@@ -90,6 +90,14 @@ class PdfCacheController extends Controller
             return response()->json(['ok' => false, 'mensaje' => 'ID de PDF inválido.'], 422);
         }
 
+        if ($this->cache->esExcluidoDeCache($id)) {
+            return response()->json([
+                'ok'      => false,
+                'id'      => $id,
+                'mensaje' => "El PDF #{$id} está marcado con para_trabajar = 0 y no se cacheará.",
+            ], 422);
+        }
+
         $forzar = $request->boolean('forzar', true);
         if ($forzar) {
             $this->cache->eliminarDeCache($id);

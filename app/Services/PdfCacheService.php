@@ -208,7 +208,7 @@ class PdfCacheService
 
             foreach ($hermanos as $hermanoId) {
                 $hermanoId = (int) $hermanoId;
-                if ($hermanoId > 0 && !$this->existeEnCache($hermanoId)) {
+                if ($hermanoId > 0 && !$this->esExcluidoDeCache($hermanoId) && !$this->existeEnCache($hermanoId)) {
                     $this->vincularArchivoFisico($hashPath && is_file($hashPath) ? $hashPath : $finalPath, $this->rutaArchivo($hermanoId));
                 }
             }
@@ -370,6 +370,31 @@ class PdfCacheService
     }
 
     /**
+     * Indica si un PDF está marcado con para_trabajar = 0 (y no trabajado) en el índice local,
+     * por lo que nunca debe descargarse ni guardarse en el caché SSD.
+     */
+    public function esExcluidoDeCache(int $indiceId): bool
+    {
+        if ($indiceId <= 0) {
+            return false;
+        }
+
+        try {
+            $indiceLocal = app(IndicePdfLocalService::class);
+            if (!$indiceLocal->estaActivo() || !$indiceLocal->tieneColumnaParaTrabajar()) {
+                return false;
+            }
+
+            return \App\Models\IndiceArchivoPdf::where('id', $indiceId)
+                ->where('para_trabajar', 0)
+                ->where('trabajado', 0)
+                ->exists();
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * Garantiza que el PDF exista en el caché local SSD usando bloqueo por archivo,
      * deduplicación exacta por SHA-256 (hard-link 0 ms), semáforo global y descarga atómica.
      *
@@ -383,6 +408,17 @@ class PdfCacheService
     ): array {
         if ($indiceId <= 0) {
             return ['ok' => false, 'path' => null, 'cached' => false, 'status' => 404, 'error' => 'ID inválido', 'bytes' => 0];
+        }
+
+        if ($this->esExcluidoDeCache($indiceId)) {
+            return [
+                'ok'     => false,
+                'path'   => null,
+                'cached' => false,
+                'status' => 422,
+                'error'  => 'PDF excluido (para_trabajar = 0); no se cachea.',
+                'bytes'  => 0,
+            ];
         }
 
         $timeout = ($timeoutSeconds !== null && $timeoutSeconds > 0)
@@ -634,7 +670,11 @@ class PdfCacheService
         }
         try {
             if (Schema::hasTable('indice_archivos_pdfs') && Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
-                \App\Models\IndiceArchivoPdf::whereIn('id', $lista)->update(['cacheado' => $cacheado ? 1 : 0]);
+                $q = \App\Models\IndiceArchivoPdf::whereIn('id', $lista);
+                if ($cacheado && Schema::hasColumn('indice_archivos_pdfs', 'para_trabajar')) {
+                    $q->where('para_trabajar', 1);
+                }
+                $q->update(['cacheado' => $cacheado ? 1 : 0]);
             }
         } catch (\Throwable $e) {
             // No interrumpir flujo de caché si la tabla aún no fue migrada
@@ -651,6 +691,13 @@ class PdfCacheService
     {
         if (!Schema::hasTable('indice_archivos_pdfs') || !Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
             return ['en_disco' => 0, 'marcados' => 0];
+        }
+
+        $tieneParaTrabajar = Schema::hasColumn('indice_archivos_pdfs', 'para_trabajar');
+        if ($tieneParaTrabajar) {
+            \App\Models\IndiceArchivoPdf::where('para_trabajar', 0)
+                ->where('cacheado', 1)
+                ->update(['cacheado' => 0]);
         }
 
         $dir = $this->directorio();
@@ -683,6 +730,7 @@ class PdfCacheService
         $marcados = 0;
         foreach (array_chunk($listaIds, 500) as $chunkPoner) {
             $marcados += \App\Models\IndiceArchivoPdf::whereIn('id', $chunkPoner)
+                ->when($tieneParaTrabajar, fn ($q) => $q->where('para_trabajar', 1))
                 ->where('cacheado', 0)
                 ->update(['cacheado' => 1]);
         }
@@ -690,6 +738,135 @@ class PdfCacheService
         return [
             'en_disco' => count($listaIds),
             'marcados' => $marcados,
+        ];
+    }
+
+    /**
+     * Elimina exclusivamente del caché SSD los PDFs que tienen para_trabajar = 0 en indice_archivos_pdfs
+     * (protegiendo sesiones activas en_captura) y asegura que su columna cacheado quede en 0.
+     *
+     * @return array{en_disco_descartados:int,eliminados:int,omitidos_activos:int,freed_mb:float,cacheado_reset_bd:int}
+     */
+    public function purgarDescartadosDeCache(bool $dryRun = false): array
+    {
+        if (!Schema::hasTable('indice_archivos_pdfs') || !Schema::hasColumn('indice_archivos_pdfs', 'para_trabajar')) {
+            return [
+                'en_disco_descartados' => 0,
+                'eliminados'           => 0,
+                'omitidos_activos'     => 0,
+                'freed_mb'             => 0.0,
+                'cacheado_reset_bd'    => 0,
+            ];
+        }
+
+        $dir = $this->directorio();
+        $archivosDisco = [];
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            $id = (int) basename($file, '.pdf');
+            if ($id > 0) {
+                $archivosDisco[$id] = $file;
+            }
+        }
+
+        $enCapturaIds = [];
+        if (Schema::hasTable('archivos_sesiones')) {
+            $enCapturaIds = ArchivoSesion::where('estado', 'en_captura')
+                ->whereNotNull('indice_pdf_id')
+                ->pluck('indice_pdf_id')
+                ->map(fn ($v) => (int) $v)
+                ->flip()
+                ->all();
+        }
+
+        $descartadosEnDisco = [];
+        if (!empty($archivosDisco)) {
+            foreach (array_chunk(array_keys($archivosDisco), 1000) as $chunkIds) {
+                $idsCero = \App\Models\IndiceArchivoPdf::whereIn('id', $chunkIds)
+                    ->where('para_trabajar', 0)
+                    ->pluck('id')
+                    ->map(fn ($v) => (int) $v)
+                    ->all();
+                foreach ($idsCero as $idCero) {
+                    $descartadosEnDisco[] = $idCero;
+                }
+            }
+        }
+
+        $eliminados = 0;
+        $omitidosActivos = 0;
+        $freedBytes = 0;
+
+        foreach ($descartadosEnDisco as $idDescartado) {
+            if (isset($enCapturaIds[$idDescartado])) {
+                $omitidosActivos++;
+                continue;
+            }
+
+            $file = $archivosDisco[$idDescartado] ?? null;
+            if (!$file || !is_file($file)) {
+                continue;
+            }
+
+            $size = (int) @filesize($file);
+            if ($dryRun) {
+                $eliminados++;
+                $freedBytes += $size;
+                continue;
+            }
+
+            if (@unlink($file)) {
+                @unlink($dir . DIRECTORY_SEPARATOR . $idDescartado . '.lock');
+                $eliminados++;
+                $freedBytes += $size;
+            }
+        }
+
+        // Limpiar hard-links huérfanos en by_hash/ (nlink <= 1) si se eliminó al menos un archivo
+        if (!$dryRun && $eliminados > 0) {
+            $hashDir = $dir . DIRECTORY_SEPARATOR . 'by_hash';
+            if (is_dir($hashDir)) {
+                foreach (glob($hashDir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $hFile) {
+                    if (!is_file($hFile)) {
+                        continue;
+                    }
+                    $st = @stat($hFile);
+                    $nlink = $st ? (int) ($st['nlink'] ?? 1) : 1;
+                    if ($nlink <= 1) {
+                        @unlink($hFile);
+                    }
+                }
+            }
+        }
+
+        $cacheadoResetBd = 0;
+        if (Schema::hasColumn('indice_archivos_pdfs', 'cacheado')) {
+            if ($dryRun) {
+                $cacheadoResetBd = \App\Models\IndiceArchivoPdf::where('para_trabajar', 0)
+                    ->where('cacheado', 1)
+                    ->count();
+            } else {
+                $cacheadoResetBd = \App\Models\IndiceArchivoPdf::where('para_trabajar', 0)
+                    ->where('cacheado', 1)
+                    ->update(['cacheado' => 0]);
+            }
+        }
+
+        if (!$dryRun && $eliminados > 0) {
+            $this->emitirEventoCache('purgado', [
+                'deleted'  => $eliminados,
+                'freed_mb' => round($freedBytes / 1048576, 2),
+            ]);
+        }
+
+        return [
+            'en_disco_descartados' => count($descartadosEnDisco),
+            'eliminados'           => $eliminados,
+            'omitidos_activos'     => $omitidosActivos,
+            'freed_mb'             => round($freedBytes / 1048576, 2),
+            'cacheado_reset_bd'    => $cacheadoResetBd,
         ];
     }
 
@@ -736,7 +913,8 @@ class PdfCacheService
                 ->all();
         }
 
-        // Si el índice local está activo, proteger asignado_a y marcar trabajado=1 como completados para purga
+        // Si el índice local está activo, proteger asignado_a y marcar trabajado=1 / para_trabajar=0 para purga
+        $descartadosIds = [];
         $indiceLocal = app(IndicePdfLocalService::class);
         if ($indiceLocal->estaActivo()) {
             $asignadosLocal = \App\Models\IndiceArchivoPdf::where('trabajado', 0)
@@ -764,6 +942,17 @@ class PdfCacheService
                 foreach ($trabajadosDisco as $tid) {
                     $completadosIds[$tid] = true;
                 }
+
+                if ($indiceLocal->tieneColumnaParaTrabajar()) {
+                    $descartadosDisco = \App\Models\IndiceArchivoPdf::whereIn('id', $idsEnDisco)
+                        ->where('para_trabajar', 0)
+                        ->pluck('id')
+                        ->map(fn ($v) => (int) $v)
+                        ->all();
+                    foreach ($descartadosDisco as $did) {
+                        $descartadosIds[$did] = true;
+                    }
+                }
             }
         }
 
@@ -785,8 +974,8 @@ class PdfCacheService
                 continue;
             }
 
-            // Borrar completados con más de 1 hora o expirados por TTL
-            if ((isset($completadosIds[$id]) && $edad > 3600) || $edad > $ttlSec) {
+            // Borrar descartados (para_trabajar=0), completados con más de 1 hora o expirados por TTL
+            if (isset($descartadosIds[$id]) || (isset($completadosIds[$id]) && $edad > 3600) || $edad > $ttlSec) {
                 if (@unlink($file)) {
                     $deleted++;
                     $freedBytes += $size;
@@ -912,6 +1101,9 @@ class PdfCacheService
 
         // 1. Priorizar activos en_captura (deduplicados por hash para no descargar 2 veces el mismo archivo)
         foreach ($enCapturaMap as $sid => $meta) {
+            if ($this->esExcluidoDeCache((int) $sid)) {
+                continue;
+            }
             $h = strtolower(trim((string) ($meta['hash'] ?? '')));
             if ($h !== '' && isset($hashesVistos[$h])) {
                 continue;

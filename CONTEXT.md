@@ -124,20 +124,21 @@ No repetir nombres de vistas del proyecto antiguo; mantener esta separación por
 Para eliminar las peticiones HTTP secuenciales a Stellum al asignar PDFs (bajando de 10–20s a **< 50 ms**), los **1,120,130** registros con `clasificacion = 'entregable'` de `stellumbd.indice_archivos_pdfs` se migraron en una carga única a la BD local `captura_irec`, conservando exactamente los mismos `id` de Stellum (compatibilidad total con `auditoria_sellos.indice_pdf_id`, `archivos_sesiones.indice_pdf_id`, `archivos_muestreos.indice_pdf_id`, `solicitudes_rotacion.indice_pdf_id` y la caché SSD `{id}.pdf`).
 
 ### Esquema, columnas de control e índices
-Migraciones: `2026_12_02_130000_create_indice_archivos_pdfs_table.php`, `2026_12_02_130100_create_archivos_sesiones_historico_table.php` y `2026_12_02_140000_add_cacheado_to_indice_archivos_pdfs_table.php`. Modelo: `App\Models\IndiceArchivoPdf`.
+Migraciones: `2026_12_02_130000_create_indice_archivos_pdfs_table.php`, `2026_12_02_130100_create_archivos_sesiones_historico_table.php`, `2026_12_02_140000_add_cacheado_to_indice_archivos_pdfs_table.php` y `2026_12_02_160000_add_para_trabajar_to_indice_archivos_pdfs_table.php`. Modelo: `App\Models\IndiceArchivoPdf`.
 
 - **Control de estado**:
   - `trabajado` (`TINYINT(1)`), `trabajado_en`, `trabajado_por`: `1` cuando el PDF ya fue validado, renombrado, marcado como inconsistencia (incluyendo auto-inconsistencia `"N-"`), eliminado o movido a libros.
   - `cacheado` (`TINYINT(1)`): `1` si el binario `{id}.pdf` existe actualmente en el directorio de caché SSD (`PDF_CACHE_DIR`), `0` en caso contrario.
+  - `para_trabajar` (`TINYINT(1) DEFAULT 1`): `1` para archivos elegibles en captura y caché SSD; `0` para archivos excluidos (grupos con 3+ copias del mismo hash en Tuxtla) que nunca aparecen a capturistas ni se cachean. No afecta `existeNombre()` ni el historial de `trabajado`.
   - `asignado_a`, `asignado_en`: `user_id` que tiene reservado el PDF en este momento (evita colisiones entre capturistas).
 - **Columnas generadas (`STORED`) para ordenar directo en MySQL sin PHP**:
   - `clave_delegacion` (`CHAR(2)`): prefijo numérico del nombre (ej. `'01'` para Tuxtla Gutiérrez).
   - `sin_datos_nombre` (`TINYINT(1)`): `1` para nombres sin datos (`01_00_00_00_00_00_...`), `0` para nombres con datos.
   - `anio_nombre` (`SMALLINT UNSIGNED`): año extraído del nombre (`1800–2030`, `0` si no aplica).
 - **Índices clave**:
-  - `idx_cola_delegacion (trabajado, asignado_a, tipo, clave_delegacion, sin_datos_nombre, anio_nombre, id)`
-  - `idx_cola_general (trabajado, asignado_a, tipo, sin_datos_nombre, anio_nombre, id)`
-  - `idx_cacheado_cola (cacheado, trabajado, asignado_a, tipo, clave_delegacion, sin_datos_nombre, anio_nombre, id)`
+  - `idx_cola_delegacion_pt (para_trabajar, trabajado, asignado_a, tipo, clave_delegacion, sin_datos_nombre, anio_nombre, id)`
+  - `idx_cola_general_pt (para_trabajar, trabajado, asignado_a, tipo, sin_datos_nombre, anio_nombre, id)`
+  - `idx_cacheado_cola_pt (para_trabajar, cacheado, trabajado, asignado_a, tipo, clave_delegacion, sin_datos_nombre, anio_nombre, id)`
   - `idx_hash (hash)`, `idx_nombre (nombre)`, `idx_asignado (asignado_a, asignado_en)`
 
 ### Interruptor y Servicio Único de Cola (`IndicePdfLocalService`)
@@ -159,8 +160,9 @@ Migraciones: `2026_12_02_130000_create_indice_archivos_pdfs_table.php`, `2026_12
 
 ### Comandos de Mantenimiento del Índice Local
 - `php artisan indice:preparar --solo-estado`: sincroniza `trabajado = 1` desde `auditoria_sellos` y `archivos_sesiones`, actualiza `asignado_a` desde sesiones activas, aplica hashes rotados de `solicitudes_rotacion` y enlaza los PDFs en caché SSD (`cacheado = 1`).
-- `php artisan indice:preparar --sincronizar-cache`: enlaza únicamente los PDFs ya descargados en el disco SSD con `cacheado = 1`.
+- `php artisan indice:preparar --sincronizar-cache`: enlaza únicamente los PDFs ya descargados en el disco SSD con `cacheado = 1` (solo donde `para_trabajar = 1`).
 - `php artisan indice:preparar --purgar-completadas`: respalda sesiones `completado` en `archivos_sesiones_historico` y las elimina de `archivos_sesiones`.
+- `php artisan indice:marcar-para-trabajar [--delegacion=01|--todas] [--min-copias=3] [--dry-run] [--purgar-cache]`: marca `para_trabajar = 0` en los grupos con N+ copias del mismo hash y opcionalmente purga sus binarios del caché SSD dejando `cacheado = 0`. Con `--solo-purgar-cache` limpia únicamente del SSD los PDFs que ya tienen `para_trabajar = 0`.
 - `php artisan indice:liberar-huerfanos`: programado cada 5 minutos en `routes/console.php`; limpia sesiones expiradas y devuelve a la cola (`asignado_a = NULL`) cualquier PDF apartado sin sesión activa.
 
 > **Nota de importación SQL en servidor**: Al importar el dump `indice_archivos_pdfs_entregables.sql` por consola, usar siempre `--default-character-set=utf8mb4` para preservar acentos en `delegacion` y `ruta` (ej. `Tuxtla Gutiérrez`).

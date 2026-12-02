@@ -138,24 +138,30 @@ class PrepararIndiceLocalCommand extends Command
         }
 
         // 7. Resumen final
+        $tieneParaTrabajar = Schema::hasColumn('indice_archivos_pdfs', 'para_trabajar');
+        $condParaTrabajar = $tieneParaTrabajar ? 'AND para_trabajar = 1' : '';
+        $exprExcluidos = $tieneParaTrabajar ? 'SUM(para_trabajar = 0)' : '0';
+
         $res = DB::table('indice_archivos_pdfs')->selectRaw("
             COUNT(*) AS total,
             SUM(trabajado = 1) AS trabajados,
             SUM(trabajado = 0 AND asignado_a IS NOT NULL) AS asignados,
-            SUM(trabajado = 0 AND asignado_a IS NULL) AS pendientes,
-            SUM(trabajado = 0 AND asignado_a IS NULL AND clave_delegacion = '01') AS pendientes_tuxtla
+            SUM(trabajado = 0 AND asignado_a IS NULL {$condParaTrabajar}) AS pendientes,
+            SUM(trabajado = 0 AND asignado_a IS NULL AND clave_delegacion = '01' {$condParaTrabajar}) AS pendientes_tuxtla,
+            {$exprExcluidos} AS excluidos
         ")->first();
 
         $seg = round(microtime(true) - $inicio, 2);
         $this->newLine();
         $this->table(
-            ['Total', 'Trabajados', 'Asignados', 'Pendientes', 'Pendientes Tuxtla (01)'],
+            ['Total', 'Trabajados', 'Asignados', 'Pendientes', 'Pendientes Tuxtla (01)', 'Excluidos (para_trabajar=0)'],
             [[
                 number_format((int) ($res->total ?? 0)),
                 number_format((int) ($res->trabajados ?? 0)),
                 number_format((int) ($res->asignados ?? 0)),
                 number_format((int) ($res->pendientes ?? 0)),
                 number_format((int) ($res->pendientes_tuxtla ?? 0)),
+                number_format((int) ($res->excluidos ?? 0)),
             ]]
         );
         $this->info("Listo en {$seg}s.");
