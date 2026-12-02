@@ -153,7 +153,9 @@ class MuestreoController extends Controller
             $llavesGeneradas[$mg->fecha_laboral . '|' . strtolower($mg->turno)] = $mg;
         }
 
-        // 2. Agrupar lo trabajado en auditoria_sellos por Fecha Laboral + Turno
+        // 2. Agrupar lo trabajado en auditoria_sellos por Fecha Laboral + Turno (omitiendo PDFs marcados para rotación)
+        $marcadosRotar = $this->obtenerMarcadosParaRotar();
+
         $registrosSellos = DB::table('auditoria_sellos as a')
             ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
             ->select(
@@ -162,7 +164,10 @@ class MuestreoController extends Controller
                 DB::raw('COALESCE(NULLIF(a.turno, ""), NULLIF(u.turno, ""), "Matutino") as turno_raw'),
                 'a.user_id',
                 'u.name as usuario_nombre',
-                'a.accion'
+                'a.accion',
+                'a.indice_pdf_id',
+                'a.hash',
+                'a.detalles'
             )
             ->whereIn(DB::raw('LOWER(a.accion)'), ['validado', 'renombrado'])
             ->orderByDesc('a.fecha_hora')
@@ -170,6 +175,9 @@ class MuestreoController extends Controller
 
         $gruposPorFechaTurno = [];
         foreach ($registrosSellos as $r) {
+            if ($this->esRegistroMarcadoParaRotar($r, $marcadosRotar)) {
+                continue;
+            }
             $turnoNorm = self::normalizarTurno($r->turno_raw);
             $fechaLab = self::obtenerFechaLaboral($r->fecha_hora, $turnoNorm);
             $key = $fechaLab . '|' . strtolower($turnoNorm);
@@ -257,6 +265,8 @@ class MuestreoController extends Controller
         }
 
         // Obtener los registros de auditoria_sellos correspondientes a esa Fecha Laboral y Turno
+        // (omitiendo los PDFs marcados para rotación en solicitudes_rotacion o auditoria_sellos)
+        $marcadosRotar = $this->obtenerMarcadosParaRotar();
         $fechaMin = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($fechaObjetivo)));
         $fechaMax = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fechaObjetivo)));
 
@@ -274,14 +284,18 @@ class MuestreoController extends Controller
                 'a.archivo_original',
                 'a.archivo_nuevo',
                 'a.paginas',
-                'a.hash'
+                'a.hash',
+                'a.detalles'
             )
             ->whereIn(DB::raw('LOWER(a.accion)'), ['validado', 'renombrado'])
             ->where('a.fecha_hora', '>=', $fechaMin)
             ->where('a.fecha_hora', '<=', $fechaMax)
             ->orderBy('a.id', 'asc')
             ->get()
-            ->filter(function ($r) use ($fechaObjetivo, $turnoObjetivo) {
+            ->filter(function ($r) use ($fechaObjetivo, $turnoObjetivo, $marcadosRotar) {
+                if ($this->esRegistroMarcadoParaRotar($r, $marcadosRotar)) {
+                    return false;
+                }
                 $tNorm = self::normalizarTurno($r->turno_raw);
                 $fLab = self::obtenerFechaLaboral($r->fecha_hora, $tNorm);
                 return $fLab === $fechaObjetivo && strcasecmp($tNorm, $turnoObjetivo) === 0;
@@ -524,6 +538,8 @@ class MuestreoController extends Controller
         );
 
         $userId = (int) $usuario->id;
+        $turnoUsuario = self::normalizarTurno($usuario->turnoRelacion?->nombre ?? $usuario->turno ?? 'Matutino');
+        $restringirPorTurno = !$usuario->hasAnyRole(['superadmin', 'administrador']);
 
         // Liberar archivos tomados que lleven más de 30 minutos inactivos para que otro validador pueda tomarlos
         ArchivoMuestreo::where('estado', 'en_captura')
@@ -536,8 +552,8 @@ class MuestreoController extends Controller
             ]);
 
         $lock = Cache::lock('validador_muestreo_asignar_lock', 10);
-        $item = $lock->block(6, function () use ($userId) {
-            return DB::transaction(function () use ($userId) {
+        $item = $lock->block(6, function () use ($userId, $turnoUsuario, $restringirPorTurno) {
+            return DB::transaction(function () use ($userId, $turnoUsuario, $restringirPorTurno) {
                 // 0. Liberar cualquier sesión en_captura de muestreos que ya finalizaron (aprobado / rechazado)
                 ArchivoMuestreo::where('estado', 'en_captura')
                     ->whereHas('controlMuestreo', function ($q) {
@@ -548,13 +564,17 @@ class MuestreoController extends Controller
                         'tomado_en' => null,
                     ]);
 
-                // 1. Determinar estrictamente el PRIMER muestreo activo más antiguo (por fecha_laboral ASC, id ASC).
-                // Ningún validador pasa al siguiente muestreo hasta que éste termine o alcance el máximo de errores.
-                $primerControlActivo = ControlMuestreo::whereIn('estado', ['pendiente', 'en_proceso'])
+                // 1. Determinar estrictamente el PRIMER muestreo activo más antiguo del TURNO del validador
+                // (Matutino solo trabaja lotes Matutino; Vespertino solo trabaja lotes Vespertino).
+                $queryControl = ControlMuestreo::whereIn('estado', ['pendiente', 'en_proceso'])
                     ->orderBy('fecha_laboral', 'asc')
-                    ->orderBy('id', 'asc')
-                    ->lockForUpdate()
-                    ->first();
+                    ->orderBy('id', 'asc');
+
+                if ($restringirPorTurno) {
+                    $queryControl->whereRaw('LOWER(turno) = ?', [strtolower($turnoUsuario)]);
+                }
+
+                $primerControlActivo = $queryControl->lockForUpdate()->first();
 
                 if (!$primerControlActivo) {
                     return null;
@@ -609,7 +629,9 @@ class MuestreoController extends Controller
             return response()->json([
                 'ok'      => false,
                 'vacio'   => true,
-                'mensaje' => 'No hay archivos pendientes de muestreo en este momento.',
+                'mensaje' => $restringirPorTurno
+                    ? "No hay archivos pendientes de muestreo para el turno {$turnoUsuario} en este momento."
+                    : 'No hay archivos pendientes de muestreo en este momento.',
             ]);
         }
 
@@ -989,5 +1011,71 @@ class MuestreoController extends Controller
                 'validadores_activos' => $validadoresActivos,
             ],
         ]);
+    }
+
+    /**
+     * Obtiene en memoria los indice_pdf_id y hashes de PDFs marcados para rotación
+     * (tanto en solicitudes_rotacion como en auditoria_sellos) para excluirlos del muestreo.
+     */
+    private function obtenerMarcadosParaRotar(): array
+    {
+        $ids = [];
+        $hashes = [];
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('solicitudes_rotacion')) {
+            $sols = DB::table('solicitudes_rotacion')
+                ->where('estado', '!=', 'rechazada')
+                ->get(['indice_pdf_id', 'hash_anterior', 'hash_nuevo']);
+            foreach ($sols as $s) {
+                if (!empty($s->indice_pdf_id)) {
+                    $ids[(int) $s->indice_pdf_id] = true;
+                }
+                foreach (['hash_anterior', 'hash_nuevo'] as $col) {
+                    $h = strtolower(trim((string) ($s->$col ?? '')));
+                    if ($h !== '') {
+                        $hashes[$h] = true;
+                    }
+                }
+            }
+        }
+
+        $audRot = DB::table('auditoria_sellos')
+            ->where(function ($q) {
+                $q->whereRaw("LOWER(COALESCE(accion, '')) LIKE '%rotar%'")
+                  ->orWhereRaw("LOWER(COALESCE(detalles, '')) LIKE '%rotad%'")
+                  ->orWhereRaw("LOWER(COALESCE(detalles, '')) LIKE '%rotac%'");
+            })
+            ->get(['indice_pdf_id', 'hash']);
+        foreach ($audRot as $ar) {
+            if (!empty($ar->indice_pdf_id)) {
+                $ids[(int) $ar->indice_pdf_id] = true;
+            }
+            $h = strtolower(trim((string) ($ar->hash ?? '')));
+            if ($h !== '') {
+                $hashes[$h] = true;
+            }
+        }
+
+        return ['ids' => $ids, 'hashes' => $hashes];
+    }
+
+    /**
+     * Determina si un registro candidato de auditoria_sellos está marcado para rotación.
+     */
+    private function esRegistroMarcadoParaRotar(object $row, array $marcadosRotar): bool
+    {
+        $idPdf = !empty($row->indice_pdf_id) ? (int) $row->indice_pdf_id : 0;
+        if ($idPdf > 0 && isset($marcadosRotar['ids'][$idPdf])) {
+            return true;
+        }
+        $h = strtolower(trim((string) ($row->hash ?? '')));
+        if ($h !== '' && isset($marcadosRotar['hashes'][$h])) {
+            return true;
+        }
+        $det = strtolower((string) ($row->detalles ?? ''));
+        if ($det !== '' && (str_contains($det, 'rotad') || str_contains($det, 'rotac'))) {
+            return true;
+        }
+        return false;
     }
 }
