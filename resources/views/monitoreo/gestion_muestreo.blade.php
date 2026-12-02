@@ -6,6 +6,10 @@
 @section('crud_subtitulo', 'Genera y supervisa los muestreos sobre lo trabajado en auditoria_sellos aplicando la regla oficial (95% Confianza / 4% Error — Muestra de 591 PDFs).')
 
 @section('contenido')
+    @php
+        $usrMuestreo = auth()->user();
+        $soloConsultaMuestreo = $usrMuestreo && $usrMuestreo->hasRole('Estadísticas') && !$usrMuestreo->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']);
+    @endphp
     @if(session('success'))
         <div class="alert alert-success shadow-sm">{{ session('success') }}</div>
     @endif
@@ -71,7 +75,9 @@
                                     {{ number_format($p95['errores_permitidos']) }}</span>
                             </td>
                             <td class="text-right px-3">
-                                @if($esDiaEnCurso)
+                                @if($soloConsultaMuestreo)
+                                    <span class="badge badge-light border text-muted">Solo consulta</span>
+                                @elseif($esDiaEnCurso)
                                     <button type="button" class="btn btn-sm btn-secondary font-weight-bold" disabled
                                         title="Solo se pueden generar muestreos de días anteriores al día de hoy">
                                         <i class="fa-solid fa-lock mr-1"></i> Disponible mañana
@@ -182,14 +188,16 @@
                                     data-url="{{ route('admin.muestreo.detalle', $m->id) }}">
                                     <i class="fa-solid fa-eye"></i> Detalle
                                 </button>
-                                <form method="POST" action="{{ route('admin.muestreo.destroy', $m->id) }}" class="d-inline"
-                                    onsubmit="return confirm('¿Eliminar el muestreo {{ $m->folio }} para poder regenerarlo?');">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit" class="btn btn-xs btn-outline-danger ml-1">
-                                        <i class="fa-solid fa-trash"></i>
-                                    </button>
-                                </form>
+                                @if(!$soloConsultaMuestreo)
+                                    <form method="POST" action="{{ route('admin.muestreo.destroy', $m->id) }}" class="d-inline"
+                                        onsubmit="return confirm('¿Eliminar el muestreo {{ $m->folio }} para poder regenerarlo?');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-xs btn-outline-danger ml-1">
+                                            <i class="fa-solid fa-trash"></i>
+                                        </button>
+                                    </form>
+                                @endif
                             </td>
                         </tr>
                     @empty

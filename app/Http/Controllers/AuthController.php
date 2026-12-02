@@ -32,7 +32,7 @@ class AuthController extends Controller
             if ($user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador'])) {
                 return redirect()->route('validador.muestreo.index');
             }
-            if ($user->hasAnyRole(['superadmin', 'administrador'])) {
+            if ($user->hasAnyRole(['superadmin', 'administrador', 'Estadísticas'])) {
                 return redirect()->route('admin.dashboard.avance');
             }
             return redirect()->route('admin.analytics_sellos.reportes.lotes_trabajando');
@@ -93,7 +93,7 @@ class AuthController extends Controller
                 return redirect()->route('validador.muestreo.index');
             }
 
-            if ($user->hasAnyRole(['superadmin', 'administrador'])) {
+            if ($user->hasAnyRole(['superadmin', 'administrador', 'Estadísticas'])) {
                 return redirect()->intended(route('admin.dashboard.avance'));
             }
 

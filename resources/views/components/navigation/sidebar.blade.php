@@ -186,9 +186,10 @@ JSON;
     $usrSidebar = auth()->user();
     $esAdminGlobal   = $usrSidebar && $usrSidebar->hasAnyRole(['superadmin', 'administrador']);
     $esSupervisor    = $usrSidebar && $usrSidebar->hasAnyRole(['Supervisor - IREC', 'Supervisor - CIS']);
-    $esValidadorIrec = $usrSidebar && $usrSidebar->hasRole('Validador - IREC') && !$esAdminGlobal && !$esSupervisor;
-    $esCalidad       = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor && !$esValidadorIrec;
-    $esCaptura       = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esValidadorIrec && !$esCalidad;
+    $esEstadisticas  = $usrSidebar && $usrSidebar->hasRole('Estadísticas') && !$esAdminGlobal && !$esSupervisor;
+    $esValidadorIrec = $usrSidebar && $usrSidebar->hasRole('Validador - IREC') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas;
+    $esCalidad       = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas && !$esValidadorIrec;
+    $esCaptura       = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas && !$esValidadorIrec && !$esCalidad;
 
     if ($esCaptura) {
         $menuSections = [
@@ -200,6 +201,38 @@ JSON;
                         'icon'          => 'fa-solid fa-desktop',
                         'route'         => 'admin.captura.index',
                         'active_routes' => ['admin.captura.*'],
+                    ],
+                ],
+            ],
+        ];
+    } elseif ($esEstadisticas) {
+        $menuSections = [
+            [
+                'section' => 'Estadísticas y Consulta',
+                'items'   => [
+                    [
+                        'label'         => 'Dashboard Avance Global',
+                        'icon'          => 'fa-solid fa-gauge-high',
+                        'route'         => 'admin.dashboard.avance',
+                        'active_routes' => ['admin.dashboard.avance*'],
+                    ],
+                    [
+                        'label'         => 'Indicadores KPI',
+                        'icon'          => 'fa-solid fa-chart-pie',
+                        'route'         => 'admin.analytics_sellos.reportes.index',
+                        'active_routes' => ['admin.analytics_sellos.reportes.index'],
+                    ],
+                    [
+                        'label'         => 'Productividad',
+                        'icon'          => 'fa-solid fa-users-line',
+                        'route'         => 'admin.analytics_sellos.reportes.usuarios',
+                        'active_routes' => ['admin.analytics_sellos.reportes.usuarios'],
+                    ],
+                    [
+                        'label'         => 'Gestión de Muestreo',
+                        'icon'          => 'fa-solid fa-vial-circle-check',
+                        'route'         => 'admin.muestreo.index',
+                        'active_routes' => ['admin.muestreo.*'],
                     ],
                 ],
             ],

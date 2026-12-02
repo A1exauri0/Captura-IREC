@@ -34,7 +34,7 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
         if ($user && $user->hasRole(['Captura']) && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
             return redirect()->route('admin.captura.index');
         }
-        if ($user && $user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
+        if ($user && $user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS', 'Estadísticas'])) {
             return redirect()->route('admin.dashboard.avance');
         }
         if ($user && $user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {

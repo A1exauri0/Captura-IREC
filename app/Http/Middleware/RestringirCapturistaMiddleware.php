@@ -43,6 +43,34 @@ class RestringirCapturistaMiddleware
             }
         }
 
+        // Estadísticas: solo puede visualizar Dashboard Avance Global, Indicadores KPI, Productividad y Gestión de Muestreo (solo lectura)
+        if ($user && $user->hasRole('Estadísticas') && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
+            $esRutaPermitidaEst =
+                $request->is('admin/dashboard-avance')
+                || $request->is('admin/dashboard-avance/datos')
+                || $request->is('admin/sellos/avance')
+                || $request->is('admin/sellos/productividad')
+                || $request->is('admin/sellos/dashboard')
+                || $request->is('admin/sellos/descargar-excel*')
+                || ($request->isMethod('GET') && (
+                    $request->is('admin/muestreo')
+                    || $request->is('admin/muestreo/excel-todos')
+                    || $request->is('admin/muestreo/*/excel')
+                    || $request->is('admin/muestreo/*/detalle')
+                    || $request->is('admin/muestreo/archivo/*/ver-pdf')
+                ));
+
+            if (!$esRutaPermitidaEst) {
+                if ($request->expectsJson() || $request->ajax() || !$request->isMethod('GET')) {
+                    return response()->json([
+                        'ok'    => false,
+                        'error' => 'Acceso denegado. Tu perfil Estadísticas es únicamente de consulta.',
+                    ], 403);
+                }
+                return redirect()->route('admin.dashboard.avance');
+            }
+        }
+
         return $next($request);
     }
 }

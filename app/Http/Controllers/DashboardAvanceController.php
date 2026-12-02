@@ -12,7 +12,7 @@ class DashboardAvanceController extends Controller
     public function index()
     {
         $usuario = Auth::user();
-        abort_unless($usuario && $usuario->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']), 403, 'Acceso exclusivo para Administradores y Supervisores.');
+        abort_unless($usuario && $usuario->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS', 'Estadísticas']), 403, 'Acceso exclusivo para Administradores, Supervisores y Estadísticas.');
 
         return view('dashboard.avance_global', $this->construirDatos());
     }
@@ -20,7 +20,7 @@ class DashboardAvanceController extends Controller
     public function datos()
     {
         $usuario = Auth::user();
-        abort_unless($usuario && $usuario->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']), 403);
+        abort_unless($usuario && $usuario->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS', 'Estadísticas']), 403);
 
         return response()->json([
             'ok' => true,
