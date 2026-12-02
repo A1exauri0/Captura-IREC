@@ -145,6 +145,9 @@
                         <option value="60" selected>Primeros 60 PDFs</option>
                         <option value="120">Primeros 120 PDFs</option>
                         <option value="200">Primeros 200 PDFs</option>
+                        <option value="300">Primeros 300 PDFs</option>
+                        <option value="400">Primeros 400 PDFs</option>
+                        <option value="500">Primeros 500 PDFs</option>
                     </select>
                     <button type="button" id="btnPrecargarFaltantes" class="btn btn-primary btn-sm font-weight-bold" style="background-color:#034d6d;border-color:#034d6d;">
                         <i class="fa-solid fa-bolt mr-1"></i> Cachear Faltantes de la Cola

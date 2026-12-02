@@ -41,7 +41,7 @@ class PdfCacheController extends Controller
      */
     public function estado(Request $request)
     {
-        $limite = min(max((int) $request->query('limite', 60), 10), 200);
+        $limite = min(max((int) $request->query('limite', 60), 10), 500);
         $tipo   = (string) $request->query('tipo', 'sellos');
 
         $stats    = $this->cache->estadisticas();
