@@ -134,6 +134,7 @@
                                 <option value="inconsistencia" {{ ($accionFiltro ?? '') == 'inconsistencia' ? 'selected' : '' }}>Inconsistencia</option>
                                 <option value="rotacion" {{ ($accionFiltro ?? '') == 'rotacion' ? 'selected' : '' }}>Rotación de Páginas</option>
                                 <option value="eliminado" {{ ($accionFiltro ?? '') == 'eliminado' ? 'selected' : '' }}>Eliminado</option>
+                        <option value="no_considerado" {{ ($accionFiltro ?? '') == 'no_considerado' ? 'selected' : '' }}>No Considerado</option>
                             </select>
                         </div>
 
@@ -294,7 +295,11 @@
                                                                     $badgeColor = '#475569';
                                                                     $accionTexto = ucwords(strtolower($reg->Accion));
                                                                     
-                                                                    if (strpos($accionLower, 'eliminad') !== false || strpos($accionLower, 'eliminar') !== false) {
+                                                                    if (strpos($accionLower, 'no_considerado') !== false || strpos($accionLower, 'no considerado') !== false) {
+                                                                        $badgeBg = '#e2e8f0'; // Gris pizarra suave
+                                                                        $badgeColor = '#334155'; // Gris pizarra oscuro
+                                                                        $accionTexto = 'No Considerado';
+                                                                    } elseif (strpos($accionLower, 'eliminad') !== false || strpos($accionLower, 'eliminar') !== false) {
                                                                         $badgeBg = '#ffe4e6'; // Rosa/Rojo pastel
                                                                         $badgeColor = '#be123c'; // Rojo oscuro
                                                                     } elseif (strpos($accionLower, 'inconsistencia') !== false) {

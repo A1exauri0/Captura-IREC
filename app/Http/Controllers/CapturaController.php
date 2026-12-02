@@ -829,7 +829,7 @@ class CapturaController extends Controller
                         ->first(['id', 'archivo_nuevo', 'accion']);
                     // Si el hermano fue eliminado explícitamente (×), movido a libros o marcado como inconsistencia,
                     // NO volver a mostrarlo en la barra como "ya capturado".
-                    if ($audPrev && in_array($audPrev->accion, ['eliminar', 'mover_libros', 'inconsistencia'], true)) {
+                    if ($audPrev && in_array($audPrev->accion, ['eliminar', 'no_considerado', 'mover_libros', 'inconsistencia'], true)) {
                         continue;
                     }
                     if ($audPrev) {
@@ -2402,7 +2402,7 @@ class CapturaController extends Controller
                     ($indicePdfId ? "ID #{$indicePdfId}" : '')
                     . ($archivoNuevoLimpio !== '' ? ($indicePdfId ? ' - ' : '') . $archivoNuevoLimpio : '')
                 );
-                $detalleCriterio = 'Eliminado por criterio 02/12/2026'
+                $detalleCriterio = 'No considerado por criterio 02/12/2026'
                     . ($refConservado !== '' ? " (duplicado mismo hash; se conservó {$refConservado})." : ' (duplicado mismo hash).');
 
                 $regHermano = [
@@ -2413,7 +2413,7 @@ class CapturaController extends Controller
                     'pc'                        => $registro['pc'],
                     'directorio'                => $directorio,
                     'lote'                      => $lote,
-                    'accion'                    => 'eliminar',
+                    'accion'                    => 'no_considerado',
                     'archivo_original'          => $hNombreLimpio,
                     'archivo_nuevo'             => $hNombreLimpio,
                     'ruta'                      => $hRuta,
@@ -2479,10 +2479,10 @@ class CapturaController extends Controller
                         $indiceLocal->marcarTrabajado($hIndiceId, $usuario->id);
                         $obsActual = (string) (DB::table('indice_archivos_pdfs')->where('id', $hIndiceId)->value('observaciones') ?? '');
                         $obsNueva = trim($obsActual) === ''
-                            ? 'Eliminado por criterio 02/12/2026'
-                            : (str_contains($obsActual, 'Eliminado por criterio 02/12/2026')
+                            ? 'No considerado por criterio 02/12/2026'
+                            : (str_contains($obsActual, 'No considerado por criterio 02/12/2026')
                                 ? $obsActual
-                                : trim($obsActual) . ' | Eliminado por criterio 02/12/2026');
+                                : trim($obsActual) . ' | No considerado por criterio 02/12/2026');
                         DB::table('indice_archivos_pdfs')
                             ->where('id', $hIndiceId)
                             ->update(['observaciones' => $obsNueva]);

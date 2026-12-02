@@ -357,8 +357,8 @@ const CapturaProcesos = (() => {
             const aviso = document.createElement("span");
             aviso.className = "inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-bold text-[11px] shrink-0";
             aviso.innerHTML = ctx.eleccionDuplicadoBloqueada
-                ? '<i class="fa-solid fa-lock"></i> Seleccionado para conservar (el otro se eliminará por criterio 02/12/2026):'
-                : '<i class="fa-solid fa-code-branch"></i> Elige 1 para conservar (el otro se eliminará por criterio 02/12/2026):';
+                ? '<i class="fa-solid fa-lock"></i> Seleccionado para conservar (el otro quedará como No considerado por criterio 02/12/2026):'
+                : '<i class="fa-solid fa-code-branch"></i> Elige 1 para conservar (el otro quedará como No considerado por criterio 02/12/2026):';
             cont.appendChild(aviso);
         }
 
@@ -443,7 +443,7 @@ const CapturaProcesos = (() => {
                 btn.disabled = true;
                 btn.className = "px-2.5 py-1 font-bold flex items-center gap-1.5 cursor-not-allowed line-through";
                 btn.innerHTML = `<i class="fa-solid fa-ban text-[10px]"></i><span>${etiqueta}</span>`;
-                btn.title = "Descartado: se eliminará automáticamente por criterio 02/12/2026";
+                btn.title = "No considerado: se marcará automáticamente por criterio 02/12/2026";
             } else {
                 btn.className = "px-2.5 py-1 font-extrabold hover:opacity-90 transition flex items-center gap-1.5";
                 btn.innerHTML = yaCapturado

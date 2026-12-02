@@ -1969,6 +1969,10 @@ class AuditoriaSellosController extends Controller
                             $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
                                 ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%']);
                             break;
+                        case 'no_considerado':
+                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%no_considerado%'])
+                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no considerado%']);
+                            break;
                     }
                 });
                 return;
@@ -1986,7 +1990,9 @@ class AuditoriaSellosController extends Controller
                     ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
                     ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%'])
                     ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%']);
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no_considerado%'])
+                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no considerado%']);
             });
         };
 

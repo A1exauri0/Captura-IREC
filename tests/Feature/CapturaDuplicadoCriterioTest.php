@@ -149,15 +149,15 @@ class CapturaDuplicadoCriterioTest extends TestCase
         $this->assertSame('validado', $aud1->accion);
         $this->assertEquals(1, $aud1->revisar);
 
-        // Registro 2 (hermano no elegido): eliminar + criterio 02/12/2026 + cuenta en productividad
+        // Registro 2 (hermano no elegido): no_considerado + criterio 02/12/2026 + cuenta en productividad
         $aud2 = DB::table('auditoria_sellos')->where('indice_pdf_id', 8102)->first();
         $this->assertNotNull($aud2);
-        $this->assertSame('eliminar', $aud2->accion);
+        $this->assertSame('no_considerado', $aud2->accion);
         $this->assertSame($user->id, (int) $aud2->user_id);
         $this->assertSame(12, (int) $aud2->paginas);
         $this->assertNull($aud2->ruta_propuesta);
         $this->assertSame('pendiente', $aud2->estado_aplicacion);
-        $this->assertStringContainsString('Eliminado por criterio 02/12/2026', (string) $aud2->detalles);
+        $this->assertStringContainsString('No considerado por criterio 02/12/2026', (string) $aud2->detalles);
         $this->assertStringContainsString('ID #8101', (string) $aud2->detalles);
 
         // Ambos marcados trabajados en indice_archivos_pdfs y el #8102 con observaciones de criterio
@@ -167,7 +167,7 @@ class CapturaDuplicadoCriterioTest extends TestCase
         $this->assertTrue((bool) $idx2->trabajado);
         $this->assertNull($idx1->asignado_a);
         $this->assertNull($idx2->asignado_a);
-        $this->assertSame('Eliminado por criterio 02/12/2026', $idx2->observaciones);
+        $this->assertSame('No considerado por criterio 02/12/2026', $idx2->observaciones);
 
         // No quedan sesiones en_captura del lote
         $this->assertSame(0, ArchivoSesion::where('user_id', $user->id)->where('estado', 'en_captura')->count());
@@ -202,9 +202,9 @@ class CapturaDuplicadoCriterioTest extends TestCase
         $aud2 = DB::table('auditoria_sellos')->where('indice_pdf_id', 8102)->first();
 
         $this->assertSame('inconsistencia', $aud1->accion);
-        $this->assertSame('eliminar', $aud2->accion);
-        $this->assertStringContainsString('Eliminado por criterio 02/12/2026', (string) $aud2->detalles);
-        $this->assertSame('Eliminado por criterio 02/12/2026', IndiceArchivoPdf::find(8102)->observaciones);
+        $this->assertSame('no_considerado', $aud2->accion);
+        $this->assertStringContainsString('No considerado por criterio 02/12/2026', (string) $aud2->detalles);
+        $this->assertSame('No considerado por criterio 02/12/2026', IndiceArchivoPdf::find(8102)->observaciones);
         $this->assertSame(0, ArchivoSesion::where('user_id', $user->id)->where('estado', 'en_captura')->count());
     }
 
