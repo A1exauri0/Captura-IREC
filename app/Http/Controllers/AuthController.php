@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Events\LoteActualizadoEvent;
+use App\Http\Middleware\BloquearSoloAsistenciaMiddleware;
 use App\Models\ArchivoSesion;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -17,6 +18,14 @@ class AuthController extends Controller
     {
         if (Auth::check()) {
             $user = Auth::user();
+            if (BloquearSoloAsistenciaMiddleware::esSoloAsistencia($user)) {
+                Auth::logout();
+                request()->session()->invalidate();
+                request()->session()->regenerateToken();
+                return redirect()->route('login')->withErrors([
+                    'login' => 'Tu cuenta es de Solo Asistencia (registro biométrico de huella) y no tiene acceso al sistema web.',
+                ]);
+            }
             if ($user->hasRole('Captura') && !$user->hasAnyRole(['superadmin', 'administrador'])) {
                 return redirect()->route('admin.captura.index');
             }
@@ -54,6 +63,12 @@ class AuthController extends Controller
             if (!$user->estatus) {
                 return back()->withErrors([
                     'login' => 'Tu cuenta está desactivada. Contacta al administrador.',
+                ])->onlyInput('login');
+            }
+
+            if (BloquearSoloAsistenciaMiddleware::esSoloAsistencia($user)) {
+                return back()->withErrors([
+                    'login' => 'Tu cuenta es de Solo Asistencia (registro biométrico de huella) y no tiene acceso al sistema web.',
                 ])->onlyInput('login');
             }
 
