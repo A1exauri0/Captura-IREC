@@ -2047,6 +2047,7 @@ class AuditoriaSellosController extends Controller
         $query = DB::table('auditoria_sellos as ac')
             ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
             ->leftJoin('delegaciones as d', 'd.id', '=', 'ac.delegacion_id')
+            ->leftJoin('catalogo_inconsistencias as ci', 'ci.codigo', '=', 'ac.inconsistencia_codigo')
             ->select(
                 'ac.id as Id',
                 'ac.indice_pdf_id as IndicePdfId',
@@ -2060,6 +2061,12 @@ class AuditoriaSellosController extends Controller
                 'ac.archivo_original as ArchivoOriginal',
                 'ac.archivo_nuevo as ArchivoNuevo',
                 'ac.tipo_sello as TipoSello',
+                'ac.inconsistencia_codigo as InconsistenciaCodigo',
+                'ac.inconsistencia_estado as InconsistenciaEstado',
+                'ac.inconsistencia_comentario as InconsistenciaComentario',
+                'ac.detalles as Detalles',
+                'ci.motivo_rechazo as InconsistenciaMotivo',
+                'ci.accion_correctiva as InconsistenciaAccion',
                 DB::raw("{$fechaLaboralSql} as FechaLaboral")
             );
 

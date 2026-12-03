@@ -324,6 +324,21 @@
                                                                 <span class="badge text-xs p-1" style="font-weight: 600; background-color: {{ $badgeBg }}; color: {{ $badgeColor }};">
                                                                     {{ $accionTexto }}
                                                                 </span>
+                                                                @if(strpos($accionLower, 'inconsistencia') !== false || !empty($reg->InconsistenciaCodigo))
+                                                                    <button type="button"
+                                                                        class="btn btn-xs btn-outline-warning mt-1 d-inline-flex align-items-center btn-ver-motivo-inconsistencia"
+                                                                        style="font-size: 0.7rem; padding: 2px 6px; color: #92400e; border-color: #f59e0b; background-color: #fffbeb; gap: 3px;"
+                                                                        title="Ver motivo de la inconsistencia"
+                                                                        data-archivo="{{ $reg->ArchivoOriginal }}"
+                                                                        data-codigo="{{ $reg->InconsistenciaCodigo ?? '' }}"
+                                                                        data-motivo="{{ $reg->InconsistenciaMotivo ?? '' }}"
+                                                                        data-estado="{{ $reg->InconsistenciaEstado ?? 'pendiente' }}"
+                                                                        data-comentario="{{ $reg->InconsistenciaComentario ?? '' }}"
+                                                                        data-detalles="{{ $reg->Detalles ?? '' }}"
+                                                                        data-accion-correctiva="{{ $reg->InconsistenciaAccion ?? '' }}">
+                                                                        <i class="mdi mdi-alert-circle-outline"></i> Ver motivo
+                                                                    </button>
+                                                                @endif
                                                                 @if($estadoRotPdf)
                                                                     <span class="badge text-xs p-1 mt-1 d-inline-block" style="font-weight: 600; background-color: #ede9fe; color: #6d28d9;">
                                                                         Rotación: {{ $estadoRotPdf }}
@@ -803,6 +818,45 @@
                             actualizarBotonMasivo();
                         }
                     });
+                }
+            });
+
+            // Ver motivo de inconsistencia
+            $(document).on('click', '.btn-ver-motivo-inconsistencia', function () {
+                const d = this.dataset;
+                const esc = (s) => $('<div>').text(s || '').html();
+                const estado = (d.estado || 'pendiente').toLowerCase();
+                const badgeEstado = estado === 'resuelta'
+                    ? '<span class="badge badge-success px-2 py-1">RESUELTA</span>'
+                    : '<span class="badge badge-warning px-2 py-1">PENDIENTE</span>';
+
+                const html = `
+                    <div class="text-left" style="font-size: 0.9rem; line-height: 1.5;">
+                        <div class="mb-2"><strong>Archivo:</strong> <span class="text-monospace">${esc(d.archivo || '-')}</span></div>
+                        <div class="mb-2 d-flex align-items-center" style="gap: 8px;">
+                            <strong>Código:</strong>
+                            <span class="badge badge-danger px-2 py-1">${esc(d.codigo || 'N/A')}</span>
+                            ${badgeEstado}
+                        </div>
+                        <div class="mb-2"><strong>Motivo (Catálogo):</strong> ${esc(d.motivo || 'No especificado')}</div>
+                        <div class="mb-2"><strong>Comentario / Observación:</strong><br>
+                            <div class="p-2 rounded bg-light border mt-1">${esc(d.comentario || d.detalles || 'Sin comentario adicional.')}</div>
+                        </div>
+                        ${d.accionCorrectiva ? `<div class="mt-2 text-muted small"><strong>Acción correctiva:</strong> ${esc(d.accionCorrectiva)}</div>` : ''}
+                    </div>
+                `;
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        title: 'Motivo de Inconsistencia',
+                        html: html,
+                        icon: 'warning',
+                        confirmButtonText: 'Cerrar',
+                        confirmButtonColor: '#034d6d',
+                        width: 540,
+                    });
+                } else {
+                    alert(`Código: ${d.codigo || 'N/A'}\nMotivo: ${d.motivo || 'No especificado'}\nComentario: ${d.comentario || d.detalles || 'Sin comentario'}`);
                 }
             });
         });
