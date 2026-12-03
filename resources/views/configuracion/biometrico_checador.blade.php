@@ -92,7 +92,21 @@
 
     <!-- Columna izquierda: Estación de escaneo -->
     <div class="col-lg-7 mb-3">
-        <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
+        <div class="card border-0 shadow-sm h-100 position-relative overflow-hidden" style="border-radius: 12px;">
+            <!-- Overlay de procesamiento / resultado (bloquea lecturas hasta terminar) -->
+            <div id="overlayProcesandoHuella" class="d-none flex-column align-items-center justify-content-center text-center p-4"
+                 style="position:absolute;inset:0;z-index:20;background:rgba(255,255,255,0.96);backdrop-filter:blur(3px);">
+                <div id="overlayIconoWrap" class="mb-3 d-flex align-items-center justify-content-center rounded-circle"
+                     style="width:104px;height:104px;background:#e0f2fe;color:#034d6d;border:3px solid #38bdf8;">
+                    <i id="overlayIcono" class="fa-solid fa-spinner fa-spin" style="font-size:3rem;"></i>
+                </div>
+                <h4 id="overlayTitulo" class="font-weight-bold text-dark mb-1">Procesando huella...</h4>
+                <p id="overlaySubtitulo" class="text-muted mb-2" style="max-width:420px;">
+                    Verificando identidad. Por favor espera antes de colocar otra huella.
+                </p>
+                <div id="overlayDetalle" class="small font-weight-bold text-secondary"></div>
+            </div>
+
             <div class="card-body d-flex flex-column justify-content-between text-center p-4">
                 <div>
                     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -413,6 +427,48 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('resMensaje').textContent = payload.mensaje || '';
     }
 
+    function mostrarOverlay(modo, titulo, subtitulo, detalle = '') {
+        const ov = document.getElementById('overlayProcesandoHuella');
+        const wrap = document.getElementById('overlayIconoWrap');
+        const ico = document.getElementById('overlayIcono');
+        if (!ov) return;
+
+        ov.classList.remove('d-none');
+        ov.classList.add('d-flex');
+        document.getElementById('overlayTitulo').textContent = titulo;
+        document.getElementById('overlaySubtitulo').textContent = subtitulo;
+        document.getElementById('overlayDetalle').textContent = detalle;
+
+        if (modo === 'procesando') {
+            wrap.style.background = '#e0f2fe';
+            wrap.style.color = '#034d6d';
+            wrap.style.borderColor = '#38bdf8';
+            ico.className = 'fa-solid fa-spinner fa-spin';
+        } else if (modo === 'ok') {
+            wrap.style.background = '#dcfce7';
+            wrap.style.color = '#15803d';
+            wrap.style.borderColor = '#4ade80';
+            ico.className = 'fa-solid fa-circle-check';
+        } else if (modo === 'warn') {
+            wrap.style.background = '#fef9c3';
+            wrap.style.color = '#a16207';
+            wrap.style.borderColor = '#facc15';
+            ico.className = 'fa-solid fa-clock';
+        } else {
+            wrap.style.background = '#fee2e2';
+            wrap.style.color = '#b91c1c';
+            wrap.style.borderColor = '#f87171';
+            ico.className = 'fa-solid fa-circle-xmark';
+        }
+    }
+
+    function ocultarOverlay() {
+        const ov = document.getElementById('overlayProcesandoHuella');
+        if (!ov) return;
+        ov.classList.add('d-none');
+        ov.classList.remove('d-flex');
+    }
+
     async function ejecutarCicloEscucha() {
         const btnIni = document.getElementById('btnIniciarEscucha');
         const btnDet = document.getElementById('btnDetenerEscucha');
@@ -433,6 +489,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         while (escuchando) {
+            ocultarOverlay();
             abortCtrl = new AbortController();
             setVisualEstado('escuchando', 'Coloca tu dedo en el lector', 'Esperando lectura del sensor ZK9500...');
 
@@ -441,16 +498,32 @@ document.addEventListener('DOMContentLoaded', () => {
                     timeoutMs: 20000,
                     signal: abortCtrl.signal,
                     onQuality: (q) => {
-                        document.getElementById('lblSubtituloAccion').textContent = `Huella detectada (calidad ${q}%) · verificando...`;
+                        document.getElementById('lblSubtituloAccion').textContent = `Huella detectada (calidad ${q}%) · procesando...`;
                     },
                 });
 
-                setVisualEstado('escuchando', 'Identificando huella...', `Comparando contra ${gallery.length} huellas registradas...`);
-                const match = await driver.identify1ToN(sample, gallery, MATCH_THRESHOLD);
+                // Bloquear y vaciar cualquier lectura adicional del lector mientras procesamos esta huella
+                await driver.cancelCapture();
+                mostrarOverlay(
+                    'procesando',
+                    'Procesando huella...',
+                    'Identificando colaborador. Espera el mensaje de confirmación o rechazo antes de volver a colocar el dedo.',
+                    `Comparando contra ${gallery.length} huellas registradas...`
+                );
+
+                const match = await driver.identify1ToN(sample, gallery, MATCH_THRESHOLD, (actual, total) => {
+                    document.getElementById('overlayDetalle').textContent = `Comparando ${actual} / ${total} huellas...`;
+                });
 
                 if (!match.matched) {
                     reproducirTono('error');
                     setVisualEstado('error', 'Huella no reconocida', `Mejor similitud: ${match.score} (mínimo ${MATCH_THRESHOLD}). Intenta de nuevo.`);
+                    mostrarOverlay(
+                        'error',
+                        'Huella no reconocida',
+                        'No se encontró coincidencia. Coloca el dedo firmemente o solicita registro de huella.',
+                        `Similitud: ${match.score} (mínimo requerido: ${MATCH_THRESHOLD})`
+                    );
                     mostrarTarjetaResultado('error', {
                         accion: 'NO RECONOCIDA',
                         usuario: 'Huella no encontrada',
@@ -460,6 +533,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         mensaje: 'Coloca el dedo firmemente o solicita registro de huella con el administrador.',
                     });
                 } else {
+                    document.getElementById('overlayDetalle').textContent = `Huella reconocida (${match.user_name}) · guardando asistencia...`;
+
                     // Registrar chequeo en AWS
                     const resp = await fetch(ROUTES.checar, {
                         method: 'POST',
@@ -481,36 +556,54 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (resp.ok && resData.ok) {
                         const esRetardo = resData.estatus === 'retardo' || (resData.minutos_retardo || 0) > 0;
                         const tipoVisual = esRetardo ? 'warn' : 'ok';
+                        const accionTxt = String(resData.accion || 'chequeo').toUpperCase();
+                        const nombreFinal = resData.usuario?.name || match.user_name;
+                        const horaFinal = (resData.hora_servidor || '').slice(11, 19);
+
                         reproducirTono(tipoVisual);
-                        setVisualEstado(tipoVisual, resData.usuario?.name || match.user_name, resData.mensaje || 'Asistencia registrada');
+                        setVisualEstado(tipoVisual, nombreFinal, resData.mensaje || 'Asistencia registrada');
+                        mostrarOverlay(
+                            tipoVisual,
+                            `${accionTxt} REGISTRADA`,
+                            nombreFinal,
+                            `${horaFinal} · ${resData.mensaje || ''}`
+                        );
                         mostrarTarjetaResultado(tipoVisual, {
-                            accion: String(resData.accion || 'chequeo').toUpperCase(),
-                            usuario: resData.usuario?.name || match.user_name,
+                            accion: accionTxt,
+                            usuario: nombreFinal,
                             turno: `Turno: ${resData.usuario?.turno || '—'} · Dedo: ${match.dedo_nombre || '—'}`,
-                            hora: (resData.hora_servidor || '').slice(11, 19),
+                            hora: horaFinal,
                             score: match.score,
                             mensaje: resData.mensaje,
                         });
                         cargarChequeosHoy();
                     } else {
                         reproducirTono('warn');
-                        setVisualEstado('warn', match.user_name, resData.error || resData.mensaje || 'No se pudo registrar el chequeo');
+                        const msgRechazo = resData.error || resData.mensaje || 'Registro rechazado por regla de asistencia.';
+                        setVisualEstado('warn', match.user_name, msgRechazo);
+                        mostrarOverlay('warn', 'Chequeo no registrado', match.user_name, msgRechazo);
                         mostrarTarjetaResultado('warn', {
                             accion: 'AVISO',
                             usuario: match.user_name,
                             turno: '',
                             hora: new Date(Date.now() + serverOffsetMs).toLocaleTimeString('es-MX', { hour12: false }),
                             score: match.score,
-                            mensaje: resData.error || resData.mensaje || 'Registro rechazado por regla de asistencia.',
+                            mensaje: msgRechazo,
                         });
                     }
                 }
 
+                // Mantener visible el resultado y bloquear lecturas del lector durante 2.8s
+                await new Promise(r => setTimeout(r, 2800));
+                // Descartar cualquier toque que haya quedado en el buffer del lector durante la espera
+                await driver.cancelCapture();
+                ocultarOverlay();
+
                 if (!document.getElementById('chkEscuchaContinua').checked) {
                     break;
                 }
-                await new Promise(r => setTimeout(r, 2800));
             } catch (err) {
+                ocultarOverlay();
                 if (err && err.name === 'AbortError') {
                     break;
                 }
@@ -538,6 +631,7 @@ document.addEventListener('DOMContentLoaded', () => {
             abortCtrl.abort();
             abortCtrl = null;
         }
+        ocultarOverlay();
         driver.cancelCapture();
         document.getElementById('btnIniciarEscucha').classList.remove('d-none');
         document.getElementById('btnDetenerEscucha').classList.add('d-none');
