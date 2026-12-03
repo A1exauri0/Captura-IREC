@@ -138,8 +138,9 @@ class AsistenciaService
             if ($asistencia->hora_salida === null) {
                 $horaEntrada = $asistencia->hora_entrada->copy()->timezone($ahora->getTimezone());
                 // Usar la marca más reciente entre hora_entrada y created_at para no romper el antirebote cuando la entrada se ajustó hacia atrás
-                $referenciaAntirebote = ($asistencia->created_at && $asistencia->created_at->copy()->timezone($ahora->getTimezone())->gt($horaEntrada))
-                    ? $asistencia->created_at->copy()->timezone($ahora->getTimezone())
+                $createdAtLocal = $asistencia->created_at?->copy()->timezone($ahora->getTimezone());
+                $referenciaAntirebote = ($createdAtLocal && $createdAtLocal->gt($horaEntrada) && $createdAtLocal->lte($ahora))
+                    ? $createdAtLocal
                     : $horaEntrada;
                 $segundosTranscurridos = $referenciaAntirebote->diffInSeconds($ahora, false);
 
@@ -158,8 +159,9 @@ class AsistenciaService
                 }
 
                 // Validar si está intentando registrar salida antes de su hora de salida esperada
-                $horaSalStr = trim((string) ($asistencia->hora_salida_esperada ?? $turno?->hora_salida ?? ''));
-                $horaEntStr = trim((string) ($asistencia->hora_entrada_esperada ?? $turno?->hora_entrada ?? ''));
+                // Respetar siempre el turno vigente del usuario en BD
+                $horaSalStr = trim((string) ($turno?->hora_salida ?? $asistencia->hora_salida_esperada ?? ''));
+                $horaEntStr = trim((string) ($turno?->hora_entrada ?? $asistencia->hora_entrada_esperada ?? ''));
                 if (!$confirmarSalidaTemprana && $horaSalStr !== '') {
                     try {
                         $tzObj = $ahora->getTimezone();
@@ -199,6 +201,17 @@ class AsistenciaService
                     'score_salida'       => $score,
                     'dispositivo_salida' => $dispositivo,
                 ];
+
+                // Sincronizar con el turno vigente del usuario en BD si cambió después de la entrada
+                if ($turno && (int) $asistencia->turno_id !== (int) $turno->id) {
+                    $datosSalida['turno_id'] = $turno->id;
+                    $datosSalida['turno_nombre'] = $turnoNombre;
+                    $datosSalida['hora_entrada_esperada'] = $turno->hora_entrada;
+                    $datosSalida['hora_salida_esperada'] = $turno->hora_salida;
+                    $retardoSync = $turno->calcularRetardoMinutos($horaEntrada, $fechaLaboral);
+                    $datosSalida['minutos_retardo'] = $retardoSync;
+                    $datosSalida['estatus'] = $retardoSync > 0 ? 'retardo' : 'a_tiempo';
+                }
 
                 $primerRegistroPrevio = $this->obtenerPrimerRegistroAuditoria(
                     $usuario->id,

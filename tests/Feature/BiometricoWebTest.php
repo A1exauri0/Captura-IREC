@@ -212,4 +212,73 @@ class BiometricoWebTest extends TestCase
         $this->assertSame('2026-12-03 08:03:00', $ent['asistencia']->hora_entrada->format('Y-m-d H:i:s'));
         $this->assertStringContainsString('08:03:00', (string) $ent['asistencia']->observaciones);
     }
+
+    public function test_chequeos_recientes_y_salida_respetan_turno_vigente_del_usuario(): void
+    {
+        $admin = $this->crearAdmin();
+        $matutino = Turno::create([
+            'nombre'             => 'Matutino Vigente',
+            'hora_entrada'       => '06:00:00',
+            'hora_salida'        => '14:00:00',
+            'tolerancia_minutos' => 10,
+            'estatus'            => true,
+        ]);
+        $vespertino = Turno::create([
+            'nombre'             => 'Vespertino Previo',
+            'hora_entrada'       => '14:00:00',
+            'hora_salida'        => '22:00:00',
+            'tolerancia_minutos' => 10,
+            'estatus'            => true,
+        ]);
+
+        $empleado = User::create([
+            'name'     => 'Empleado Cambio Turno',
+            'user'     => 'emp_shift_' . uniqid(),
+            'email'    => 'emp_shift_' . uniqid() . '@example.com',
+            'password' => Hash::make('secret123'),
+            'turno'    => 'Vespertino Previo',
+            'turno_id' => $vespertino->id,
+            'estatus'  => true,
+        ]);
+
+        $service = app(\App\Services\AsistenciaService::class);
+        $ent = $service->registrarChequeo(
+            $empleado,
+            null,
+            [],
+            \Carbon\Carbon::parse('2026-12-03 06:04:00', 'America/Mexico_City')
+        );
+        $this->assertTrue($ent['ok']);
+
+        // 5 minutos después el admin corrige el turno del usuario a Matutino
+        $empleado->update([
+            'turno'    => 'Matutino Vigente',
+            'turno_id' => $matutino->id,
+        ]);
+
+        // En chequeos recientes debe salir bajo Matutino (turno del usuario), no Vespertino
+        $respMat = $this->actingAs($admin)
+            ->getJson('/admin/asistencias/biometrico/hoy?fecha=2026-12-03&turno_id=' . $matutino->id);
+        $respMat->assertOk();
+        $this->assertCount(1, $respMat->json('registros'));
+        $this->assertSame('Matutino Vigente', $respMat->json('registros.0.turno_nombre'));
+        $this->assertSame($matutino->id, $respMat->json('registros.0.turno_id'));
+
+        $respVesp = $this->actingAs($admin)
+            ->getJson('/admin/asistencias/biometrico/hoy?fecha=2026-12-03&turno_id=' . $vespertino->id);
+        $respVesp->assertOk();
+        $this->assertCount(0, $respVesp->json('registros'));
+
+        // Al checar salida a las 14:00:10 NO debe pedir salida temprana (usa 14:00 del Matutino, no 22:00 del Vespertino)
+        $sal = $service->registrarChequeo(
+            $empleado->fresh('turnoRelacion'),
+            null,
+            [],
+            \Carbon\Carbon::parse('2026-12-03 14:00:10', 'America/Mexico_City')
+        );
+        $this->assertTrue($sal['ok']);
+        $this->assertSame('salida', $sal['accion']);
+        $this->assertSame($matutino->id, $sal['asistencia']->turno_id);
+        $this->assertSame('Matutino Vigente', $sal['asistencia']->turno_nombre);
+    }
 }
