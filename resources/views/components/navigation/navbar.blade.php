@@ -1,24 +1,39 @@
 @php
-    $pendientesAuthCount = \App\Models\PeticionAutorizacion::where('estado', 'pendiente')->count();
+    $usuarioActual = auth()->user();
+    $esAdminOSupervisor = $usuarioActual && $usuarioActual->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']);
+
+    $desdeRecientes = now()->subHours(24);
+
+    $pendientesAuthCount = \App\Models\PeticionAutorizacion::where('estado', 'pendiente')
+        ->where('created_at', '>=', $desdeRecientes)
+        ->count();
+
     $pendientesIncCount = 0;
     try {
         foreach (['auditoria_registros', 'auditoria_sellos', 'auditoria_notarias', 'auditoria_catastro'] as $tblInc) {
             if (\Illuminate\Support\Facades\Schema::hasColumn($tblInc, 'inconsistencia_codigo')) {
-                $pendientesIncCount += \Illuminate\Support\Facades\DB::table($tblInc)
+                $qInc = \Illuminate\Support\Facades\DB::table($tblInc)
                     ->whereNotNull('inconsistencia_codigo')
                     ->where(function ($q) {
                         $q->whereNull('inconsistencia_estado')->orWhere('inconsistencia_estado', 'pendiente');
-                    })->count();
+                    });
+                if (\Illuminate\Support\Facades\Schema::hasColumn($tblInc, 'created_at')) {
+                    $qInc->where('created_at', '>=', $desdeRecientes);
+                } elseif (\Illuminate\Support\Facades\Schema::hasColumn($tblInc, 'fecha_hora')) {
+                    $qInc->where('fecha_hora', '>=', $desdeRecientes);
+                }
+                $pendientesIncCount += $qInc->count();
             }
         }
     } catch (\Throwable $e) {}
     $pendientesAuthCount += $pendientesIncCount;
+
     $notificacionesRecientes = \App\Models\PeticionAutorizacion::with('solicitante:id,name,user')
+        ->where('created_at', '>=', $desdeRecientes)
         ->orderByRaw("CASE WHEN estado = 'pendiente' THEN 0 ELSE 1 END")
         ->orderByDesc('id')
         ->limit(8)
         ->get();
-    $usuarioActual = auth()->user();
 @endphp
 
 <header id="app-navbar">
@@ -68,7 +83,7 @@
                  style="width: 340px; max-width: 92vw; overflow: hidden;">
                 <div class="px-3 py-2.5 bg-slate-50 border-bottom d-flex align-items-center justify-content-between">
                     <span class="font-weight-bold text-xs uppercase text-slate-700">
-                        <i class="fa-solid fa-bell text-sky-700 mr-1.5"></i> Notificaciones
+                        <i class="fa-solid fa-bell text-sky-700 mr-1.5"></i> Recientes (24h)
                     </span>
                     <span id="navbarNotifBadgeText" class="badge badge-info">
                         {{ $pendientesAuthCount }} pendientes
@@ -117,10 +132,15 @@
                     @endforelse
                 </div>
 
-                <div class="px-3 py-2 bg-slate-50 border-top d-flex justify-content-between">
-                    <a href="{{ route('admin.autorizaciones.index') }}" class="text-xs font-weight-bold text-sky-700 text-decoration-none">
-                        Autorizaciones
-                    </a>
+                <div class="px-3 py-2 bg-slate-50 border-top d-flex justify-content-between align-items-center">
+                    @if($esAdminOSupervisor)
+                        <a href="{{ route('admin.autorizaciones.index') }}" class="text-xs font-weight-bold text-sky-700 text-decoration-none">
+                            Autorizaciones
+                        </a>
+                        <a href="{{ route('admin.autorizaciones.historial') }}" class="text-xs font-weight-bold text-slate-600 text-decoration-none">
+                            Historial
+                        </a>
+                    @endif
                     <a href="{{ route('admin.inconsistencias.index') }}" class="text-xs font-weight-bold text-amber-700 text-decoration-none">
                         Inconsistencias ({{ $pendientesIncCount }}) <i class="fa-solid fa-arrow-right ml-1"></i>
                     </a>
@@ -141,13 +161,18 @@
                     </div>
                 </button>
                 <div class="dropdown-menu dropdown-menu-right shadow-lg border-0 rounded-xl mt-2">
-                    <a class="dropdown-item py-2 text-sm" href="{{ route('admin.turnos.index') }}">
-                        <i class="fa-solid fa-user-clock mr-2 text-sky-600"></i> Turnos Adaptativos
-                    </a>
-                    <a class="dropdown-item py-2 text-sm" href="{{ route('admin.autorizaciones.index') }}">
-                        <i class="fa-solid fa-shield-halved mr-2 text-amber-600"></i> Autorizaciones
-                    </a>
-                    <div class="dropdown-divider"></div>
+                    @if($esAdminOSupervisor)
+                        <a class="dropdown-item py-2 text-sm" href="{{ route('admin.turnos.index') }}">
+                            <i class="fa-solid fa-user-clock mr-2 text-sky-600"></i> Turnos Adaptativos
+                        </a>
+                        <a class="dropdown-item py-2 text-sm" href="{{ route('admin.autorizaciones.index') }}">
+                            <i class="fa-solid fa-shield-halved mr-2 text-amber-600"></i> Autorizaciones
+                        </a>
+                        <a class="dropdown-item py-2 text-sm" href="{{ route('admin.autorizaciones.historial') }}">
+                            <i class="fa-solid fa-clock-rotate-left mr-2 text-emerald-600"></i> Autorizaciones Realizadas
+                        </a>
+                        <div class="dropdown-divider"></div>
+                    @endif
                     <a class="dropdown-item py-2 text-sm text-danger font-weight-bold" href="{{ route('logout') }}"
                        onclick="event.preventDefault(); document.getElementById('navbar-logout-form').submit();">
                         <i class="fa-solid fa-right-from-bracket mr-2"></i> Cerrar Sesión
@@ -466,6 +491,9 @@
                         </div>
                     </a>`;
                 list.insertAdjacentHTML('afterbegin', html);
+                while (list.children.length > 8) {
+                    list.lastElementChild.remove();
+                }
             }
         }
 

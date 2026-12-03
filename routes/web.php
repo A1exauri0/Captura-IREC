@@ -105,7 +105,9 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
         // Centro de autorizaciones en tiempo real (WebSockets)
         Route::name('admin.autorizaciones.')->prefix('autorizaciones')->group(function () {
             Route::get('/', [PeticionAutorizacionController::class, 'index'])->name('index');
+            Route::get('/historial', [PeticionAutorizacionController::class, 'historial'])->name('historial');
             Route::post('/listar', [PeticionAutorizacionController::class, 'listar'])->name('listar');
+            Route::get('/{id}/ver-pdf', [PeticionAutorizacionController::class, 'verPdf'])->name('ver_pdf');
             Route::post('/{id}/resolver', [PeticionAutorizacionController::class, 'resolver'])->name('resolver');
         });
 

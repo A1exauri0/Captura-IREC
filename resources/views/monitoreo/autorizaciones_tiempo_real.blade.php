@@ -42,9 +42,15 @@
                         Autorice o rechace al instante las solicitudes enviadas por los capturistas (Inconsistencias, Movimientos, Liberación de Lotes).
                     </p>
                 </div>
-                <span class="px-3 py-1 rounded-full text-xs font-weight-bold bg-emerald-50 text-emerald-700 border border-emerald-200 d-inline-flex align-items-center">
-                    <span class="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>Canal WebSocket: autorizaciones-captura
-                </span>
+                <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                    <a href="{{ route('admin.autorizaciones.historial') }}"
+                       class="btn btn-sm btn-outline-secondary font-weight-bold">
+                        <i class="fa-solid fa-clock-rotate-left mr-1"></i> Ver Historial Realizadas
+                    </a>
+                    <span class="px-3 py-1 rounded-full text-xs font-weight-bold bg-emerald-50 text-emerald-700 border border-emerald-200 d-inline-flex align-items-center">
+                        <span class="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>Canal WebSocket: autorizaciones-captura
+                    </span>
+                </div>
             </div>
 
             <div class="row align-items-end">
@@ -78,34 +84,6 @@
         </div>
     </div>
 
-    <!-- Tarjetas KPI -->
-    <div class="row mb-3">
-        <div class="col-md-3 mb-2">
-            <div class="kpi-card-auth" style="border-left-color: #f59e0b;">
-                <span class="text-xs font-weight-bold uppercase text-muted d-block">Pendientes de Autorizar</span>
-                <h3 class="font-weight-bold m-0 text-amber-600" id="kpiAuthPendientes">0</h3>
-            </div>
-        </div>
-        <div class="col-md-3 mb-2">
-            <div class="kpi-card-auth" style="border-left-color: #10b981;">
-                <span class="text-xs font-weight-bold uppercase text-muted d-block">Peticiones Autorizadas</span>
-                <h3 class="font-weight-bold m-0 text-emerald-600" id="kpiAuthAutorizadas">0</h3>
-            </div>
-        </div>
-        <div class="col-md-3 mb-2">
-            <div class="kpi-card-auth" style="border-left-color: #ef4444;">
-                <span class="text-xs font-weight-bold uppercase text-muted d-block">Peticiones Rechazadas</span>
-                <h3 class="font-weight-bold m-0 text-red-600" id="kpiAuthRechazadas">0</h3>
-            </div>
-        </div>
-        <div class="col-md-3 mb-2">
-            <div class="kpi-card-auth" style="border-left-color: #034d6d;">
-                <span class="text-xs font-weight-bold uppercase text-muted d-block">Total Histórico</span>
-                <h3 class="font-weight-bold m-0 text-slate-800" id="kpiAuthTotal">0</h3>
-            </div>
-        </div>
-    </div>
-
     <!-- Tabla de Peticiones -->
     <div class="card border-0 shadow-sm">
         <div class="card-header d-flex justify-content-between align-items-center">
@@ -121,6 +99,7 @@
                             <th>Capturista / Turno</th>
                             <th>Tipo de Petición</th>
                             <th>Archivo / Lote / Ruta</th>
+                            <th class="text-center">PDF</th>
                             <th>Motivo / Observación</th>
                             <th class="text-center">Integridad PDF</th>
                             <th class="text-center">Estado</th>
@@ -130,7 +109,7 @@
                     </thead>
                     <tbody id="tbodyPeticiones">
                         <tr>
-                            <td colspan="9" class="text-center py-4 text-muted">
+                            <td colspan="10" class="text-center py-4 text-muted">
                                 <i class="fa-solid fa-spinner fa-spin mr-2"></i> Cargando bandeja de autorizaciones...
                             </td>
                         </tr>
@@ -140,8 +119,12 @@
         </div>
     </div>
 
+    <x-modales.visor-pdf />
+
 <script>
 $(document).ready(function() {
+    let peticionesActualesMap = {};
+
     function cargarPeticiones() {
         const estado = $('#filtroEstadoPeticion').val();
         const tipo_peticion = $('#filtroTipoPeticion').val();
@@ -158,10 +141,6 @@ $(document).ready(function() {
                 const lista = res.peticiones || [];
                 const kpis = res.kpis || { pendientes: 0, autorizadas: 0, rechazadas: 0, total: 0 };
 
-                $('#kpiAuthPendientes').text(kpis.pendientes);
-                $('#kpiAuthAutorizadas').text(kpis.autorizadas);
-                $('#kpiAuthRechazadas').text(kpis.rechazadas);
-                $('#kpiAuthTotal').text(kpis.total);
                 $('#badgeTotalPeticiones').text(`${lista.length} solicitudes mostradas`);
 
                 // Actualizar contador en el navbar superior
@@ -171,10 +150,13 @@ $(document).ready(function() {
                     navCounter.style.display = kpis.pendientes > 0 ? 'inline-block' : 'none';
                 }
 
+                peticionesActualesMap = {};
+                lista.forEach(item => { peticionesActualesMap[item.id] = item; });
+
                 if (lista.length === 0) {
                     $('#tbodyPeticiones').html(`
                         <tr>
-                            <td colspan="9" class="text-center py-5 text-muted">
+                            <td colspan="10" class="text-center py-5 text-muted">
                                 <i class="fa-solid fa-circle-check text-emerald-500 text-2xl d-block mb-2"></i>
                                 No hay peticiones ${estado ? 'con estado "' + estado + '"' : ''} en este momento.
                             </td>
@@ -237,6 +219,14 @@ $(document).ready(function() {
                                 <div class="text-xs text-muted">Lote: <strong>${p.lote}</strong> (${p.disco})</div>
                                 ${p.ruta_origen ? `<div class="text-xs font-mono text-slate-500" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${p.ruta_origen}">${p.ruta_origen}</div>` : ''}
                             </td>
+                            <td class="text-center text-nowrap">
+                                <button type="button"
+                                        class="btn btn-xs btn-outline-danger font-weight-bold btn-ver-pdf-autorizacion"
+                                        data-id="${p.id}"
+                                        title="Ver PDF en modal (VPN Directo o Caché SSD)">
+                                    <i class="fa-solid fa-file-pdf mr-1"></i>Ver PDF
+                                </button>
+                            </td>
                             <td class="small">${p.motivo}</td>
                             <td class="text-center">${badgeDanado}</td>
                             <td class="text-center">${badgeEstado}</td>
@@ -250,6 +240,44 @@ $(document).ready(function() {
             }
         });
     }
+
+    $(document).on('click', '.btn-ver-pdf-autorizacion', function() {
+        const id = $(this).data('id');
+        const p = peticionesActualesMap[id];
+        if (!p || typeof window.abrirModalVisorPdf !== 'function') return;
+
+        let badgeClase = 'badge badge-warning font-weight-bold';
+        let badgeTexto = 'PENDIENTE';
+        let footerBg = '#fffbeb';
+        if (p.estado === 'autorizada') {
+            badgeClase = 'badge badge-success font-weight-bold';
+            badgeTexto = 'AUTORIZADA';
+            footerBg = '#f0fdf4';
+        } else if (p.estado === 'rechazada') {
+            badgeClase = 'badge badge-danger font-weight-bold';
+            badgeTexto = 'RECHAZADA';
+            footerBg = '#fef2f2';
+        }
+
+        window.abrirModalVisorPdf({
+            titulo: `Visor de PDF — Autorización #${p.id}`,
+            badgeTexto,
+            badgeClase,
+            footerBg,
+            urlPdf: p.url_pdf,
+            rutaOrigen: p.ruta_origen || '',
+            nombre: p.archivo_nombre || p.lote || ('Petición #' + p.id),
+            col1Titulo: 'Tipo / Motivo de Solicitud',
+            col1Texto: `${p.tipo_peticion || 'Autorización'}: ${p.motivo || '—'}`,
+            col1Subtexto: p.accion_solicitada || '',
+            col2Titulo: 'Capturista / Turno',
+            col2Texto: p.capturista || '-',
+            col2Subtexto: p.turno ? ('Turno: ' + p.turno) : '',
+            col3Titulo: 'Solicitado / Páginas',
+            col3Texto: p.creado_en || '-',
+            col3Subtexto: `${p.paginas || 0} pág(s)`,
+        });
+    });
 
     const PERSONAL_IREC_AUTORIZACION = [
         'Jonatan Christopher Soriano Arévalo',

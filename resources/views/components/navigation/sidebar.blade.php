@@ -33,7 +33,7 @@
                 "label": "Autorizaciones",
                 "icon": "fa-solid fa-shield-halved",
                 "route": "admin.autorizaciones.index",
-                "active_routes": ["admin.autorizaciones.*"]
+                "active_routes": ["admin.autorizaciones.index"]
             },
             {
                 "label": "Explorador PDF",
@@ -124,6 +124,12 @@
                     { "label": "Roles", "icon": "fa-solid fa-user-shield", "route": "admin.roles.index" },
                     { "label": "Permisos", "icon": "fa-solid fa-key", "route": "admin.permisos.index" }
                 ]
+            },
+            {
+                "label": "Historial de Autorizaciones",
+                "icon": "fa-solid fa-clock-rotate-left",
+                "route": "admin.autorizaciones.historial",
+                "active_routes": ["admin.autorizaciones.historial"]
             },
             {
                 "label": "Turnos",
