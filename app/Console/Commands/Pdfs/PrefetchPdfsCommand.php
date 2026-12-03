@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Console\Commands;
+namespace App\Console\Commands\Pdfs;
 
 use App\Models\ArchivoSesion;
 use App\Services\PdfCacheService;

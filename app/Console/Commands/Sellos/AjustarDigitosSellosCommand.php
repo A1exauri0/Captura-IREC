@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Console\Commands;
+namespace App\Console\Commands\Sellos;
 
 use App\Services\RutaPropuestaService;
 use Illuminate\Console\Command;

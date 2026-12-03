@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Console\Commands;
+namespace App\Console\Commands\Catalogos;
 
 use Illuminate\Console\Command;
 use App\Models\Localidades;

@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Console\Commands;
+namespace App\Console\Commands\Indice;
 
 use App\Services\PdfCacheService;
 use Illuminate\Console\Command;
