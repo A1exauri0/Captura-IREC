@@ -155,13 +155,21 @@
     <!-- Columna derecha: Chequeos recientes de hoy -->
     <div class="col-lg-5 mb-3">
         <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
-            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center py-3">
+            <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center py-2 px-3" style="gap: 0.5rem;">
                 <h6 class="mb-0 font-weight-bold text-dark">
                     <i class="fa-solid fa-clock-rotate-left text-primary mr-1"></i> Chequeos Recientes
                 </h6>
-                <button type="button" id="btnRefrescarHoy" class="btn btn-xs btn-outline-secondary">
-                    <i class="fa-solid fa-rotate"></i>
-                </button>
+                <div class="d-flex align-items-center" style="gap: 0.4rem;">
+                    <select id="selectFiltroTurnoHoy" class="form-control form-control-sm" style="width: auto; max-width: 170px; font-size: 12px;">
+                        <option value="">Todos los turnos</option>
+                        @foreach($turnos ?? [] as $t)
+                            <option value="{{ $t->id }}">{{ $t->nombre }}</option>
+                        @endforeach
+                    </select>
+                    <button type="button" id="btnRefrescarHoy" class="btn btn-xs btn-outline-secondary" title="Actualizar lista">
+                        <i class="fa-solid fa-rotate"></i>
+                    </button>
+                </div>
             </div>
             <div class="card-body p-0" style="max-height: 460px; overflow-y: auto;">
                 <table class="table table-sm table-hover mb-0" style="font-size: 0.82rem;">
@@ -331,7 +339,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function cargarChequeosHoy() {
         try {
-            const resp = await fetch(`${ROUTES.hoy}?limit=25`, { credentials: 'same-origin' });
+            const turnoId = document.getElementById('selectFiltroTurnoHoy')?.value || '';
+            const url = new URL(ROUTES.hoy, window.location.origin);
+            url.searchParams.set('limit', '50');
+            if (turnoId) {
+                url.searchParams.set('turno_id', turnoId);
+            }
+            const resp = await fetch(url.toString(), { credentials: 'same-origin' });
             const data = await resp.json();
             const tbody = document.getElementById('tbodyChequeosHoy');
             if (!data.ok || !Array.isArray(data.registros) || data.registros.length === 0) {
@@ -522,6 +536,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnReconectarLector').addEventListener('click', () => conectarLector());
     document.getElementById('btnSyncHuellas').addEventListener('click', () => sincronizarHuellas(true));
     document.getElementById('btnRefrescarHoy').addEventListener('click', () => cargarChequeosHoy());
+    document.getElementById('selectFiltroTurnoHoy')?.addEventListener('change', () => cargarChequeosHoy());
     if (selectUrl) {
         selectUrl.addEventListener('change', () => {
             driver.setConfiguredUrl(selectUrl.value);

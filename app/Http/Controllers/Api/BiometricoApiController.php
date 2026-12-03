@@ -439,9 +439,16 @@ class BiometricoApiController extends Controller
     {
         $limite = min(100, max(5, (int) $request->query('limit', 25)));
         $desde = now()->timezone(config('app.timezone', 'America/Mexico_City'))->subDay()->toDateString();
+        $turnoId = $request->query('turno_id');
 
-        $registros = Asistencia::with(['usuario', 'turno', 'huella'])
-            ->whereDate('fecha_laboral', '>=', $desde)
+        $query = Asistencia::with(['usuario', 'turno', 'huella'])
+            ->whereDate('fecha_laboral', '>=', $desde);
+
+        if (!empty($turnoId)) {
+            $query->where('turno_id', (int) $turnoId);
+        }
+
+        $registros = $query
             ->orderByDesc('updated_at')
             ->limit($limite)
             ->get()
@@ -450,6 +457,7 @@ class BiometricoApiController extends Controller
                     'id'                 => $a->id,
                     'user_id'            => $a->user_id,
                     'user_name'          => $a->usuario?->name ?? 'Usuario #' . $a->user_id,
+                    'turno_id'           => $a->turno_id,
                     'turno_nombre'       => $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
                     'fecha_laboral'      => $a->fecha_laboral?->format('Y-m-d'),
                     'hora_entrada'       => $a->hora_entrada?->format('H:i:s'),

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Api\BiometricoApiController;
 use App\Models\Huella;
+use App\Models\Turno;
 use App\Models\User;
 use App\Services\AsistenciaService;
 use Illuminate\Http\JsonResponse;
@@ -31,6 +32,7 @@ class BiometricoWebController extends Controller
             'huellasActivas'  => $huellasActivas,
             'usuariosActivos' => $usuariosActivos,
             'matchThreshold'  => (int) config('services.biometrico.match_threshold', 60),
+            'turnos'          => Turno::where('estatus', true)->orderBy('id')->get(['id', 'nombre']),
         ]);
     }
 
