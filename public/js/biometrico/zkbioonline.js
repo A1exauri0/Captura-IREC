@@ -220,30 +220,31 @@
 
         async verify(regTemplate, verTemplate) {
             const url = `${this.activeUrl}/fingerprint/verify`;
+            const jsonBody = JSON.stringify({ reg: regTemplate, ver: verTemplate });
 
-            // 1. Intento JSON estándar
+            // 1. JSON con Content-Type: text/plain (petición CORS simple sin preflight OPTIONS,
+            //    ya que ZKBIOOnline v5.x no devuelve Access-Control-Allow-Headers: Content-Type)
             try {
                 const data = await fetchJsonWithTimeout(url, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ reg: regTemplate, ver: verTemplate }),
+                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                    body: jsonBody,
                 }, 4000);
                 if (Number(data && data.ret) === 0) {
-                    const payload = data.data || {};
+                    const payload = (data.data && typeof data.data === 'object') ? data.data : {};
                     return Number(payload.score ?? data.score ?? 0) || 0;
                 }
             } catch (_) {}
 
-            // 2. Fallback form-urlencoded
+            // 2. Fallback JSON estándar (por si alguna compilación exige application/json)
             try {
-                const body = new URLSearchParams({ reg: regTemplate, ver: verTemplate }).toString();
                 const data = await fetchJsonWithTimeout(url, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: jsonBody,
                 }, 4000);
                 if (Number(data && data.ret) === 0) {
-                    const payload = data.data || {};
+                    const payload = (data.data && typeof data.data === 'object') ? data.data : {};
                     return Number(payload.score ?? data.score ?? 0) || 0;
                 }
             } catch (_) {}
