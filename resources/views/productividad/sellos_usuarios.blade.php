@@ -263,12 +263,6 @@
                             </div>
                             <div class="col-6 col-sm-4 col-lg mb-2">
                                 <div class="p-1 rounded border"
-                                    style="background-color: #C0EBFF; border-color: #b8daff; font-size: 0.8rem;">
-                                    <span class="d-block font-weight-bold text-dark" id="lblDuplicados">Duplicados: 0</span>
-                                </div>
-                            </div>
-                            <div class="col-6 col-sm-4 col-lg mb-2">
-                                <div class="p-1 rounded border"
                                     style="background-color: #DEB887; border-color: #ffeeba; color: #000 !important; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark" id="lblRenombrados">Renombrados:
                                         0</span>
@@ -284,7 +278,14 @@
                                 <div class="p-1 rounded border"
                                     style="background-color: #FFFFC0; border-color: #ffe082; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark"
-                                        id="lblInconsistencias">Inconsistencias: 0</span>
+                                        id="lblIncImagenes">Inc. Imágenes: 0</span>
+                                </div>
+                            </div>
+                            <div class="col-6 col-sm-4 col-lg mb-2">
+                                <div class="p-1 rounded border"
+                                    style="background-color: #FFEDD5; border-color: #fdba74; font-size: 0.8rem;">
+                                    <span class="d-block font-weight-bold text-dark"
+                                        id="lblIncCriterios">Inc. Criterios: 0</span>
                                 </div>
                             </div>
                             <div class="col-6 col-sm-4 col-lg mb-2">
@@ -492,7 +493,8 @@
                 const lower = String(accion || '').toLowerCase();
                 if (lower.includes('valid')) return '#10b981';
                 if (lower.includes('renombr')) return '#0284c7';
-                if (lower.includes('inconsistencia')) return '#eab308';
+                if (lower.includes('criterios') || lower.includes('indexacion')) return '#f97316';
+                if (lower.includes('inconsistencia') || lower.includes('inc. im')) return '#eab308';
                 if (lower.includes('mover_libro') || lower.includes('mover a libro') || lower.includes('libros')) return '#8b5cf6';
                 if (lower.includes('no_considerado') || lower.includes('no considerado')) return '#64748b';
                 if (lower.includes('elimin')) return '#e11d48';
@@ -621,7 +623,7 @@
                 const accionesArray = Object.keys(datosUsuario.acciones)
                     .filter(key => {
                         const lower = String(key || '').toLowerCase();
-                        return !(lower.includes('rotac') || lower.includes('rotar'));
+                        return !(lower.includes('rotac') || lower.includes('rotar') || lower.includes('duplic'));
                     })
                     .map(key => {
                         const lower = String(key || '').toLowerCase();
@@ -775,7 +777,7 @@
 
                 const accionesVisibles = (accionesResumen || []).filter(acc => {
                     const lower = String(acc || '').toLowerCase();
-                    return !(lower.includes('rotac') || lower.includes('rotar'));
+                    return !(lower.includes('rotac') || lower.includes('rotar') || lower.includes('duplic'));
                 });
 
                 accionesVisibles.forEach(acc => {
@@ -802,10 +804,10 @@
 
                 // Calcular contadores
                 let validados = 0;
-                let duplicados = 0;
                 let renombrados = 0;
                 let eliminados = 0;
-                let inconsistencias = 0;
+                let incImagenes = 0;
+                let incCriterios = 0;
                 let moverLibros = 0;
                 let noConsiderados = 0;
 
@@ -844,10 +846,10 @@
                         const lowerAcc = acc.toLowerCase();
                         if (lowerAcc.includes('no_considerado') || lowerAcc.includes('no considerado')) noConsiderados += cant;
                         else if (lowerAcc.includes('valid')) validados += cant;
-                        else if (lowerAcc.includes('duplic')) duplicados += cant;
                         else if (lowerAcc.includes('renombr')) renombrados += cant;
                         else if (lowerAcc.includes('elimin')) eliminados += cant;
-                        else if (lowerAcc.includes('inconsistencia')) inconsistencias += cant;
+                        else if (lowerAcc.includes('inconsistencia') && (lowerAcc.includes('criterios') || lowerAcc.includes('indexacion'))) incCriterios += cant;
+                        else if (lowerAcc.includes('inconsistencia')) incImagenes += cant;
                         else if (lowerAcc.includes('mover_libro') || lowerAcc.includes('mover a libro') || lowerAcc.includes('libros')) moverLibros += cant;
                     });
 
@@ -867,15 +869,17 @@
 
                 // Actualizar etiquetas de contadores
                 document.getElementById('lblValidados').textContent = `Validados: ${validados}`;
-                document.getElementById('lblDuplicados').textContent = `Duplicados: ${duplicados}`;
                 document.getElementById('lblRenombrados').textContent = `Renombrados: ${renombrados}`;
                 document.getElementById('lblEliminados').textContent = `Eliminados: ${eliminados}`;
-                document.getElementById('lblInconsistencias').textContent = `Inconsistencias: ${inconsistencias}`;
+                const lblIncImg = document.getElementById('lblIncImagenes');
+                if (lblIncImg) lblIncImg.textContent = `Inc. Imágenes: ${incImagenes}`;
+                const lblIncCrit = document.getElementById('lblIncCriterios');
+                if (lblIncCrit) lblIncCrit.textContent = `Inc. Criterios: ${incCriterios}`;
                 const lblMover = document.getElementById('lblMoverLibros');
                 if (lblMover) lblMover.textContent = `Mover a Libros: ${moverLibros}`;
                 const lblNoCons = document.getElementById('lblNoConsiderados');
                 if (lblNoCons) lblNoCons.textContent = `No Considerados: ${noConsiderados}`;
-                document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + duplicados + renombrados}`;
+                document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + renombrados}`;
 
                 // Inicializar DataTable sin paginación ni buscador duplicado (scroll vertical + buscador propio arriba)
                 if (window.jQuery && $.fn && $.fn.DataTable) {

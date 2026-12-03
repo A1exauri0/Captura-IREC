@@ -56,7 +56,7 @@
                 <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700 block">Trabajados (Avance)</span>
                 <div id="kpiTrabajados" class="text-2xl font-extrabold text-emerald-700 leading-tight mt-0.5">{{ number_format($totalTrabajados) }}</div>
                 <div id="kpiTrabajadosDetalle" class="text-[11px] text-slate-600 mt-0.5 truncate">
-                    <strong>{{ number_format($porcentajeAvance, 3) }}%</strong> · Ren: {{ number_format($renombrados) }} · Val: {{ number_format($validados) }} · Inc: {{ number_format($inconsistencias) }}
+                    <strong>{{ number_format($porcentajeAvance, 3) }}%</strong> · Ren: {{ number_format($renombrados) }} · Val: {{ number_format($validados) }} · Inc Img: {{ number_format($inconsistenciasImagenes ?? 0) }} · Inc Crit: {{ number_format($inconsistenciasCriterios ?? 0) }}
                 </div>
             </div>
             <span class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
@@ -115,7 +115,8 @@
         <div class="flex flex-wrap gap-4 mt-3 text-xs text-slate-600">
             <span><i class="fa-solid fa-square text-emerald-500 mr-1"></i> Validados: <strong id="lblCountVal">{{ number_format($validados) }}</strong></span>
             <span><i class="fa-solid fa-square text-sky-600 mr-1"></i> Renombrados: <strong id="lblCountRen">{{ number_format($renombrados) }}</strong></span>
-            <span><i class="fa-solid fa-square text-yellow-500 mr-1"></i> Inconsistencias: <strong id="lblCountInc">{{ number_format($inconsistencias) }}</strong></span>
+            <span><i class="fa-solid fa-square text-yellow-500 mr-1"></i> Inc. Imágenes: <strong id="lblCountIncImg">{{ number_format($inconsistenciasImagenes ?? 0) }}</strong></span>
+            <span><i class="fa-solid fa-square text-orange-500 mr-1"></i> Inc. Criterios: <strong id="lblCountIncCrit">{{ number_format($inconsistenciasCriterios ?? 0) }}</strong></span>
             <span><i class="fa-solid fa-square text-violet-500 mr-1"></i> Mover a Libros: <strong id="lblCountMoverLibros">{{ number_format($moverLibros ?? 0) }}</strong></span>
             <span><i class="fa-solid fa-square text-rose-500 mr-1"></i> Eliminados: <strong id="lblCountElim">{{ number_format($eliminados) }}</strong></span>
             <span><i class="fa-solid fa-square text-slate-500 mr-1"></i> No Considerados: <strong id="lblCountNoCons">{{ number_format($noConsiderados ?? 0) }}</strong></span>
@@ -164,7 +165,8 @@
                             <th class="px-3 py-2.5 text-right">Meta</th>
                             <th class="px-3 py-2.5 text-right">Renomb.</th>
                             <th class="px-3 py-2.5 text-right">Valid.</th>
-                            <th class="px-3 py-2.5 text-right">Incons.</th>
+                            <th class="px-3 py-2.5 text-right">Inc. Img.</th>
+                            <th class="px-3 py-2.5 text-right">Inc. Crit.</th>
                             <th class="px-3 py-2.5 text-right">Libros</th>
                             <th class="px-3 py-2.5 text-right">Elim.</th>
                             <th class="px-3 py-2.5 text-right">No Cons.</th>
@@ -179,7 +181,8 @@
                                 <td class="px-3 py-2.5 text-right font-mono text-slate-600">{{ number_format($del['meta']) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-sky-700 font-semibold">{{ number_format($del['renombrados']) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-emerald-700 font-semibold">{{ number_format($del['validados']) }}</td>
-                                <td class="px-3 py-2.5 text-right font-mono text-yellow-600 font-semibold">{{ number_format($del['inconsistencias']) }}</td>
+                                <td class="px-3 py-2.5 text-right font-mono text-yellow-600 font-semibold">{{ number_format($del['inconsistencias_imagenes'] ?? 0) }}</td>
+                                <td class="px-3 py-2.5 text-right font-mono text-orange-600 font-semibold">{{ number_format($del['inconsistencias_criterios'] ?? 0) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-violet-700 font-semibold">{{ number_format($del['mover_libros'] ?? 0) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-rose-600 font-semibold">{{ number_format($del['eliminados'] ?? 0) }}</td>
                                 <td class="px-3 py-2.5 text-right font-mono text-slate-600 font-semibold">{{ number_format($del['no_considerados'] ?? 0) }}</td>
@@ -251,7 +254,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 datasets: [
                     { label: 'Validados', data: tendencia.map(d => d.validados), backgroundColor: '#10b981', borderRadius: 4 },
                     { label: 'Renombrados', data: tendencia.map(d => d.renombrados), backgroundColor: '#0284c7', borderRadius: 4 },
-                    { label: 'Inconsistencias', data: tendencia.map(d => d.inconsistencias), backgroundColor: '#eab308', borderRadius: 4 },
+                    { label: 'Inc. Imágenes', data: tendencia.map(d => d.inconsistencias_imagenes || 0), backgroundColor: '#eab308', borderRadius: 4 },
+                    { label: 'Inc. Criterios', data: tendencia.map(d => d.inconsistencias_criterios || 0), backgroundColor: '#f97316', borderRadius: 4 },
                     { label: 'Mover a Libros', data: tendencia.map(d => d.mover_libros || 0), backgroundColor: '#8b5cf6', borderRadius: 4 },
                     { label: 'Eliminados', data: tendencia.map(d => d.eliminados || 0), backgroundColor: '#e11d48', borderRadius: 4 },
                     { label: 'No Considerados', data: tendencia.map(d => d.no_considerados || 0), backgroundColor: '#64748b', borderRadius: 4 },
@@ -272,10 +276,10 @@ document.addEventListener('DOMContentLoaded', () => {
         chartDistribucion = new Chart(ctxD, {
             type: 'doughnut',
             data: {
-                labels: ['Validados', 'Renombrados', 'Inconsistencias', 'Mover a Libros', 'Eliminados', 'No Considerados'],
+                labels: ['Validados', 'Renombrados', 'Inc. Imágenes', 'Inc. Criterios', 'Mover a Libros', 'Eliminados', 'No Considerados'],
                 datasets: [{
-                    data: [{{ $validados }}, {{ $renombrados }}, {{ $inconsistencias }}, {{ $moverLibros ?? 0 }}, {{ $eliminados }}, {{ $noConsiderados ?? 0 }}],
-                    backgroundColor: ['#10b981', '#0284c7', '#eab308', '#8b5cf6', '#e11d48', '#64748b'],
+                    data: [{{ $validados }}, {{ $renombrados }}, {{ $inconsistenciasImagenes ?? 0 }}, {{ $inconsistenciasCriterios ?? 0 }}, {{ $moverLibros ?? 0 }}, {{ $eliminados }}, {{ $noConsiderados ?? 0 }}],
+                    backgroundColor: ['#10b981', '#0284c7', '#eab308', '#f97316', '#8b5cf6', '#e11d48', '#64748b'],
                     borderWidth: 0
                 }]
             },
@@ -304,7 +308,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             document.getElementById('kpiTrabajados').textContent = fmtNum(d.totalTrabajados);
             document.getElementById('kpiTrabajadosDetalle').innerHTML =
-                `<strong>${pct.toFixed(3)}%</strong> · Ren: ${fmtNum(d.renombrados)} · Val: ${fmtNum(d.validados)} · Inc: ${fmtNum(d.inconsistencias)}`;
+                `<strong>${pct.toFixed(3)}%</strong> · Ren: ${fmtNum(d.renombrados)} · Val: ${fmtNum(d.validados)} · Inc Img: ${fmtNum(d.inconsistenciasImagenes || 0)} · Inc Crit: ${fmtNum(d.inconsistenciasCriterios || 0)}`;
             document.getElementById('kpiFaltantes').textContent = fmtNum(d.faltantes);
             document.getElementById('kpiFaltantesDetalle').innerHTML =
                 `<strong>${(100 - pct).toFixed(3)}%</strong> pendiente por capturar`;
@@ -321,7 +325,10 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('lblPorcentajeBarra').textContent = `${pct.toFixed(3)}% completado`;
             document.getElementById('lblCountRen').textContent = fmtNum(d.renombrados);
             document.getElementById('lblCountVal').textContent = fmtNum(d.validados);
-            document.getElementById('lblCountInc').textContent = fmtNum(d.inconsistencias);
+            const lblIncImg = document.getElementById('lblCountIncImg');
+            if (lblIncImg) lblIncImg.textContent = fmtNum(d.inconsistenciasImagenes || 0);
+            const lblIncCrit = document.getElementById('lblCountIncCrit');
+            if (lblIncCrit) lblIncCrit.textContent = fmtNum(d.inconsistenciasCriterios || 0);
             const lblLibros = document.getElementById('lblCountMoverLibros');
             if (lblLibros) lblLibros.textContent = fmtNum(d.moverLibros || 0);
             const lblElim = document.getElementById('lblCountElim');
@@ -339,14 +346,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 chartTendencia.data.labels = d.tendenciaDias.map(x => x.dia);
                 chartTendencia.data.datasets[0].data = d.tendenciaDias.map(x => x.validados);
                 chartTendencia.data.datasets[1].data = d.tendenciaDias.map(x => x.renombrados);
-                chartTendencia.data.datasets[2].data = d.tendenciaDias.map(x => x.inconsistencias);
-                chartTendencia.data.datasets[3].data = d.tendenciaDias.map(x => x.mover_libros || 0);
-                chartTendencia.data.datasets[4].data = d.tendenciaDias.map(x => x.eliminados || 0);
-                chartTendencia.data.datasets[5].data = d.tendenciaDias.map(x => x.no_considerados || 0);
+                chartTendencia.data.datasets[2].data = d.tendenciaDias.map(x => x.inconsistencias_imagenes || 0);
+                chartTendencia.data.datasets[3].data = d.tendenciaDias.map(x => x.inconsistencias_criterios || 0);
+                chartTendencia.data.datasets[4].data = d.tendenciaDias.map(x => x.mover_libros || 0);
+                chartTendencia.data.datasets[5].data = d.tendenciaDias.map(x => x.eliminados || 0);
+                chartTendencia.data.datasets[6].data = d.tendenciaDias.map(x => x.no_considerados || 0);
                 chartTendencia.update('none');
             }
             if (chartDistribucion) {
-                chartDistribucion.data.datasets[0].data = [d.validados, d.renombrados, d.inconsistencias, d.moverLibros || 0, d.eliminados || 0, d.noConsiderados || 0];
+                chartDistribucion.data.datasets[0].data = [d.validados, d.renombrados, d.inconsistenciasImagenes || 0, d.inconsistenciasCriterios || 0, d.moverLibros || 0, d.eliminados || 0, d.noConsiderados || 0];
                 chartDistribucion.update('none');
             }
 
@@ -358,7 +366,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td class="px-3 py-2.5 text-right font-mono text-slate-600">${fmtNum(del.meta)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-sky-700 font-semibold">${fmtNum(del.renombrados)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-emerald-700 font-semibold">${fmtNum(del.validados)}</td>
-                        <td class="px-3 py-2.5 text-right font-mono text-yellow-600 font-semibold">${fmtNum(del.inconsistencias)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-yellow-600 font-semibold">${fmtNum(del.inconsistencias_imagenes || 0)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-orange-600 font-semibold">${fmtNum(del.inconsistencias_criterios || 0)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-violet-700 font-semibold">${fmtNum(del.mover_libros || 0)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-rose-600 font-semibold">${fmtNum(del.eliminados || 0)}</td>
                         <td class="px-3 py-2.5 text-right font-mono text-slate-600 font-semibold">${fmtNum(del.no_considerados || 0)}</td>

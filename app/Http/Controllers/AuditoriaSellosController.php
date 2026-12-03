@@ -496,12 +496,14 @@ class AuditoriaSellosController extends Controller
         $query = DB::table('auditoria_sellos as ac')
             ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
             ->leftJoin('delegaciones as d', 'd.id', '=', 'ac.delegacion_id')
+            ->leftJoin('catalogo_inconsistencias as ci', 'ci.codigo', '=', 'ac.inconsistencia_codigo')
             ->select(
                 'ac.fecha_hora as FechaHora',
                 'u.user as Usuario',
                 'u.name as NombreCompleto',
                 DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as Turno"),
                 'ac.accion as Accion',
+                'ci.tipo as InconsistenciaTipo',
                 DB::raw("COALESCE(d.nombre, ac.directorio, 'Desconocida') as Delegacion"),
                 'ac.paginas as Paginas',
                 'ac.archivo_original as ArchivoOriginal',
@@ -513,10 +515,8 @@ class AuditoriaSellosController extends Controller
                 'ac.tipo_sello as TipoSello'
             );
 
-        // Excluir Correccion renombre y archivos movidos a libros de las métricas KPI
-        $query->where('ac.accion', '!=', 'Correccion renombre')
-            ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%mover%'])
-            ->whereRaw('LOWER(ac.accion) NOT LIKE ?', ['%libros%']);
+        // Excluir únicamente Correccion renombre de las métricas KPI (incluir Mover a Libros y todas las demás acciones)
+        $query->where('ac.accion', '!=', 'Correccion renombre');
 
         // Filtrado por fecha preliminar (SQL)
         if ($inicio && $fin) {
@@ -657,13 +657,16 @@ class AuditoriaSellosController extends Controller
                 stripos($accion, 'recorte') === false
             );
 
-            // Normalizar categorías de acciones (manteniendo Inconsistencia, Rotación de Páginas, Eliminado y No Considerado separados)
+            // Normalizar categorías de acciones (dividiendo Inconsistencias por tipo: Imágenes vs Criterios/Indexación)
             if (stripos($accion, 'no_considerado') !== false || stripos($accion, 'no considerado') !== false) {
                 $accion = 'No Considerado';
+            } elseif (stripos($accion, 'mover_libro') !== false || stripos($accion, 'mover a libro') !== false || stripos($accion, 'libros') !== false) {
+                $accion = 'Mover a Libros';
             } elseif (stripos($accion, 'eliminad') !== false || stripos($accion, 'eliminar') !== false) {
                 $accion = 'Eliminado';
             } elseif (stripos($accion, 'inconsistencia') !== false) {
-                $accion = 'Inconsistencia';
+                $tipoInc = strtolower(trim((string) ($row->InconsistenciaTipo ?? '')));
+                $accion = ($tipoInc === 'indexacion') ? 'Inconsistencia Criterios' : 'Inconsistencia Imágenes';
             } elseif (stripos($accion, 'rotar') !== false || stripos($accion, 'rotac') !== false) {
                 $accion = 'Rotación de Páginas';
             } elseif (stripos($accion, 'recorte') !== false) {
@@ -741,17 +744,15 @@ class AuditoriaSellosController extends Controller
                 $datosResumen[$keyFila]['TotalPaginas'] += $paginas;
             }
 
-            $esRecorteOInconsistencia = (stripos($accion, 'recorte') !== false || stripos($accion, 'inconsistencia') !== false);
-
-            // Día (Archivos) - Excluir Recorte Hojas del conteo de productividad al día
-            if ($fecha !== 'Sin Fecha' && !$esRecorteOInconsistencia) {
+            // Día (Archivos) - Considerar todos los campos/acciones sin omitir ninguno
+            if ($fecha !== 'Sin Fecha') {
                 if (!isset($conteoPorDia[$fecha]))
                     $conteoPorDia[$fecha] = 0;
                 $conteoPorDia[$fecha]++;
             }
 
-            // Día (Páginas/Imágenes) - Excluir Recorte Hojas del conteo de productividad al día
-            if ($fecha !== 'Sin Fecha' && !$esRecorteOInconsistencia) {
+            // Día (Páginas/Imágenes) - Considerar todos los campos/acciones sin omitir ninguno
+            if ($fecha !== 'Sin Fecha') {
                 if (!isset($conteoPaginasPorDia[$fecha]))
                     $conteoPaginasPorDia[$fecha] = 0;
                 $conteoPaginasPorDia[$fecha] += $paginas;

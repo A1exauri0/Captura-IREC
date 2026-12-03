@@ -29,8 +29,10 @@ class FlujoStellumController extends Controller
     public function inconsistencias(Request $request)
     {
         $tipo     = $request->query('tipo', 'sellos');
+        $tipoInc  = $request->query('tipo_inc', '');
         $codigo   = $request->query('codigo');
         $estado   = $request->query('estado');
+        $buscar   = trim((string) $request->query('buscar', ''));
         $tabla    = $this->mapaTablas[$tipo] ?? 'auditoria_registros';
 
         $query = DB::table($tabla . ' as a')
@@ -40,6 +42,7 @@ class FlujoStellumController extends Controller
                 'a.*',
                 'u.name as usuario_nombre',
                 'u.user as usuario_login',
+                'ci.tipo as inconsistencia_tipo',
                 'ci.motivo_rechazo',
                 'ci.accion_correctiva'
             )
@@ -49,15 +52,39 @@ class FlujoStellumController extends Controller
             })
             ->orderByDesc('a.id');
 
+        if ($tipoInc === 'indexacion') {
+            $query->where('ci.tipo', 'indexacion');
+        } elseif ($tipoInc === 'imagenes') {
+            $query->where(function ($q) {
+                $q->whereNull('ci.tipo')->orWhere('ci.tipo', '!=', 'indexacion');
+            });
+        }
+
         if (!empty($codigo)) {
             $query->where('a.inconsistencia_codigo', $codigo);
         }
         if (!empty($estado)) {
-            $query->where('a.inconsistencia_estado', $estado);
+            if ($estado === 'pendiente') {
+                $query->where(function ($q) {
+                    $q->whereNull('a.inconsistencia_estado')->orWhere('a.inconsistencia_estado', 'pendiente');
+                });
+            } else {
+                $query->where('a.inconsistencia_estado', $estado);
+            }
+        }
+        if ($buscar !== '') {
+            $like = '%' . $buscar . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('a.archivo_original', 'like', $like)
+                  ->orWhere('a.archivo_nuevo', 'like', $like)
+                  ->orWhere('a.ruta_origen', 'like', $like)
+                  ->orWhere('a.inconsistencia_comentario', 'like', $like)
+                  ->orWhere('u.name', 'like', $like);
+            });
         }
 
         $registros = $query->paginate(40)->withQueryString();
-        $catalogo  = CatalogoInconsistencia::where('activo', true)->orderBy('codigo')->get();
+        $catalogo  = CatalogoInconsistencia::where('activo', true)->orderBy('tipo')->orderBy('codigo')->get();
 
         // Contadores globales de inconsistencias pendientes por tabla
         $contadores = [];
@@ -74,8 +101,28 @@ class FlujoStellumController extends Controller
                 ->count();
         }
 
+        // Contadores por tipo de inconsistencia (Imágenes vs Criterios/Indexación) en la tabla activa
+        $resTipoInc = DB::table($tabla . ' as a')
+            ->leftJoin('catalogo_inconsistencias as ci', 'ci.codigo', '=', 'a.inconsistencia_codigo')
+            ->where(function ($q) {
+                $q->whereNotNull('a.inconsistencia_codigo')
+                  ->orWhereRaw("LOWER(COALESCE(a.accion, '')) = 'inconsistencia'");
+            })
+            ->selectRaw("
+                COUNT(*) as total,
+                SUM(CASE WHEN COALESCE(ci.tipo, 'imagenes') != 'indexacion' THEN 1 ELSE 0 END) as imagenes,
+                SUM(CASE WHEN ci.tipo = 'indexacion' THEN 1 ELSE 0 END) as indexacion
+            ")
+            ->first();
+
+        $contadoresTipo = [
+            'total'      => (int) ($resTipoInc->total ?? 0),
+            'imagenes'   => (int) ($resTipoInc->imagenes ?? 0),
+            'indexacion' => (int) ($resTipoInc->indexacion ?? 0),
+        ];
+
         return view('monitoreo.revision_inconsistencias', compact(
-            'registros', 'catalogo', 'tipo', 'codigo', 'estado', 'contadores'
+            'registros', 'catalogo', 'tipo', 'tipoInc', 'codigo', 'estado', 'buscar', 'contadores', 'contadoresTipo'
         ));
     }
 

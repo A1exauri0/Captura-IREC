@@ -6,16 +6,31 @@
 @section('crud_subtitulo', 'Gestiona los documentos marcados con inconsistencia por los capturistas y da seguimiento a su acción correctiva.')
 
 @section('contenido')
-    <!-- Pestañas por tipo documental (Solo Sellos activo temporalmente) -->
-    <div class="d-flex flex-wrap mb-3" style="gap: 8px;">
-        @foreach(['sellos' => 'Sellos' /* , 'registros' => 'Registros', 'notarias' => 'Notarías', 'catastro' => 'Catastro' */] as $k => $lbl)
-            <a href="{{ route('admin.inconsistencias.index', ['tipo' => $k]) }}"
-               class="btn btn-sm {{ $tipo === $k ? 'btn-primary' : 'btn-light border' }}"
-               style="{{ $tipo === $k ? 'background-color:#034d6d;border-color:#034d6d;' : '' }}">
-                {{ $lbl }}
-                <span class="badge {{ ($contadores[$k] ?? 0) > 0 ? 'badge-warning' : 'badge-light' }} ml-1">{{ $contadores[$k] ?? 0 }}</span>
+    <!-- Pestañas por tipo de inconsistencia (Todas / Imágenes / Criterios-Indexación) -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between mb-3" style="gap: 8px;">
+        <div class="d-flex flex-wrap" style="gap: 8px;">
+            <a href="{{ route('admin.inconsistencias.index', ['tipo' => $tipo, 'estado' => $estado, 'buscar' => $buscar]) }}"
+               class="btn btn-sm font-weight-bold {{ empty($tipoInc) ? 'btn-primary' : 'btn-light border' }}"
+               style="{{ empty($tipoInc) ? 'background-color:#034d6d;border-color:#034d6d;' : '' }}">
+                Todas
+                <span class="badge badge-light ml-1">{{ number_format($contadoresTipo['total'] ?? 0) }}</span>
             </a>
-        @endforeach
+            <a href="{{ route('admin.inconsistencias.index', ['tipo' => $tipo, 'tipo_inc' => 'imagenes', 'estado' => $estado, 'buscar' => $buscar]) }}"
+               class="btn btn-sm font-weight-bold {{ ($tipoInc ?? '') === 'imagenes' ? 'btn-warning text-dark' : 'btn-light border' }}"
+               style="{{ ($tipoInc ?? '') === 'imagenes' ? 'background-color:#eab308;border-color:#eab308;color:#1e293b;' : '' }}">
+                <i class="fa-solid fa-image mr-1"></i> Inc. Imágenes
+                <span class="badge badge-light ml-1">{{ number_format($contadoresTipo['imagenes'] ?? 0) }}</span>
+            </a>
+            <a href="{{ route('admin.inconsistencias.index', ['tipo' => $tipo, 'tipo_inc' => 'indexacion', 'estado' => $estado, 'buscar' => $buscar]) }}"
+               class="btn btn-sm font-weight-bold {{ ($tipoInc ?? '') === 'indexacion' ? 'text-white' : 'btn-light border' }}"
+               style="{{ ($tipoInc ?? '') === 'indexacion' ? 'background-color:#f97316;border-color:#f97316;' : '' }}">
+                <i class="fa-solid fa-list-check mr-1"></i> Inc. Criterios (Indexación)
+                <span class="badge badge-light ml-1">{{ number_format($contadoresTipo['indexacion'] ?? 0) }}</span>
+            </a>
+        </div>
+        <span class="badge badge-warning px-2.5 py-1.5 text-xs">
+            Pendientes Sellos: {{ number_format($contadores['sellos'] ?? 0) }}
+        </span>
     </div>
 
     <!-- Filtros -->
@@ -23,12 +38,20 @@
         <input type="hidden" name="tipo" value="{{ $tipo }}">
         <div class="card-body py-2.5 d-flex flex-wrap align-items-end" style="gap: 10px;">
             <div>
+                <label class="text-xs font-weight-bold mb-1 d-block">Tipo de Inconsistencia</label>
+                <select name="tipo_inc" class="form-control form-control-sm">
+                    <option value="">Todas</option>
+                    <option value="imagenes" {{ ($tipoInc ?? '') === 'imagenes' ? 'selected' : '' }}>Inc. Imágenes</option>
+                    <option value="indexacion" {{ ($tipoInc ?? '') === 'indexacion' ? 'selected' : '' }}>Inc. Criterios (Indexación)</option>
+                </select>
+            </div>
+            <div>
                 <label class="text-xs font-weight-bold mb-1 d-block">Código</label>
                 <select name="codigo" class="form-control form-control-sm">
-                    <option value="">Todos (R01–R09)</option>
+                    <option value="">Todos los códigos</option>
                     @foreach($catalogo as $c)
                         <option value="{{ $c->codigo }}" {{ $codigo === $c->codigo ? 'selected' : '' }}>
-                            {{ $c->codigo }} — {{ $c->motivo_rechazo }}
+                            [{{ $c->tipo === 'indexacion' ? 'Criterios' : 'Imágenes' }}] {{ $c->codigo }} — {{ $c->motivo_rechazo }}
                         </option>
                     @endforeach
                 </select>
@@ -43,9 +66,16 @@
                     <option value="resuelta" {{ $estado === 'resuelta' ? 'selected' : '' }}>Resuelta</option>
                 </select>
             </div>
-            <button type="submit" class="btn btn-primary btn-sm" style="background-color:#034d6d;border-color:#034d6d;">
-                <i class="fa-solid fa-filter mr-1"></i> Filtrar
+            <div style="min-width: 240px; flex: 1 1 240px;">
+                <label class="text-xs font-weight-bold mb-1 d-block">Buscar PDF / Capturista</label>
+                <input type="text" name="buscar" value="{{ $buscar ?? '' }}" class="form-control form-control-sm" placeholder="Nombre del PDF, ruta, nota o capturista...">
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm font-weight-bold" style="background-color:#034d6d;border-color:#034d6d;">
+                <i class="fa-solid fa-magnifying-glass mr-1"></i> Filtrar
             </button>
+            <a href="{{ route('admin.inconsistencias.index', ['tipo' => $tipo]) }}" class="btn btn-light border btn-sm" title="Limpiar filtros">
+                <i class="fa-solid fa-eraser"></i>
+            </a>
         </div>
     </form>
 
@@ -77,6 +107,10 @@
                                 <div class="text-muted">{{ $r->fecha_hora }}</div>
                             </td>
                             <td>
+                                @php $esCriterio = (($r->inconsistencia_tipo ?? 'imagenes') === 'indexacion'); @endphp
+                                <span class="badge font-weight-bold mr-1" style="{{ $esCriterio ? 'background-color:#ffedd5;color:#c2410c;border:1px solid #fdba74;' : 'background-color:#fef9c3;color:#a16207;border:1px solid #fde047;' }}">
+                                    {{ $esCriterio ? 'Criterios' : 'Imágenes' }}
+                                </span>
                                 <span class="badge badge-warning font-weight-bold mr-1">{{ $r->inconsistencia_codigo ?: 'N/A' }}</span>
                                 <span class="text-xs font-weight-bold text-slate-800">{{ $r->motivo_rechazo ?: $r->detalles }}</span>
                                 @if($r->inconsistencia_comentario)

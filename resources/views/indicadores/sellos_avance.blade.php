@@ -399,7 +399,8 @@
                 const lower = String(accion || '').toLowerCase();
                 if (lower.includes('valid')) return '#10b981';
                 if (lower.includes('renombr')) return '#0284c7';
-                if (lower.includes('inconsistencia')) return '#eab308';
+                if (lower.includes('criterios') || lower.includes('indexacion')) return '#f97316';
+                if (lower.includes('inconsistencia') || lower.includes('inc. im')) return '#eab308';
                 if (lower.includes('mover_libro') || lower.includes('mover a libro') || lower.includes('libros')) return '#8b5cf6';
                 if (lower.includes('no_considerado') || lower.includes('no considerado')) return '#64748b';
                 if (lower.includes('elimin')) return '#e11d48';
@@ -796,7 +797,8 @@
                 const mapArchivos = {
                     'Validado': 0,
                     'Renombrar': 0,
-                    'Inconsistencias': 0,
+                    'Inc. Imágenes': 0,
+                    'Inc. Criterios': 0,
                     'Mover a Libros': 0,
                     'Eliminados': 0,
                     'No Considerado': 0
@@ -805,7 +807,8 @@
                 const mapImagenes = {
                     'Validado': 0,
                     'Renombrar': 0,
-                    'Inconsistencias': 0,
+                    'Inc. Imágenes': 0,
+                    'Inc. Criterios': 0,
                     'Mover a Libros': 0,
                     'Eliminados': 0,
                     'No Considerado': 0
@@ -820,8 +823,10 @@
                         nombre = 'Validado';
                     } else if (lower.includes('renombr')) {
                         nombre = 'Renombrar';
+                    } else if (lower.includes('inconsistencia') && (lower.includes('criterios') || lower.includes('indexacion'))) {
+                        nombre = 'Inc. Criterios';
                     } else if (lower.includes('inconsistencia')) {
-                        nombre = 'Inconsistencias';
+                        nombre = 'Inc. Imágenes';
                     } else if (lower.includes('mover_libro') || lower.includes('mover a libro') || lower.includes('libros')) {
                         nombre = 'Mover a Libros';
                     } else if (lower.includes('elimin')) {
