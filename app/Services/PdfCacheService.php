@@ -141,6 +141,7 @@ class PdfCacheService
         if ($hashPath && is_file($hashPath) && (int) @filesize($hashPath) > 100) {
             if ($this->vincularArchivoFisico($hashPath, $finalPath)) {
                 @touch($finalPath);
+                $this->marcarEstadoCacheado($indiceId, true);
 
                 return $finalPath;
             }
@@ -163,6 +164,7 @@ class PdfCacheService
                     }
                     if ($this->vincularArchivoFisico($hashPath && is_file($hashPath) ? $hashPath : $hermanoPath, $finalPath)) {
                         @touch($finalPath);
+                        $this->marcarEstadoCacheado($indiceId, true);
 
                         return $finalPath;
                     }
@@ -198,21 +200,41 @@ class PdfCacheService
             $this->vincularArchivoFisico($finalPath, $hashPath);
         }
 
-        // Propagar al instante (hard-link 0 ms) a otros PDFs en sesión activa que compartan exactamente el mismo hash
+        // Propagar al instante (hard-link 0 ms) a hermanos en sesión activa y en indice_archivos_pdfs que compartan el mismo hash
+        $idsPropagar = [];
         if (Schema::hasTable('archivos_sesiones')) {
-            $hermanos = ArchivoSesion::where('hash_pdf', $hashNorm)
+            $idsPropagar = ArchivoSesion::where('hash_pdf', $hashNorm)
                 ->whereNotNull('indice_pdf_id')
                 ->where('indice_pdf_id', '!=', $indiceId)
                 ->distinct()
-                ->pluck('indice_pdf_id');
+                ->pluck('indice_pdf_id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+        }
+        if (Schema::hasTable('indice_archivos_pdfs')) {
+            $hermanosIndice = \App\Models\IndiceArchivoPdf::where('hash', $hashNorm)
+                ->where('trabajado', 0)
+                ->where('id', '!=', $indiceId)
+                ->limit(10)
+                ->pluck('id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+            $idsPropagar = array_values(array_unique(array_merge($idsPropagar, $hermanosIndice)));
+        }
 
-            foreach ($hermanos as $hermanoId) {
-                $hermanoId = (int) $hermanoId;
-                if ($hermanoId > 0 && !$this->esExcluidoDeCache($hermanoId) && !$this->existeEnCache($hermanoId)) {
-                    $this->vincularArchivoFisico($hashPath && is_file($hashPath) ? $hashPath : $finalPath, $this->rutaArchivo($hermanoId));
+        $idsCacheados = [$indiceId];
+        foreach ($idsPropagar as $hermanoId) {
+            if ($hermanoId > 0 && !$this->esExcluidoDeCache($hermanoId)) {
+                if (!$this->existeEnCache($hermanoId)) {
+                    if ($this->vincularArchivoFisico($hashPath && is_file($hashPath) ? $hashPath : $finalPath, $this->rutaArchivo($hermanoId))) {
+                        $idsCacheados[] = $hermanoId;
+                    }
+                } else {
+                    $idsCacheados[] = $hermanoId;
                 }
             }
         }
+        $this->marcarEstadoCacheado($idsCacheados, true);
 
         return $hashNorm;
     }

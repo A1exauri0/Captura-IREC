@@ -945,30 +945,26 @@ class CapturaController extends Controller
                 $skipIdsSesion = (array) $request->session()->pull('admin_skip_ids_local', []);
                 $excluirIdsLocal = array_values(array_filter(array_map('intval', $skipIdsSesion)));
 
-                $lock = \Illuminate\Support\Facades\Cache::lock('captura_asignar_pdf_lock', 10);
-                $reserva = $lock->block(8, function () use (
-                    $indiceLocal,
-                    $userId,
+                // Liberar el lock de sesión de archivo de PHP antes de consultar BD para no bloquear descargas/prefetch paralelos del mismo usuario
+                if (session()->isStarted()) {
+                    session()->save();
+                }
+
+                // Sin Cache::lock global: reservarSiguiente() ya garantiza atomicidad por fila con FOR UPDATE SKIP LOCKED + UPDATE condicional
+                $reserva = $indiceLocal->reservarSiguiente(
+                    (int) $userId,
                     $tipoDoc,
                     $delFiltro,
-                    $excluirIdsLocal,
-                    $enviarAutoInconsistenciaBoleta
-                ) {
-                    return $indiceLocal->reservarSiguiente(
-                        (int) $userId,
-                        $tipoDoc,
-                        $delFiltro,
-                        function (\App\Models\IndiceArchivoPdf $pdfBoleta) use ($delFiltro, $enviarAutoInconsistenciaBoleta) {
-                            $nomSinExt = preg_replace('/\.pdf$/i', '', (string) $pdfBoleta->nombre);
-                            $delAuto = $delFiltro;
-                            if (!$delAuto && preg_match('/^(\d{2})[_-]/', $nomSinExt, $mClvAuto)) {
-                                $delAuto = Delegaciones::where('clave', $mClvAuto[1])->first();
-                            }
-                            $enviarAutoInconsistenciaBoleta($pdfBoleta->toArray(), $delAuto);
-                        },
-                        $excluirIdsLocal
-                    );
-                });
+                    function (\App\Models\IndiceArchivoPdf $pdfBoleta) use ($delFiltro, $enviarAutoInconsistenciaBoleta) {
+                        $nomSinExt = preg_replace('/\.pdf$/i', '', (string) $pdfBoleta->nombre);
+                        $delAuto = $delFiltro;
+                        if (!$delAuto && preg_match('/^(\d{2})[_-]/', $nomSinExt, $mClvAuto)) {
+                            $delAuto = Delegaciones::where('clave', $mClvAuto[1])->first();
+                        }
+                        $enviarAutoInconsistenciaBoleta($pdfBoleta->toArray(), $delAuto);
+                    },
+                    $excluirIdsLocal
+                );
 
                 if (!$reserva || empty($reserva['principal'])) {
                     return response()->json([

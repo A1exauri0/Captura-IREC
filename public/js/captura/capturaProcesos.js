@@ -682,7 +682,7 @@ const CapturaProcesos = (() => {
                 ctx.timerPrefetch = null;
             }
             const seqProgramado = ctx.prefetchSeq || 0;
-            const delayMs = 6000 + Math.floor(Math.random() * 8000);
+            const delayMs = 1200 + Math.floor(Math.random() * 1300);
             ctx.timerPrefetch = setTimeout(() => {
                 ctx.timerPrefetch = null;
                 if ((ctx.prefetchSeq || 0) !== seqProgramado) return;
@@ -1370,8 +1370,10 @@ const CapturaProcesos = (() => {
                         notasEquivalencia.push(`Validado por equivalencia en Tomo (AUXILIAR -> 00).`);
                         continue;
                     }
-                    // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS -> catálogo por número de Libro
-                    if (i === 5 && segO.toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS' && /^\d+$/.test(pCap[2] || '')) {
+                    // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS o Tomo = AUXILIAR -> catálogo por número de Libro
+                    const esFraccAutoOrigen = segO.toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS'
+                        || String(pOrig[3] || '').toUpperCase() === 'AUXILIAR';
+                    if (i === 5 && esFraccAutoOrigen && /^\d+$/.test(pCap[2] || '')) {
                         const fraccEsperado = (typeof CapturaReglas !== 'undefined' && typeof CapturaReglas.detectarFraccionamientoPorLibro === 'function')
                             ? CapturaReglas.detectarFraccionamientoPorLibro(pCap[2], pCap[0], pCap[1])
                             : null;

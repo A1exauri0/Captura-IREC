@@ -202,7 +202,7 @@ class IndicePdfLocalService
 
                 while ($anioActual !== null) {
                     $intentos = 0;
-                    $maxIntentos = 25;
+                    $maxIntentos = 60;
                     $agotadoAnio = false;
 
                     while ($intentos < $maxIntentos) {

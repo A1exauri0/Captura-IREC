@@ -2288,7 +2288,8 @@
                 }
                 establecerBloqueoSeccion02(esActosOCredito);
 
-                const esFraccYColonias = !!(segs && String(segs[5] || '').toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS');
+                const esTomoAuxiliar = !!(segs && String(segs[3] || '').toUpperCase() === 'AUXILIAR');
+                const esFraccYColonias = !!(segs && (String(segs[5] || '').toUpperCase() === 'FRACCIONAMIENTOS_Y_COLONIAS' || esTomoAuxiliar));
                 window._esPdfFraccYColonias = esFraccYColonias;
 
                 establecerBloqueoLibro(false);
