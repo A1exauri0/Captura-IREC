@@ -415,6 +415,19 @@
                 } catch (err) {
                     if (err && err.name === 'AbortError') return false;
                 }
+            } else if (!window.isSecureContext && typeof Swal !== 'undefined') {
+                const res = await Swal.fire({
+                    icon: 'info',
+                    title: 'Conexión VPN Directo requiere HTTPS o localhost',
+                    html: `Tu navegador desactiva <code>showDirectoryPicker</code> en <code>${window.location.origin}</code> porque no es un contexto seguro (HTTP).<br><br>
+                           Para usar <strong>VPN Directo</strong> en local, abre el sitio con <strong>HTTPS</strong> (<code>https://${window.location.host}</code>) o en <code>http://localhost</code>.<br>
+                           <small class="text-muted">También puedes usar el selector clásico de carpeta (solo recomendado para carpetas pequeñas).</small>`,
+                    showCancelButton: true,
+                    confirmButtonText: 'Usar selector clásico',
+                    cancelButtonText: 'Entendido',
+                    confirmButtonColor: '#034d6d',
+                });
+                if (!res.isConfirmed) return false;
             }
 
             const inputFallback = document.getElementById('inputNavbarVpnFallback');

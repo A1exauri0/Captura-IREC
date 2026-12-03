@@ -47,6 +47,7 @@
                 "icon": "fa-solid fa-list-check",
                 "children": [
                     { "label": "Rotaciones de Páginas", "icon": "fa-solid fa-rotate", "route": "admin.rotaciones.index" },
+                    { "label": "Revisión Hojas Dobladas", "icon": "fa-solid fa-file-pen", "route": "admin.hojas_dobladas.index" },
                     { "label": "Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.inconsistencias.index" },
                     { "label": "Archivos por revisar", "icon": "fa-solid fa-code-compare", "route": "admin.colisiones.index" },
                     { "label": "Aprobación de Renombres", "icon": "fa-solid fa-check-double", "route": "admin.aprobacion.index" }
@@ -291,6 +292,12 @@ JSON;
                         'active_routes' => ['admin.rotaciones.*'],
                     ],
                     [
+                        'label'         => 'Revisión Hojas Dobladas',
+                        'icon'          => 'fa-solid fa-file-pen',
+                        'route'         => 'admin.hojas_dobladas.index',
+                        'active_routes' => ['admin.hojas_dobladas.*'],
+                    ],
+                    [
                         'label'         => 'Inconsistencias',
                         'icon'          => 'fa-solid fa-triangle-exclamation',
                         'route'         => 'admin.inconsistencias.index',
@@ -312,7 +319,7 @@ JSON;
                     if (($it['id'] ?? '') === 'submenu-supervision' && !empty($it['children'])) {
                         $it['children'] = array_values(array_filter(
                             $it['children'],
-                            fn ($ch) => in_array($ch['route'] ?? '', ['admin.inconsistencias.index', 'admin.rotaciones.index'], true)
+                            fn ($ch) => in_array($ch['route'] ?? '', ['admin.inconsistencias.index', 'admin.rotaciones.index', 'admin.hojas_dobladas.index'], true)
                         ));
                     }
                 }

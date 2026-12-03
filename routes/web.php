@@ -17,6 +17,7 @@ use App\Http\Controllers\DashboardAvanceController;
 use App\Http\Controllers\PcCapturaController;
 use App\Http\Controllers\PdfCacheController;
 use App\Http\Controllers\RotacionesCalidadController;
+use App\Http\Controllers\HojasDobladasController;
 use App\Http\Controllers\ReporteErrorController;
 use App\Http\Controllers\AsistenciaReporteController;
 use App\Http\Controllers\BiometricoWebController;
@@ -282,6 +283,19 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/{id}/ver-pdf', [RotacionesCalidadController::class, 'verPdf'])->name('ver_pdf');
             Route::post('/{id}/aplicar', [RotacionesCalidadController::class, 'aplicar'])->name('aplicar');
             Route::post('/{id}/descartar', [RotacionesCalidadController::class, 'descartar'])->name('descartar');
+        });
+
+        // Revisión de Hojas Dobladas (descarga individual/ZIP, caché servidor, staging en storage y reemplazo con hash)
+        Route::name('admin.hojas_dobladas.')->prefix('hojas-dobladas')->group(function () {
+            Route::get('/', [HojasDobladasController::class, 'index'])->name('index');
+            Route::post('/cachear-todos', [HojasDobladasController::class, 'cachearTodos'])->name('cachear_todos');
+            Route::get('/descargar-zip', [HojasDobladasController::class, 'descargarZip'])->name('descargar_zip');
+            Route::post('/aplicar-todos', [HojasDobladasController::class, 'aplicarTodos'])->name('aplicar_todos');
+            Route::get('/{id}/ver-pdf', [HojasDobladasController::class, 'verPdf'])->name('ver_pdf');
+            Route::get('/{id}/descargar', [HojasDobladasController::class, 'descargarPdf'])->name('descargar');
+            Route::post('/{id}/subir-pdf', [HojasDobladasController::class, 'subirPdf'])->name('subir_pdf');
+            Route::delete('/{id}/descartar-subido', [HojasDobladasController::class, 'descartarSubido'])->name('descartar_subido');
+            Route::post('/{id}/aplicar', [HojasDobladasController::class, 'aplicar'])->name('aplicar');
         });
 
         // Flujo Solo-BD + Stellum: Inconsistencias (R01-R09), Colisiones (revisar=1), Aprobación Masiva y Asignaciones
