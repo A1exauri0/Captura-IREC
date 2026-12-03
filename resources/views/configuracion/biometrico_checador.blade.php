@@ -166,7 +166,7 @@
                     <select id="selectFiltroTurnoHoy" class="form-control form-control-sm" style="width: auto; max-width: 160px; font-size: 12px;">
                         <option value="">Todos los turnos</option>
                         @foreach($turnos ?? [] as $t)
-                            <option value="{{ $t->id }}">{{ $t->nombre }}</option>
+                            <option value="{{ $t->id }}" {{ (isset($turnoDefaultId) && (int) $turnoDefaultId === (int) $t->id) ? 'selected' : '' }}>{{ $t->nombre }}</option>
                         @endforeach
                     </select>
                     <button type="button" id="btnRefrescarHoy" class="btn btn-xs btn-outline-secondary" title="Actualizar lista">

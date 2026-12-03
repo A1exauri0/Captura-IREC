@@ -26,6 +26,32 @@ class BiometricoWebController extends Controller
         $huellasActivas = Huella::where('activo', true)->count();
         $usuariosActivos = User::where('estatus', true)->count();
 
+        $turnos = Turno::where('estatus', true)
+            ->orderBy('id')
+            ->get(['id', 'nombre', 'hora_entrada', 'hora_salida']);
+
+        // Seleccionar dinámicamente el primer turno activo según la hora actual (prioridad por id ASC)
+        $ahoraMin = ($ahora->hour * 60) + $ahora->minute;
+        $turnoDefaultId = null;
+        foreach ($turnos as $t) {
+            if (empty($t->hora_entrada) || empty($t->hora_salida)) {
+                continue;
+            }
+            [$hIni, $mIni] = array_map('intval', explode(':', substr((string) $t->hora_entrada, 0, 5)));
+            [$hFin, $mFin] = array_map('intval', explode(':', substr((string) $t->hora_salida, 0, 5)));
+            $iniMin = ($hIni * 60) + $mIni;
+            $finMin = ($hFin * 60) + $mFin;
+
+            $activoAhora = ($iniMin < $finMin)
+                ? ($ahoraMin >= $iniMin && $ahoraMin <= $finMin)
+                : ($ahoraMin >= $iniMin || $ahoraMin <= $finMin);
+
+            if ($activoAhora) {
+                $turnoDefaultId = (int) $t->id;
+                break;
+            }
+        }
+
         return view('configuracion.biometrico_checador', [
             'horaServidorIso' => $ahora->toIso8601String(),
             'fechaHoy'        => $ahora->toDateString(),
@@ -33,7 +59,8 @@ class BiometricoWebController extends Controller
             'huellasActivas'  => $huellasActivas,
             'usuariosActivos' => $usuariosActivos,
             'matchThreshold'  => (int) config('services.biometrico.match_threshold', 60),
-            'turnos'          => Turno::where('estatus', true)->orderBy('id')->get(['id', 'nombre']),
+            'turnos'          => $turnos,
+            'turnoDefaultId'  => $turnoDefaultId,
         ]);
     }
 
