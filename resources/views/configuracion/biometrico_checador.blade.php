@@ -152,9 +152,9 @@
         </div>
     </div>
 
-    <!-- Columna derecha: Chequeos recientes de hoy -->
-    <div class="col-lg-5 mb-3">
-        <div class="card border-0 shadow-sm h-100" style="border-radius: 12px;">
+    <!-- Columna derecha: Chequeos recientes + Faltan por registrar entrada -->
+    <div class="col-lg-5 mb-3 d-flex flex-column" style="gap: 0.75rem;">
+        <div class="card border-0 shadow-sm" style="border-radius: 12px;">
             <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center py-2 px-3" style="gap: 0.5rem;">
                 <h6 class="mb-0 font-weight-bold text-dark">
                     <i class="fa-solid fa-clock-rotate-left text-primary mr-1"></i> Chequeos Recientes
@@ -174,7 +174,7 @@
                     </button>
                 </div>
             </div>
-            <div class="card-body p-0" style="max-height: 460px; overflow-y: auto;">
+            <div class="card-body p-0" style="max-height: 270px; overflow-y: auto;">
                 <table class="table table-sm table-hover mb-0" style="font-size: 0.82rem;">
                     <thead class="thead-light">
                         <tr>
@@ -190,6 +190,21 @@
                         </tr>
                     </tbody>
                 </table>
+            </div>
+        </div>
+
+        <!-- Lista de personas con turno que faltan por registrar entrada -->
+        <div class="card border-0 shadow-sm" style="border-radius: 12px;">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center py-2 px-3">
+                <h6 class="mb-0 font-weight-bold text-dark" style="font-size: 0.88rem;">
+                    <i class="fa-solid fa-user-clock text-warning mr-1"></i> Faltan por registrar entrada
+                </h6>
+                <span id="badgeTotalFaltantes" class="badge badge-warning font-weight-bold">0</span>
+            </div>
+            <div class="card-body p-0" style="max-height: 210px; overflow-y: auto;">
+                <ul id="listaFaltantesEntrada" class="list-group list-group-flush" style="font-size: 0.8rem;">
+                    <li class="list-group-item text-center text-muted py-3">Cargando...</li>
+                </ul>
             </div>
         </div>
     </div>
@@ -369,34 +384,61 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await resp.json();
             const tbody = document.getElementById('tbodyChequeosHoy');
             if (!data.ok || !Array.isArray(data.registros) || data.registros.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">Sin chequeos registrados hoy.</td></tr>';
-                return;
+                tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">Sin chequeos registrados para este filtro.</td></tr>';
+            } else {
+                tbody.innerHTML = data.registros.map(r => {
+                    const esRetardo = r.estatus === 'retardo' || Number(r.minutos_retardo || 0) > 0;
+                    const claseEntrada = esRetardo ? 'text-danger' : 'text-success';
+                    const tituloEntrada = esRetardo ? `Retardo (+${Number(r.minutos_retardo || 0)} min)` : 'A tiempo';
+                    const finalizo = !!r.hora_salida;
+                    const badgeEstatus = finalizo
+                        ? '<span class="badge badge-secondary">Finalizó</span>'
+                        : '<span class="badge badge-info">En turno</span>';
+                    const docsHtml = (finalizo && r.documentos_dia !== null && r.documentos_dia !== undefined)
+                        ? `<div class="text-muted font-weight-bold" style="font-size:11px;">${Number(r.documentos_dia).toLocaleString('es-MX')} docs</div>`
+                        : '';
+
+                    return `
+                        <tr>
+                            <td class="pl-3">
+                                <div class="font-weight-bold text-dark">${escapeHtml(r.user_name)}</div>
+                                <div class="text-muted" style="font-size:11px;">${escapeHtml(r.turno_nombre)}</div>
+                            </td>
+                            <td class="font-weight-bold ${claseEntrada}" title="${escapeHtml(tituloEntrada)}">${escapeHtml(r.hora_entrada || '—')}</td>
+                            <td class="font-weight-bold text-dark">${escapeHtml(r.hora_salida || '—')}</td>
+                            <td class="pr-3">${badgeEstatus}${docsHtml}</td>
+                        </tr>
+                    `;
+                }).join('');
             }
 
-            tbody.innerHTML = data.registros.map(r => {
-                const esRetardo = r.estatus === 'retardo' || Number(r.minutos_retardo || 0) > 0;
-                const claseEntrada = esRetardo ? 'text-danger' : 'text-success';
-                const tituloEntrada = esRetardo ? `Retardo (+${Number(r.minutos_retardo || 0)} min)` : 'A tiempo';
-                const finalizo = !!r.hora_salida;
-                const badgeEstatus = finalizo
-                    ? '<span class="badge badge-secondary">Finalizó</span>'
-                    : '<span class="badge badge-info">En turno</span>';
-                const docsHtml = (finalizo && r.documentos_dia !== null && r.documentos_dia !== undefined)
-                    ? `<div class="text-muted font-weight-bold" style="font-size:11px;">${Number(r.documentos_dia).toLocaleString('es-MX')} docs</div>`
-                    : '';
-
-                return `
-                    <tr>
-                        <td class="pl-3">
-                            <div class="font-weight-bold text-dark">${escapeHtml(r.user_name)}</div>
-                            <div class="text-muted" style="font-size:11px;">${escapeHtml(r.turno_nombre)}</div>
-                        </td>
-                        <td class="font-weight-bold ${claseEntrada}" title="${escapeHtml(tituloEntrada)}">${escapeHtml(r.hora_entrada || '—')}</td>
-                        <td class="font-weight-bold text-dark">${escapeHtml(r.hora_salida || '—')}</td>
-                        <td class="pr-3">${badgeEstatus}${docsHtml}</td>
-                    </tr>
-                `;
-            }).join('');
+            // Renderizar lista de personas con turno que faltan por registrar entrada
+            const ulFalt = document.getElementById('listaFaltantesEntrada');
+            const bdgFalt = document.getElementById('badgeTotalFaltantes');
+            const faltantes = (data.ok && Array.isArray(data.faltantes)) ? data.faltantes : [];
+            if (bdgFalt) {
+                bdgFalt.textContent = String(faltantes.length);
+                bdgFalt.className = faltantes.length > 0
+                    ? 'badge badge-warning font-weight-bold'
+                    : 'badge badge-success font-weight-bold';
+            }
+            if (ulFalt) {
+                if (faltantes.length === 0) {
+                    ulFalt.innerHTML = '<li class="list-group-item text-center text-success py-3 font-weight-bold"><i class="fa-solid fa-check-double mr-1"></i> Todos registraron su entrada.</li>';
+                } else {
+                    ulFalt.innerHTML = faltantes.map(f => `
+                        <li class="list-group-item py-1 px-3 d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="font-weight-bold text-dark">${escapeHtml(f.name)}</div>
+                                <div class="text-muted" style="font-size:11px;">${escapeHtml(f.turno_nombre)}</div>
+                            </div>
+                            ${f.tiene_huella
+                                ? '<span class="badge badge-light border text-muted" title="Con huella registrada"><i class="fa-solid fa-fingerprint text-primary"></i></span>'
+                                : '<span class="badge badge-light border text-danger" title="Sin huella registrada">Sin huella</span>'}
+                        </li>
+                    `).join('');
+                }
+            }
         } catch (_) {}
     }
 

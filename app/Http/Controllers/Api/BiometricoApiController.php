@@ -541,10 +541,49 @@ class BiometricoApiController extends Controller
             ->orderBy('id')
             ->get(['id', 'nombre', 'hora_entrada', 'hora_salida']);
 
+        // Personas con turno asignado que faltan por registrar su entrada en la fecha/turno consultado
+        $fechaFaltantes = ($fecha !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha))
+            ? $fecha
+            : now()->timezone($tz)->toDateString();
+
+        $idsConEntrada = Asistencia::whereDate('fecha_laboral', $fechaFaltantes)
+            ->pluck('user_id')
+            ->unique()
+            ->all();
+
+        $qFaltantes = User::with('turnoRelacion')
+            ->withCount(['huellasActivas as huellas_activas_count'])
+            ->where('estatus', true)
+            ->whereNotNull('turno_id')
+            ->whereHas('turnoRelacion', fn ($qt) => $qt->where('estatus', true));
+
+        if (!empty($turnoId)) {
+            $qFaltantes->where('turno_id', (int) $turnoId);
+        }
+        if (!empty($idsConEntrada)) {
+            $qFaltantes->whereNotIn('id', $idsConEntrada);
+        }
+
+        $faltantes = $qFaltantes
+            ->orderBy('name')
+            ->get()
+            ->map(function (User $u) {
+                return [
+                    'id'           => $u->id,
+                    'name'         => $u->name,
+                    'turno_id'     => $u->turno_id,
+                    'turno_nombre' => $u->turnoRelacion?->nombre ?? $u->turno ?? 'Sin turno',
+                    'tiene_huella' => ((int) $u->huellas_activas_count) > 0,
+                ];
+            })
+            ->values();
+
         return response()->json([
-            'ok'        => true,
-            'turnos'    => $turnosHoy,
-            'registros' => $registros,
+            'ok'              => true,
+            'turnos'          => $turnosHoy,
+            'registros'       => $registros,
+            'faltantes'       => $faltantes,
+            'total_faltantes' => $faltantes->count(),
         ]);
     }
 
