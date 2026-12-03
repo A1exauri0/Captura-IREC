@@ -162,4 +162,54 @@ class BiometricoWebTest extends TestCase
         $this->assertSame('salida', $sal['accion']);
         $this->assertNotNull($sal['asistencia']->hora_salida);
     }
+
+    public function test_entrada_se_ajusta_al_primer_registro_en_auditoria_sellos(): void
+    {
+        $turno = Turno::create([
+            'nombre'             => 'Matutino Ajuste',
+            'hora_entrada'       => '08:00:00',
+            'hora_salida'        => '16:00:00',
+            'tolerancia_minutos' => 10,
+            'estatus'            => true,
+        ]);
+
+        $empleado = User::create([
+            'name'     => 'Empleado Captura Temprano',
+            'user'     => 'emp_aud_' . uniqid(),
+            'email'    => 'emp_aud_' . uniqid() . '@example.com',
+            'password' => Hash::make('secret123'),
+            'turno_id' => $turno->id,
+            'estatus'  => true,
+        ]);
+
+        // El usuario comenzó a trabajar en auditoria_sellos a las 08:03:00 (dentro de tolerancia)
+        \App\Models\AuditoriaSellos::create([
+            'fecha_hora'       => '2026-12-03 08:03:00',
+            'turno'            => 'Matutino Ajuste',
+            'user_id'          => $empleado->id,
+            'categoria'        => 'Captura',
+            'accion'           => 'validado',
+            'archivo_original' => '01_01_01_00_00_00_2025_0001_00',
+            'archivo_nuevo'    => '01_01_01_00_00_00_2025_0001_00',
+            'paginas'          => 2,
+        ]);
+
+        $service = app(\App\Services\AsistenciaService::class);
+
+        // Checa en el biométrico a las 08:25:00 -> debe ajustarse a 08:03:00 (a_tiempo, 0 min retardo)
+        $ent = $service->registrarChequeo(
+            $empleado,
+            null,
+            [],
+            \Carbon\Carbon::parse('2026-12-03 08:25:00', 'America/Mexico_City')
+        );
+
+        $this->assertTrue($ent['ok']);
+        $this->assertSame('entrada', $ent['accion']);
+        $this->assertTrue($ent['entrada_ajustada']);
+        $this->assertSame('a_tiempo', $ent['estatus']);
+        $this->assertSame(0, $ent['minutos_retardo']);
+        $this->assertSame('2026-12-03 08:03:00', $ent['asistencia']->hora_entrada->format('Y-m-d H:i:s'));
+        $this->assertStringContainsString('08:03:00', (string) $ent['asistencia']->observaciones);
+    }
 }

@@ -45,6 +45,62 @@
     h5 {
         font-size: 1rem !important;
     }
+
+    .report-page-title {
+        font-size: clamp(1.02rem, 3.5vw, 1.45rem);
+        font-weight: 800;
+        line-height: 1.25;
+        margin-bottom: 1rem;
+    }
+
+    .chart-card-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .chart-box-usuarios {
+        min-width: 100%;
+        height: 350px;
+        position: relative;
+    }
+
+    .chart-box-individual {
+        position: relative;
+        width: 100%;
+        height: 340px;
+    }
+
+    #tablaAuditoria th,
+    #tablaAuditoria td {
+        white-space: nowrap;
+    }
+
+    @media (max-width: 767.98px) {
+        #filtros .card-body {
+            padding: 0.9rem;
+        }
+        .excel-actions-wrap .btn {
+            flex: 1 1 100% !important;
+            font-size: 0.84rem !important;
+        }
+        .chart-box-usuarios,
+        .chart-box-individual {
+            height: 270px;
+        }
+        .dataTables_wrapper .dataTables_length,
+        .dataTables_wrapper .dataTables_filter {
+            text-align: left !important;
+            margin-bottom: 0.5rem;
+        }
+        .dataTables_wrapper .dataTables_filter input {
+            width: 100% !important;
+            margin-left: 0 !important;
+            margin-top: 4px;
+        }
+    }
 </style>
 
 @section('contenido')
@@ -53,20 +109,20 @@
         <div class="col-lg-12">
             <div class="card shadow-lg" id="filtros">
                 <div class="card-body">
-                    <h1>REPORTE DE CAPTURAS DE SELLOS Y BOLETAS POR USUARIO</h1>
-                    <div class="row mb-12 align-items-end" style="margin-bottom: 1rem;">
-                        <div class="col-sm-6 col-md-3 col-lg-2 mb-2">
-                            <label for="fechaInicio" class="form-label">Desde:</label>
+                    <h1 class="report-page-title">REPORTE DE CAPTURAS DE SELLOS Y BOLETAS POR USUARIO</h1>
+                    <div class="row align-items-end mb-2">
+                        <div class="col-12 col-sm-6 col-md-4 mb-2">
+                            <label for="fechaInicio" class="form-label font-weight-bold" style="font-size: 0.85rem;">Desde:</label>
                             <input type="date" id="fechaInicio" name="fechaInicio" class="form-control">
                         </div>
 
-                        <div class="col-sm-6 col-md-3 col-lg-2 mb-2">
-                            <label for="fechaFin" class="form-label">Hasta:</label>
+                        <div class="col-12 col-sm-6 col-md-4 mb-2">
+                            <label for="fechaFin" class="form-label font-weight-bold" style="font-size: 0.85rem;">Hasta:</label>
                             <input type="date" id="fechaFin" name="fechaFin" class="form-control">
                         </div>
 
-                        <div class="col-sm-6 col-md-3 col-lg-2 mb-2">
-                            <label for="tipoSello" class="form-label">Tipo de Sello:</label>
+                        <div class="col-12 col-sm-12 col-md-4 mb-2">
+                            <label for="tipoSello" class="form-label font-weight-bold" style="font-size: 0.85rem;">Tipo de Sello:</label>
                             <select id="tipoSello" name="tipoSello" class="form-control">
                                 <option value="">Todos</option>
                                 <option value="Sellos">Sellos</option>
@@ -76,63 +132,51 @@
                             </select>
                         </div>
 
-                        <div class="col-sm-6 col-md-3 col-lg-1-5 col-xl mb-2">
-                            <label class="form-label"
-                                style="visibility: hidden; display: block; margin-bottom: 8px;">Detalle:</label>
-                            <button type="button" id="btnDescargarExcel" class="btn btn-success btn-block"
-                                style="background-color: #28a745; border-color: #28a745; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem;">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
-                                    class="bi bi-file-earmark-excel" viewBox="0 0 16 16">
-                                    <path
-                                        d="M5.884 6.68a.5.5 0 1 0-.768.64L7.349 10l-2.233 2.68a.5.5 0 0 0 .768.64L8 10.781l2.116 2.54a.5.5 0 0 0 .768-.641L8.651 10l2.233-2.68a.5.5 0 0 0-.768-.64L8 9.219l-2.116-2.54z" />
-                                    <path
-                                        d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM9.3 1.25c.085.13.11.307.11.95h2.07c-.642-.64-1.54-.83-2.18-.95zm.7 2.2V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V3.45H10z" />
-                                </svg>
-                                Excel Detalle
-                            </button>
-                        </div>
+                        <div class="col-12 mt-2 mb-1">
+                            <div class="d-flex flex-wrap excel-actions-wrap" style="gap: 8px;">
+                                <button type="button" id="btnDescargarExcel" class="btn btn-success"
+                                    style="background-color: #28a745; border-color: #28a745; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem; flex: 1 1 160px;">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
+                                        class="bi bi-file-earmark-excel" viewBox="0 0 16 16">
+                                        <path
+                                            d="M5.884 6.68a.5.5 0 1 0-.768.64L7.349 10l-2.233 2.68a.5.5 0 0 0 .768.64L8 10.781l2.116 2.54a.5.5 0 0 0 .768-.641L8.651 10l2.233-2.68a.5.5 0 0 0-.768-.64L8 9.219l-2.116-2.54z" />
+                                        <path
+                                            d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM9.3 1.25c.085.13.11.307.11.95h2.07c-.642-.64-1.54-.83-2.18-.95zm.7 2.2V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V3.45H10z" />
+                                    </svg>
+                                    Excel Detalle
+                                </button>
 
-                        <div class="col-sm-6 col-md-3 col-lg-1-5 col-xl mb-2">
-                            <label class="form-label"
-                                style="visibility: hidden; display: block; margin-bottom: 8px;">Resumen:</label>
-                            <button type="button" id="btnDescargarExcelResumen" class="btn btn-info btn-block"
-                                style="background-color: #117a8b; border-color: #117a8b; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem;">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
-                                    class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
-                                    <path
-                                        d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
-                                </svg>
-                                Excel Resumen
-                            </button>
-                        </div>
+                                <button type="button" id="btnDescargarExcelResumen" class="btn btn-info"
+                                    style="background-color: #117a8b; border-color: #117a8b; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem; flex: 1 1 160px;">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
+                                        class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
+                                        <path
+                                            d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
+                                    </svg>
+                                    Excel Resumen
+                                </button>
 
-                        <div class="col-sm-6 col-md-3 col-lg-1-5 col-xl mb-2">
-                            <label class="form-label"
-                                style="visibility: hidden; display: block; margin-bottom: 8px;">General:</label>
-                            <button type="button" id="btnDescargarExcelGeneral" class="btn btn-primary btn-block"
-                                style="background-color: #007bff; border-color: #007bff; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem;">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
-                                    class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
-                                    <path
-                                        d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
-                                </svg>
-                                Excel General
-                            </button>
-                        </div>
+                                <button type="button" id="btnDescargarExcelGeneral" class="btn btn-primary"
+                                    style="background-color: #007bff; border-color: #007bff; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem; flex: 1 1 160px;">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
+                                        class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
+                                        <path
+                                            d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
+                                    </svg>
+                                    Excel General
+                                </button>
 
-                        <div class="col-sm-6 col-md-3 col-lg-1-5 col-xl mb-2">
-                            <label class="form-label"
-                                style="visibility: hidden; display: block; margin-bottom: 8px;">Por Fecha:</label>
-                            <button type="button" id="btnDescargarExcelResumenFechas" class="btn btn-block"
-                                style="background-color: #1F497D; border-color: #1F497D; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem;"
-                                title="Resumen simplificado de capturas totales por persona y por fecha">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
-                                    class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
-                                    <path
-                                        d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
-                                </svg>
-                                Resumen por Fecha
-                            </button>
+                                <button type="button" id="btnDescargarExcelResumenFechas" class="btn"
+                                    style="background-color: #1F497D; border-color: #1F497D; color: white; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.85rem; flex: 1 1 160px;"
+                                    title="Resumen simplificado de capturas totales por persona y por fecha">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor"
+                                        class="bi bi-file-earmark-excel-fill" viewBox="0 0 16 16">
+                                        <path
+                                            d="M9.293 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.707A1 1 0 0 0 11.293 4L9.293 0zM9.5 3.5v-2l3 3h-2a1 1 0 0 1-1-1zM5.884 6.68 8 9.219l2.116-2.54a.5.5 0 1 1 .768.641L8.651 10l2.233 2.68a.5.5 0 0 1-.768.64L8 10.781l-2.116 2.54a.5.5 0 0 1-.768-.641L7.349 10 5.116 7.32a.5.5 0 1 1 .768-.64z" />
+                                    </svg>
+                                    Resumen por Fecha
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -229,7 +273,7 @@
                                 <div class="p-1 rounded border"
                                     style="background-color: #EDE9FE; border-color: #ddd6fe; font-size: 0.8rem;">
                                     <span class="d-block font-weight-bold text-dark"
-                                        id="lblRotaciones">Rotaciones: 0</span>
+                                        id="lblMoverLibros">Mover a Libros: 0</span>
                                 </div>
                             </div>
                             <div class="col-6 col-sm-4 col-lg mb-2">
@@ -280,43 +324,41 @@
             </div>
 
             <!-- Gráfica de Acciones Totales por Usuario (Barras con Scroll) -->
-            <div class="col-12 col-md-12 mb-3" style="height: 480px">
-                <div class="card h-100 shadow-lg">
-                    <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="col-12 mb-3">
+                <div class="card shadow-lg">
+                    <div class="card-header chart-card-header">
                         <h5 class="mb-0">Acciones Totales por Usuario</h5>
-                        <span id="totalUsuariosTotales" style="font-weight: bold; color: #36a2eb; font-size: 0.9rem;">Total:
-                            0</span>
+                        <span id="totalUsuariosTotales" style="font-weight: bold; color: #36a2eb; font-size: 0.9rem;">Total: 0</span>
                     </div>
-                    <div class="card-body" style="overflow-x: auto; overflow-y: hidden; min-height: 380px;">
-                        <div id="contenedorGraficaUsuarios" style="min-width: 100%; height: 350px; position: relative;">
-                            <canvas id="graficaUsuariosTotales" style="height: 350px !important;"></canvas>
+                    <div class="card-body p-2 p-sm-3" style="overflow-x: auto; overflow-y: hidden;">
+                        <div id="contenedorGraficaUsuarios" class="chart-box-usuarios">
+                            <canvas id="graficaUsuariosTotales"></canvas>
                         </div>
                     </div>
                 </div>
             </div>
 
             <!-- Gráfica de Usuarios (Productividad Individual) -->
-            <div class="col-12 col-md-12 mb-3" style="height: 500px">
-                <div class="card h-100 shadow-lg">
-                    <div class="card-header text-center">
+            <div class="col-12 mb-3">
+                <div class="card shadow-lg">
+                    <div class="card-header">
                         <div class="row mb-0 align-items-center">
-                            <div class="col-sm-6 col-md-4 text-left">
+                            <div class="col-12 col-md-4 text-center text-md-left mb-2 mb-md-0">
                                 <h5 class="mb-0">Productividad del Usuario</h5>
                             </div>
-                            <div class="col-sm-6 col-md-4">
-                                <select id="selectUsuario" class="form-control">
+                            <div class="col-12 col-md-4 mb-2 mb-md-0">
+                                <select id="selectUsuario" class="form-control form-control-sm">
                                     <option value="">Seleccione un usuario...</option>
                                 </select>
                             </div>
-                            <div class="col-sm-12 col-md-4 text-right">
+                            <div class="col-12 col-md-4 text-center text-md-right">
                                 <span id="lblTotalUsuario" style="font-weight: bold; color: darkslategrey;">Total: 0</span>
                             </div>
                         </div>
                     </div>
-                    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
-                        <!-- Contenedor centrado para la gráfica del usuario -->
-                        <div style="min-width: 200px; width: 90%; margin: 0 auto;">
-                            <canvas id="graficaUsuarioEspecifico" style="max-height: 350px !important;"></canvas>
+                    <div class="card-body p-2 p-sm-3">
+                        <div class="chart-box-individual">
+                            <canvas id="graficaUsuarioEspecifico"></canvas>
                         </div>
                     </div>
                 </div>
@@ -418,7 +460,8 @@
                 if (lower.includes('valid')) return '#10b981';
                 if (lower.includes('renombr')) return '#0284c7';
                 if (lower.includes('inconsistencia')) return '#eab308';
-                if (lower.includes('rotac') || lower.includes('rotar')) return '#8b5cf6';
+                if (lower.includes('mover_libro') || lower.includes('mover a libro') || lower.includes('libros')) return '#8b5cf6';
+                if (lower.includes('no_considerado') || lower.includes('no considerado')) return '#64748b';
                 if (lower.includes('elimin')) return '#e11d48';
                 if (lower.includes('recorte')) return '#f59e0b';
                 return '#64748b';
@@ -440,9 +483,9 @@
                 container.innerHTML = cards.map(card => {
                     const data = obtenerTurno(card.key);
                     return `
-                            <div class="col-12 col-sm-6 col-md-6 px-2 mb-3">
+                            <div class="col-6 col-md-3 px-1 px-sm-2 mb-2">
                                 <div class="card border-0 shadow-sm h-100" style="border-radius: 12px; background: linear-gradient(135deg, #ffffff, #f9fafb); border-left: 4px solid ${card.color} !important;">
-                                    <div class="card-body p-3 d-flex flex-column justify-content-center">
+                                    <div class="card-body p-2 p-sm-3 d-flex flex-column justify-content-center">
                                         <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.75rem; color: #6b7280; font-weight: 600; margin-bottom: 0.25rem;">${card.key} - ${card.metric}</p>
                                         <h3 class="text-2xl font-bold" style="font-size: 1.5rem; font-weight: 700; color: #1f2937; margin: 0;">${formatearNumero(data[card.field] || 0)}</h3>
                                     </div>
@@ -667,11 +710,19 @@
                                     <th style="background-color: #4F81BD; color: white;">Turno</th>
                                 `;
 
-                accionesResumen.forEach(acc => {
+                const accionesVisibles = (accionesResumen || []).filter(acc => {
+                    const lower = String(acc || '').toLowerCase();
+                    return !(lower.includes('rotac') || lower.includes('rotar'));
+                });
+
+                accionesVisibles.forEach(acc => {
                     const th = document.createElement('th');
                     th.style.backgroundColor = '#4F81BD';
                     th.style.color = 'white';
-                    th.textContent = acc;
+                    const lower = String(acc || '').toLowerCase();
+                    th.textContent = (lower.includes('mover_libro') || lower.includes('mover a libro'))
+                        ? 'Mover a Libros'
+                        : ((lower.includes('no_considerado') || lower.includes('no considerado')) ? 'No Considerado' : acc);
                     trHead.appendChild(th);
                 });
 
@@ -692,7 +743,7 @@
                 let renombrados = 0;
                 let eliminados = 0;
                 let inconsistencias = 0;
-                let rotaciones = 0;
+                let moverLibros = 0;
                 let noConsiderados = 0;
 
                 tablaResumen.forEach(row => {
@@ -722,7 +773,7 @@
                                         <td>${row.Turno || ''}</td>
                                     `;
 
-                    accionesResumen.forEach(acc => {
+                    accionesVisibles.forEach(acc => {
                         const cant = row.Acciones[acc] || 0;
                         rowHtml += `<td class="text-center font-weight-bold" style="font-size: 0.95rem;">${cant > 0 ? cant : ''}</td>`;
 
@@ -734,7 +785,7 @@
                         else if (lowerAcc.includes('renombr')) renombrados += cant;
                         else if (lowerAcc.includes('elimin')) eliminados += cant;
                         else if (lowerAcc.includes('inconsistencia')) inconsistencias += cant;
-                        else if (lowerAcc.includes('rotac') || lowerAcc.includes('rotar')) rotaciones += cant;
+                        else if (lowerAcc.includes('mover_libro') || lowerAcc.includes('mover a libro') || lowerAcc.includes('libros')) moverLibros += cant;
                     });
 
                     const totalSellos = row.TotalSellos !== undefined ? row.TotalSellos : (row.TotalArchivos || 0);
@@ -757,7 +808,8 @@
                 document.getElementById('lblRenombrados').textContent = `Renombrados: ${renombrados}`;
                 document.getElementById('lblEliminados').textContent = `Eliminados: ${eliminados}`;
                 document.getElementById('lblInconsistencias').textContent = `Inconsistencias: ${inconsistencias}`;
-                document.getElementById('lblRotaciones').textContent = `Rotaciones: ${rotaciones}`;
+                const lblMover = document.getElementById('lblMoverLibros');
+                if (lblMover) lblMover.textContent = `Mover a Libros: ${moverLibros}`;
                 const lblNoCons = document.getElementById('lblNoConsiderados');
                 if (lblNoCons) lblNoCons.textContent = `No Considerados: ${noConsiderados}`;
                 document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + duplicados + renombrados}`;

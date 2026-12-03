@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Models\Asistencia;
+use App\Models\AuditoriaSellos;
 use App\Models\Huella;
 use App\Models\Turno;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class AsistenciaService
 {
@@ -73,8 +75,26 @@ class AsistenciaService
 
             // 1) Primer chequeo de la jornada -> ENTRADA
             if (!$asistencia) {
+                $horaEntradaEfectiva = $ahora->copy();
+                $observacionAjuste = null;
+                $primerRegistro = $this->obtenerPrimerRegistroAuditoria(
+                    $usuario->id,
+                    $fechaLaboral,
+                    $ahora,
+                    $ahora->timezoneName
+                );
+
+                if ($primerRegistro && $primerRegistro->lt($ahora)) {
+                    $horaEntradaEfectiva = $primerRegistro;
+                    $observacionAjuste = sprintf(
+                        'Entrada ajustada al 1er registro en captura (%s); chequeo biométrico %s.',
+                        $horaEntradaEfectiva->format('H:i:s'),
+                        $ahora->format('H:i:s')
+                    );
+                }
+
                 $minutosRetardo = $turno
-                    ? $turno->calcularRetardoMinutos($ahora, $fechaLaboral)
+                    ? $turno->calcularRetardoMinutos($horaEntradaEfectiva, $fechaLaboral)
                     : 0;
                 $estatus = $minutosRetardo > 0 ? 'retardo' : 'a_tiempo';
 
@@ -86,32 +106,42 @@ class AsistenciaService
                     'hora_entrada_esperada' => $turno?->hora_entrada,
                     'hora_salida_esperada'  => $turno?->hora_salida,
                     'fecha_laboral'         => $fechaLaboral,
-                    'hora_entrada'          => $ahora,
+                    'hora_entrada'          => $horaEntradaEfectiva,
                     'minutos_retardo'       => $minutosRetardo,
                     'estatus'               => $estatus,
                     'score_entrada'         => $score,
                     'dispositivo_entrada'   => $dispositivo,
+                    'observaciones'         => $observacionAjuste,
                 ]);
 
+                $sufijoAjuste = $observacionAjuste
+                    ? " — ajustada por 1er registro en captura (chequeo {$ahora->format('H:i:s')})"
+                    : '';
+
                 $mensaje = $estatus === 'retardo'
-                    ? "Entrada registrada con retardo de {$minutosRetardo} min ({$ahora->format('H:i:s')})."
-                    : "Entrada registrada a tiempo ({$ahora->format('H:i:s')}).";
+                    ? "Entrada registrada con retardo de {$minutosRetardo} min ({$horaEntradaEfectiva->format('H:i:s')}{$sufijoAjuste})."
+                    : "Entrada registrada a tiempo ({$horaEntradaEfectiva->format('H:i:s')}{$sufijoAjuste}).";
 
                 return [
-                    'ok'            => true,
-                    'accion'        => 'entrada',
-                    'estatus'       => $estatus,
-                    'minutos_retardo' => $minutosRetardo,
-                    'mensaje'       => $mensaje,
-                    'hora_servidor' => $ahora->format('Y-m-d H:i:s'),
-                    'asistencia'    => $asistencia->fresh(['usuario', 'turno', 'huella']),
+                    'ok'               => true,
+                    'accion'           => 'entrada',
+                    'estatus'          => $estatus,
+                    'minutos_retardo'  => $minutosRetardo,
+                    'entrada_ajustada' => $observacionAjuste !== null,
+                    'mensaje'          => $mensaje,
+                    'hora_servidor'    => $ahora->format('Y-m-d H:i:s'),
+                    'asistencia'       => $asistencia->fresh(['usuario', 'turno', 'huella']),
                 ];
             }
 
             // 2) Ya tiene entrada y aún no tiene salida
             if ($asistencia->hora_salida === null) {
                 $horaEntrada = $asistencia->hora_entrada->copy()->timezone($ahora->getTimezone());
-                $segundosTranscurridos = $horaEntrada->diffInSeconds($ahora, false);
+                // Usar la marca más reciente entre hora_entrada y created_at para no romper el antirebote cuando la entrada se ajustó hacia atrás
+                $referenciaAntirebote = ($asistencia->created_at && $asistencia->created_at->copy()->timezone($ahora->getTimezone())->gt($horaEntrada))
+                    ? $asistencia->created_at->copy()->timezone($ahora->getTimezone())
+                    : $horaEntrada;
+                $segundosTranscurridos = $referenciaAntirebote->diffInSeconds($ahora, false);
 
                 if ($segundosTranscurridos < ($antiReboteMin * 60)) {
                     $minutosRestantes = max(1, (int) ceil((($antiReboteMin * 60) - max(0, $segundosTranscurridos)) / 60));
@@ -163,14 +193,43 @@ class AsistenciaService
                     }
                 }
 
-                $minutosTrabajados = max(0, (int) $horaEntrada->diffInMinutes($ahora));
-
-                $asistencia->update([
+                // Verificar también al checar salida si hubo un registro en auditoria_sellos anterior a la hora_entrada guardada
+                $datosSalida = [
                     'hora_salida'        => $ahora,
-                    'minutos_trabajados' => $minutosTrabajados,
                     'score_salida'       => $score,
                     'dispositivo_salida' => $dispositivo,
-                ]);
+                ];
+
+                $primerRegistroPrevio = $this->obtenerPrimerRegistroAuditoria(
+                    $usuario->id,
+                    $fechaLaboral,
+                    $horaEntrada,
+                    $ahora->timezoneName
+                );
+                if ($primerRegistroPrevio && $primerRegistroPrevio->lt($horaEntrada)) {
+                    $entradaOriginalFmt = $horaEntrada->format('H:i:s');
+                    $horaEntrada = $primerRegistroPrevio;
+                    $nuevoRetardo = $turno
+                        ? $turno->calcularRetardoMinutos($horaEntrada, $fechaLaboral)
+                        : 0;
+                    $nuevoEstatus = $nuevoRetardo > 0 ? 'retardo' : 'a_tiempo';
+                    $notaAjuste = sprintf(
+                        'Entrada ajustada al 1er registro en captura (%s); entrada previa %s.',
+                        $horaEntrada->format('H:i:s'),
+                        $entradaOriginalFmt
+                    );
+                    $obsActual = trim((string) ($asistencia->observaciones ?? ''));
+
+                    $datosSalida['hora_entrada'] = $horaEntrada;
+                    $datosSalida['minutos_retardo'] = $nuevoRetardo;
+                    $datosSalida['estatus'] = $nuevoEstatus;
+                    $datosSalida['observaciones'] = $obsActual !== '' ? ($obsActual . ' | ' . $notaAjuste) : $notaAjuste;
+                }
+
+                $minutosTrabajados = max(0, (int) $horaEntrada->diffInMinutes($ahora));
+                $datosSalida['minutos_trabajados'] = $minutosTrabajados;
+
+                $asistencia->update($datosSalida);
 
                 return [
                     'ok'            => true,
@@ -201,5 +260,42 @@ class AsistenciaService
                 'asistencia'    => $asistencia->load(['usuario', 'turno', 'huella']),
             ];
         });
+    }
+
+    /**
+     * Busca el primer registro en auditoria_sellos del usuario dentro de la jornada laboral
+     * que sea anterior al límite superior indicado (hora del chequeo o entrada previa).
+     */
+    private function obtenerPrimerRegistroAuditoria(
+        int $userId,
+        string $fechaLaboral,
+        Carbon $limiteSuperior,
+        string $tz
+    ): ?Carbon {
+        if (!Schema::hasTable('auditoria_sellos')) {
+            return null;
+        }
+
+        try {
+            $inicioJornada = Carbon::parse($fechaLaboral . ' 00:00:00', $tz)->format('Y-m-d H:i:s');
+            $finLimite = $limiteSuperior->copy()->timezone($tz)->format('Y-m-d H:i:s');
+
+            $primero = AuditoriaSellos::query()
+                ->where('user_id', $userId)
+                ->whereRaw('COALESCE(fecha_hora, created_at) >= ?', [$inicioJornada])
+                ->whereRaw('COALESCE(fecha_hora, created_at) < ?', [$finLimite])
+                ->orderByRaw('COALESCE(fecha_hora, created_at) ASC')
+                ->selectRaw('COALESCE(fecha_hora, created_at) as primera_hora')
+                ->value('primera_hora');
+
+            if (empty($primero)) {
+                return null;
+            }
+
+            $ts = Carbon::parse((string) $primero, $tz);
+            return $ts->lt($limiteSuperior) ? $ts : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

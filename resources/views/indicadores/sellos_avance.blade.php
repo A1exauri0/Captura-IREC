@@ -79,6 +79,55 @@
     h5 {
         font-size: 1rem !important;
     }
+
+    .kpi-page-title {
+        font-size: clamp(1.05rem, 3.6vw, 1.5rem);
+        font-weight: 800;
+        line-height: 1.25;
+        margin-bottom: 1rem;
+    }
+
+    .chart-card-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .chart-box-lg {
+        position: relative;
+        width: 100%;
+        height: 350px;
+    }
+
+    .chart-box-pie {
+        position: relative;
+        width: 100%;
+        height: 320px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+
+    @media (max-width: 767.98px) {
+        #filtros .card-body {
+            padding: 0.9rem;
+        }
+        .chart-box-lg {
+            height: 270px;
+        }
+        .chart-box-pie {
+            height: 260px;
+        }
+        .chart-card-header h5 {
+            font-size: 0.92rem !important;
+        }
+        .excel-actions-wrap .btn {
+            flex: 1 1 100% !important;
+            font-size: 0.85rem;
+        }
+    }
 </style>
 
 @section('contenido')
@@ -87,8 +136,8 @@
         <div class="col-lg-12">
             <div class="card shadow-lg" id="filtros">
                 <div class="card-body">
-                    <h1>GRÁFICAS DE DESEMPEÑO CAPTURAS SELLOS</h1>
-                    <div class="row mb-12 align-items-end" style="margin-bottom: 1rem;">
+                    <h1 class="kpi-page-title">GRÁFICAS DE DESEMPEÑO CAPTURAS SELLOS</h1>
+                    <div class="row align-items-end mb-2">
                         <div class="col-12 col-sm-6 col-md-3 mb-2">
                             <label for="fechaInicio" class="form-label font-weight-bold" style="font-size: 0.85rem;">Desde:</label>
                             <input type="date" id="fechaInicio" name="fechaInicio" class="form-control">
@@ -121,7 +170,7 @@
                         </div>
 
                         <div class="col-12 mt-2 mb-2">
-                            <div class="d-flex flex-wrap" style="gap: 8px;">
+                            <div class="d-flex flex-wrap excel-actions-wrap" style="gap: 8px;">
                                 <button type="button" id="btnDescargarExcel" class="btn btn-success"
                                     style="background-color: #28a745; border-color: #28a745; height: calc(1.5em + .75rem + 2px); font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1 1 140px;"
                                     title="Descargar Reporte Detallado (Excel)">
@@ -155,7 +204,6 @@
                                 </button>
                             </div>
                         </div>
-                    </div>
                     </div>
                 </div>
             </div>
@@ -192,54 +240,51 @@
 
     <div class="contenedor-kpis">
         <!-- Fila de KPI Cards -->
-        <div class="d-flex flex-wrap mb-4" id="kpiCardsContainer" style="width: 100%; margin: 0 -0.5rem;"></div>
+        <div class="mb-3" id="kpiCardsContainer" style="width: 100%;"></div>
 
         <div class="row">
 
             <!-- Gráfica de Productividad General al Día (Archivos) (Líneas) -->
-            <div class="col-12 col-md-12 mb-3" style="height: 500px">
-                <div class="card h-100">
-                    <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="col-12 mb-3">
+                <div class="card shadow-sm">
+                    <div class="card-header chart-card-header">
                         <h5 class="mb-0">Productividad General al Día (Archivos)</h5>
-                        <span id="totalDias" style="font-weight: bold; color: #4bc0c0; font-size: 0.9rem;">Total: 0</span>
+                        <span id="totalDias" style="font-weight: bold; color: #0284c7; font-size: 0.9rem;">Total: 0</span>
                     </div>
-                    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
-                        <!-- Contenedor centrado para la gráfica por días -->
-                        <div style="min-width: 200px; width: 90%; margin: 0 auto;">
-                            <canvas id="graficaDias" style="max-height: 350px !important;"></canvas>
+                    <div class="card-body p-2 p-sm-3">
+                        <div class="chart-box-lg">
+                            <canvas id="graficaDias"></canvas>
                         </div>
                     </div>
                 </div>
             </div>
 
             <!-- Gráfica de Productividad General al Día (Imágenes) (Puntos) -->
-            <div class="col-12 col-md-12 mb-3" style="height: 500px">
-                <div class="card h-100">
-                    <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="col-12 mb-3">
+                <div class="card shadow-sm">
+                    <div class="card-header chart-card-header">
                         <h5 class="mb-0">Productividad General al Día (Imágenes/Páginas)</h5>
-                        <span id="totalPaginasDias" style="font-weight: bold; color: #ff6384; font-size: 0.9rem;">Total:
-                            0</span>
+                        <span id="totalPaginasDias" style="font-weight: bold; color: #e11d48; font-size: 0.9rem;">Total: 0</span>
                     </div>
-                    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
-                        <!-- Contenedor centrado para la gráfica de puntos de imágenes -->
-                        <div style="min-width: 200px; width: 90%; margin: 0 auto;">
-                            <canvas id="graficaPaginasDias" style="max-height: 350px !important;"></canvas>
+                    <div class="card-body p-2 p-sm-3">
+                        <div class="chart-box-lg">
+                            <canvas id="graficaPaginasDias"></canvas>
                         </div>
                     </div>
                 </div>
             </div>
 
             <!-- Gráfica de Desempeño por Delegación (Barras Dobles) -->
-            <div class="col-12 col-md-12 mb-3">
-                <div class="card" style="height: 500px;">
-                    <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="col-12 mb-3">
+                <div class="card shadow-sm">
+                    <div class="card-header chart-card-header">
                         <h5 class="mb-0">Desempeño por Delegación (Archivos e Imágenes)</h5>
-                        <span id="totalDelegaciones" style="font-weight: bold; font-size: 0.9rem;"><span
+                        <span id="totalDelegaciones" style="font-weight: bold; font-size: 0.85rem;"><span
                                 style="color: #36a2eb;">Archivos: 0</span> | <span style="color: #ff6384;">Imágenes:
                                 0</span></span>
                     </div>
-                    <div class="card-body">
-                        <div style="position: relative; height: 400px; width: 100%;">
+                    <div class="card-body p-2 p-sm-3">
+                        <div class="chart-box-lg">
                             <canvas id="graficaDelegaciones"></canvas>
                         </div>
                     </div>
@@ -247,39 +292,35 @@
             </div>
 
             <!-- Gráfica de Acciones Globales (Pastel) -->
-            <div class="col-12 col-md-6 mb-3" style="height: 450px">
-                <div class="card h-100">
-                    <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="col-12 col-lg-6 mb-3">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header chart-card-header">
                         <h5 class="mb-0">Acciones Realizadas (General)</h5>
-                        <span id="totalAccionesGlobal" style="font-weight: bold; color: #6c757d; font-size: 0.9rem;">Total:
-                            0</span>
+                        <span id="totalAccionesGlobal" style="font-weight: bold; color: #6c757d; font-size: 0.9rem;">Total: 0</span>
                     </div>
-                    <div class="card-body" style="max-height: 380px; overflow: hidden;">
-                        <!-- Contenedor para centrar y limitar la altura del gráfico de pastel -->
-                        <div style="min-width: 200px; display: flex; justify-content: center; width: 100%;">
-                            <canvas id="graficaAccionesGlobal" style="max-height: 320px !important;"></canvas>
+                    <div class="card-body p-2 p-sm-3">
+                        <div class="chart-box-pie">
+                            <canvas id="graficaAccionesGlobal"></canvas>
                         </div>
                     </div>
                 </div>
             </div>
 
             <!-- Gráfica de Productividad por Turnos (Dona) -->
-            <div class="col-12 col-md-6 mb-3" style="height: 450px">
-                <div class="card h-100">
-                    <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="col-12 col-lg-6 mb-3">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header chart-card-header">
                         <h5 class="mb-0">Productividad por Turnos</h5>
                         <span id="totalTurnos" style="font-weight: bold; color: #6c757d; font-size: 0.9rem;">Total: 0</span>
                     </div>
-                    <div class="card-body" style="max-height: 380px; overflow: hidden;">
-                        <div style="min-width: 200px; display: flex; justify-content: center; width: 100%;">
-                            <canvas id="graficaTurnos" style="max-height: 320px !important;"></canvas>
+                    <div class="card-body p-2 p-sm-3">
+                        <div class="chart-box-pie">
+                            <canvas id="graficaTurnos"></canvas>
                         </div>
                     </div>
                 </div>
             </div>
         </div>
-    </div>
-    </div>
     </div>
 
     <script>
@@ -359,7 +400,7 @@
                 if (lower.includes('valid')) return '#10b981';
                 if (lower.includes('renombr')) return '#0284c7';
                 if (lower.includes('inconsistencia')) return '#eab308';
-                if (lower.includes('rotac') || lower.includes('rotar')) return '#8b5cf6';
+                if (lower.includes('mover_libro') || lower.includes('mover a libro') || lower.includes('libros')) return '#8b5cf6';
                 if (lower.includes('no_considerado') || lower.includes('no considerado')) return '#64748b';
                 if (lower.includes('elimin')) return '#e11d48';
                 if (lower.includes('recorte')) return '#f59e0b';
@@ -615,8 +656,17 @@
             }
 
             function renderAccionesGlobal(data) {
-                const etiquetas = data.map(x => x.accion);
-                const valores = data.map(x => x.total);
+                const filtrados = (data || []).filter(x => {
+                    const lower = String(x.accion || '').toLowerCase();
+                    return !(lower.includes('rotac') || lower.includes('rotar'));
+                });
+                const etiquetas = filtrados.map(x => {
+                    const lower = String(x.accion || '').toLowerCase();
+                    if (lower.includes('mover_libro') || lower.includes('mover a libro')) return 'Mover a Libros';
+                    if (lower.includes('no_considerado') || lower.includes('no considerado')) return 'No Considerado';
+                    return x.accion;
+                });
+                const valores = filtrados.map(x => x.total);
 
                 const total = valores.reduce((a, b) => a + b, 0);
                 document.getElementById('totalAccionesGlobal').textContent = 'Total: ' + formatearNumero(total);
@@ -741,7 +791,7 @@
                     'Validado': 0,
                     'Renombrar': 0,
                     'Inconsistencias': 0,
-                    'Rotación de Páginas': 0,
+                    'Mover a Libros': 0,
                     'Eliminados': 0,
                     'No Considerado': 0
                 };
@@ -750,7 +800,7 @@
                     'Validado': 0,
                     'Renombrar': 0,
                     'Inconsistencias': 0,
-                    'Rotación de Páginas': 0,
+                    'Mover a Libros': 0,
                     'Eliminados': 0,
                     'No Considerado': 0
                 };
@@ -766,8 +816,8 @@
                         nombre = 'Renombrar';
                     } else if (lower.includes('inconsistencia')) {
                         nombre = 'Inconsistencias';
-                    } else if (lower.includes('rotac') || lower.includes('rotar')) {
-                        nombre = 'Rotación de Páginas';
+                    } else if (lower.includes('mover_libro') || lower.includes('mover a libro') || lower.includes('libros')) {
+                        nombre = 'Mover a Libros';
                     } else if (lower.includes('elimin')) {
                         nombre = 'Eliminados';
                     }
@@ -790,11 +840,11 @@
                     const isValidado = accionName === 'Validado';
 
                     const cardHtml = `
-                        <div class="col-12 col-sm-6 col-md-4 col-lg px-1 mb-3">
+                        <div class="col-6 col-sm-6 col-md-4 col-lg px-1 mb-2">
                             <div class="card border-0 shadow-sm h-100" style="border-radius: 12px; background: linear-gradient(135deg, #ffffff, #f9fafb); border-left: 4px solid ${color} !important;">
-                                <div class="card-body p-3 d-flex flex-column justify-content-center">
-                                    <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.75rem; color: #6b7280; font-weight: 600; margin-bottom: 0.25rem;" title="${accionName} (PDFs)">${accionName} (PDFs)</p>
-                                    <h3 class="text-2xl font-bold" style="font-size: 1.4rem; font-weight: 700; color: #1f2937; margin: 0;">${formatearNumero(total)}</h3>
+                                <div class="card-body p-2 p-sm-3 d-flex flex-column justify-content-center">
+                                    <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.72rem; color: #6b7280; font-weight: 600; margin-bottom: 0.2rem;" title="${accionName} (PDFs)">${accionName} (PDFs)</p>
+                                    <h3 class="font-bold" style="font-size: clamp(1.1rem, 3.5vw, 1.4rem); font-weight: 700; color: #1f2937; margin: 0;">${formatearNumero(total)}</h3>
                                 </div>
                             </div>
                         </div>
@@ -844,11 +894,11 @@
                     const color = getColorByAction(accionName);
 
                     const cardHtml = `
-                        <div class="col-12 col-sm-6 col-md-4 col-lg px-1 mb-3">
+                        <div class="col-6 col-sm-6 col-md-4 col-lg px-1 mb-2">
                             <div class="card border-0 shadow-sm h-100" style="border-radius: 12px; background: linear-gradient(135deg, #ffffff, #f9fafb); border-left: 4px solid ${color} !important;">
-                                <div class="card-body p-3 d-flex flex-column justify-content-center">
-                                    <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.75rem; color: #6b7280; font-weight: 600; margin-bottom: 0.25rem;" title="${accionName} (Imágenes)">${accionName} (Imágenes)</p>
-                                    <h3 class="text-2xl font-bold" style="font-size: 1.4rem; font-weight: 700; color: #1f2937; margin: 0;">${formatearNumero(totalImg)}</h3>
+                                <div class="card-body p-2 p-sm-3 d-flex flex-column justify-content-center">
+                                    <p class="text-xs uppercase tracking-wider font-semibold mb-1 text-truncate" style="font-size: 0.72rem; color: #6b7280; font-weight: 600; margin-bottom: 0.2rem;" title="${accionName} (Imágenes)">${accionName} (Imágenes)</p>
+                                    <h3 class="font-bold" style="font-size: clamp(1.1rem, 3.5vw, 1.4rem); font-weight: 700; color: #1f2937; margin: 0;">${formatearNumero(totalImg)}</h3>
                                 </div>
                             </div>
                         </div>
