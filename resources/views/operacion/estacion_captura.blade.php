@@ -636,7 +636,7 @@
             }
         }
 
-        function solicitarPinMaestro(tipoPeticion = 'Inconsistencia', accionSolicitada = null) {
+        function solicitarPinMaestro(tipoPeticion = 'Inconsistencia', accionSolicitada = null, motivoInicial = '') {
             return new Promise((resolve) => {
                 pinResolve = resolve;
                 tipoPeticionActual = tipoPeticion || 'Inconsistencia';
@@ -655,7 +655,7 @@
                 document.getElementById('lblPinError').classList.add('hidden');
                 btnPinAceptar.classList.remove('hidden');
                 btnPinAceptar.disabled = false;
-                txtPinMaestro.value = '';
+                txtPinMaestro.value = motivoInicial || '';
                 txtPinMaestro.placeholder = tipoPeticionActual === 'Cambio de delegación'
                     ? 'Motivo del cambio de delegación (ej. Sello corresponde a otra delegación)...'
                     : (tipoPeticionActual === 'Posponer PDF'
@@ -2766,7 +2766,9 @@
             });
 
             document.getElementById('btnConfirmarIncCatalogo')?.addEventListener('click', async () => {
-                const codigo = document.getElementById('selectCodigoInconsistencia')?.value || 'P';
+                const selCodigoEl = document.getElementById('selectCodigoInconsistencia');
+                const codigo = selCodigoEl?.value || 'P';
+                const selTexto = selCodigoEl?.options?.[selCodigoEl.selectedIndex]?.text || codigo;
                 const autorizoEl = document.getElementById('selectAutorizoInconsistencia');
                 const autorizo = (autorizoEl?.value || '').trim();
                 const comentarioLibre = esInconsistenciaConComentario() && txtComentarioInc
@@ -2777,6 +2779,16 @@
                 if (comentarioLibre) partesComentario.push(comentarioLibre);
                 const comentarioFinal = partesComentario.join(' | ');
                 const pdfActual = (typeof ctx !== 'undefined' && ctx.listaPdfs && ctx.listaPdfs[ctx.indiceActual]) ? ctx.listaPdfs[ctx.indiceActual] : null;
+
+                // Solicitar autorización obligatoria al supervisor/administrador antes de enviar a inconsistencia
+                modalInc?.classList.add('hidden');
+                const detalleAccion = `Enviar a Inconsistencia (${selTexto})${pdfActual?.nombre ? ' — ' + pdfActual.nombre : ''}`;
+                const motivoInicial = comentarioFinal ? `${selTexto} | ${comentarioFinal}` : selTexto;
+                const autorizado = await solicitarPinMaestro('Inconsistencia', detalleAccion, motivoInicial);
+                if (!autorizado) {
+                    return;
+                }
+
                 try {
                     const resp = await fetch("{{ route('admin.captura.inconsistencia') }}", {
                         method: 'POST',
@@ -2801,7 +2813,6 @@
                     const data = await resp.json();
                     if (txtComentarioInc) txtComentarioInc.value = '';
                     if (autorizoEl) autorizoEl.value = '';
-                    modalInc?.classList.add('hidden');
                     if (data.ok && typeof CapturaProcesos !== 'undefined' && typeof ctx !== 'undefined') {
                         if (data.fuera_horario_despues_de_guardar) {
                             await ctx.solicitarConfirmacion(
@@ -3001,7 +3012,7 @@
             <div class="flex justify-end gap-2">
                 <button type="button" id="btnCancelarIncCatalogo" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 rounded font-semibold text-sm">Cancelar</button>
                 <button type="button" id="btnConfirmarIncCatalogo" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-black font-bold rounded text-sm">
-                    <i class="fa-solid fa-paper-plane mr-1"></i> Enviar Inconsistencia
+                    <i class="fa-solid fa-shield-halved mr-1"></i> Solicitar Autorización
                 </button>
             </div>
         </div>

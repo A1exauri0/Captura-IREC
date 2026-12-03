@@ -100,6 +100,102 @@ class FlujoStellumController extends Controller
         return back()->with('success', "Inconsistencia #{$id} actualizada a '{$data['inconsistencia_estado']}'.");
     }
 
+    /**
+     * Sirve el PDF asociado a una inconsistencia para el visor modal:
+     * 1) Caché SSD local (instantáneo), 2) Ruta física/VPN directa del servidor, 3) Descarga vía PdfCacheService (Stellum).
+     */
+    public function verPdfInconsistencia(string $tipo, int $id)
+    {
+        $tabla = $this->mapaTablas[$tipo] ?? null;
+        abort_unless($tabla !== null, 404, 'Tipo documental no válido.');
+
+        if (session()->isStarted()) {
+            session()->save();
+        }
+
+        $row = DB::table($tabla)->where('id', $id)->first();
+        abort_unless($row !== null, 404, 'Registro de inconsistencia no encontrado.');
+
+        $indiceId = (int) ($row->indice_pdf_id ?? 0);
+        $rutaOrigen = trim((string) ($row->ruta_origen ?? $row->ruta ?? ''));
+        $nombre = trim((string) ($row->archivo_original ?? ('inconsistencia_' . $id)));
+
+        // Si no tiene indice_pdf_id, intentar localizarlo en indice_archivos_pdfs local
+        if ($indiceId <= 0 && $nombre !== '' && \Illuminate\Support\Facades\Schema::hasTable('indice_archivos_pdfs')) {
+            $sinExt = preg_replace('/\.pdf$/i', '', $nombre);
+            $idxRow = DB::table('indice_archivos_pdfs')
+                ->whereIn('nombre', [$sinExt, $sinExt . '.pdf', $sinExt . '.PDF'])
+                ->first(['id', 'ruta']);
+            if ($idxRow) {
+                $indiceId = (int) $idxRow->id;
+                if ($rutaOrigen === '' && !empty($idxRow->ruta)) {
+                    $rutaOrigen = (string) $idxRow->ruta;
+                }
+            }
+        }
+
+        if (!str_ends_with(strtolower($nombre), '.pdf')) {
+            $nombre .= '.pdf';
+        }
+
+        $headers = [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . basename($nombre) . '"',
+            'Cache-Control'       => 'private, max-age=300',
+        ];
+
+        $cache = app(\App\Services\PdfCacheService::class);
+
+        // 1. Si ya está en el caché SSD local, servir de inmediato
+        if ($indiceId > 0) {
+            $rutaCache = $cache->rutaArchivo($indiceId);
+            if (is_file($rutaCache) && (int) @filesize($rutaCache) > 100) {
+                $headers['X-Pdf-Origen'] = 'cache-ssd';
+                if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
+                    $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
+                    return response('', 200, $headers);
+                }
+                return response()->file($rutaCache, $headers);
+            }
+        }
+
+        // 2. Intentar ruta física local / SMB directa en servidor (con verificación rápida 150ms)
+        if ($rutaOrigen !== '' && !str_starts_with($rutaOrigen, 'stellum:')) {
+            $accesible = true;
+            if (preg_match('/^\\\\\\\\([^\\\\]+)\\\\/', $rutaOrigen, $m)) {
+                $host = $m[1];
+                $accesible = \Illuminate\Support\Facades\Cache::remember('smb_host_reachable_' . md5($host), 60, function () use ($host) {
+                    $fp = @fsockopen($host, 445, $errno, $errstr, 0.15);
+                    if ($fp) {
+                        @fclose($fp);
+                        return true;
+                    }
+                    return false;
+                });
+            }
+            if ($accesible && @is_file($rutaOrigen) && @filesize($rutaOrigen) > 100) {
+                $headers['X-Pdf-Origen'] = 'vpn-servidor';
+                return response()->file($rutaOrigen, $headers);
+            }
+        }
+
+        // 3. Descargar desde Stellum al caché SSD y servir
+        if ($indiceId > 0) {
+            @set_time_limit(240);
+            $res = $cache->asegurarEnCache($indiceId, 180);
+            if (!empty($res['ok']) && !empty($res['path']) && is_file($res['path'])) {
+                $headers['X-Pdf-Origen'] = 'stellum-cache';
+                if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
+                    $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
+                    return response('', 200, $headers);
+                }
+                return response()->file($res['path'], $headers);
+            }
+        }
+
+        abort(404, 'No se pudo localizar el archivo PDF (no está en caché ni accesible por VPN/Stellum).');
+    }
+
     // =========================================================================
     // 2. VISTA DE RESOLUCIÓN DE COLISIONES (revisar = 1)
     // =========================================================================

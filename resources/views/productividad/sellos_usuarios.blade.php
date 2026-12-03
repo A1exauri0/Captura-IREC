@@ -63,17 +63,35 @@
 
     .chart-box-usuarios {
         min-width: 100%;
-        height: 350px;
+        height: 390px;
         position: relative;
     }
 
     .chart-box-individual {
         position: relative;
         width: 100%;
-        height: 340px;
+        height: 390px;
     }
 
-    #tablaAuditoria th,
+    .tabla-auditoria-scroll {
+        max-height: 460px;
+        overflow: auto;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid #dee2e6;
+        border-radius: 6px;
+    }
+
+    #tablaAuditoria {
+        margin-bottom: 0 !important;
+    }
+
+    #tablaAuditoria thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        white-space: nowrap;
+    }
+
     #tablaAuditoria td {
         white-space: nowrap;
     }
@@ -294,7 +312,7 @@
 
                         <!-- Filtros Locales de la Tabla -->
                         <div class="row mb-3 align-items-end">
-                            <div class="col-sm-6 col-md-3 mb-2">
+                            <div class="col-12 col-sm-6 col-md-3 mb-2">
                                 <label for="filtroTurno" class="form-label font-weight-bold"
                                     style="font-size: 0.8rem; margin-bottom: 4px;">Filtrar por Turno:</label>
                                 <select id="filtroTurno" class="form-control form-control-sm"
@@ -305,10 +323,20 @@
                                     <!-- <option value="Mixto">Mixto</option> -->
                                 </select>
                             </div>
+                            <div class="col-12 col-sm-6 col-md-5 mb-2">
+                                <label for="buscarTablaAuditoria" class="form-label font-weight-bold"
+                                    style="font-size: 0.8rem; margin-bottom: 4px;">Buscar en la tabla:</label>
+                                <input type="text" id="buscarTablaAuditoria" class="form-control form-control-sm"
+                                    style="font-size: 0.8rem; height: calc(1.5em + .5rem + 2px);"
+                                    placeholder="Buscar por usuario, fecha, PC o turno...">
+                            </div>
+                            <div class="col-12 col-md-4 mb-2 text-md-right">
+                                <span id="lblConteoFilasTabla" class="text-muted font-weight-bold" style="font-size: 0.78rem;"></span>
+                            </div>
                         </div>
 
-                        <!-- DataTable -->
-                        <div class="table-responsive">
+                        <!-- Tabla con Scroll vertical y horizontal -->
+                        <div class="table-responsive tabla-auditoria-scroll">
                             <table id="tablaAuditoria" class="table table-bordered table-sm"
                                 style="width:100%; font-size: 0.8rem;">
                                 <thead id="tablaAuditoriaHead" style="background-color: #4F81BD; color: white;">
@@ -377,6 +405,8 @@
             const lblTotalUsuario = document.getElementById('lblTotalUsuario');
             const btnDescargarExcel = document.getElementById('btnDescargarExcel');
             const filtroTurno = document.getElementById('filtroTurno');
+            const buscarTablaInput = document.getElementById('buscarTablaAuditoria');
+            const lblConteoFilasTabla = document.getElementById('lblConteoFilasTabla');
 
             let chartUsuarioEspecifico;
             let chartUsuariosTotales;
@@ -412,6 +442,9 @@
                 renderUsuarioEspecifico(selectUsuario.value);
             });
             filtroTurno.addEventListener('change', aplicarFiltrosLocales);
+            if (buscarTablaInput) {
+                buscarTablaInput.addEventListener('input', aplicarFiltrosLocales);
+            }
 
             // Descarga Excel Detalle
             btnDescargarExcel.addEventListener('click', function () {
@@ -574,16 +607,30 @@
 
                 if (!usuario || !globalDataAccionesUsuario[usuario]) {
                     lblTotalUsuario.textContent = 'Total: 0';
-                    chartUsuarioEspecifico = new Chart(document.getElementById('graficaUsuarioEspecifico'), { type: 'bar', data: { labels: [], datasets: [] } });
+                    chartUsuarioEspecifico = new Chart(document.getElementById('graficaUsuarioEspecifico'), {
+                        type: 'bar',
+                        data: { labels: [], datasets: [] },
+                        options: { responsive: true, maintainAspectRatio: false }
+                    });
                     return;
                 }
 
                 const datosUsuario = globalDataAccionesUsuario[usuario];
                 lblTotalUsuario.textContent = 'Total: ' + formatearNumero(datosUsuario.total);
 
-                const accionesArray = Object.keys(datosUsuario.acciones).map(key => {
-                    return { accion: key, valor: datosUsuario.acciones[key] };
-                }).sort((a, b) => b.valor - a.valor);
+                const accionesArray = Object.keys(datosUsuario.acciones)
+                    .filter(key => {
+                        const lower = String(key || '').toLowerCase();
+                        return !(lower.includes('rotac') || lower.includes('rotar'));
+                    })
+                    .map(key => {
+                        const lower = String(key || '').toLowerCase();
+                        const etiqueta = (lower.includes('mover_libro') || lower.includes('mover a libro'))
+                            ? 'Mover a Libros'
+                            : ((lower.includes('no_considerado') || lower.includes('no considerado')) ? 'No Considerado' : key);
+                        return { accion: etiqueta, valor: datosUsuario.acciones[key] };
+                    })
+                    .sort((a, b) => b.valor - a.valor);
 
                 const labels = accionesArray.map(x => x.accion);
                 const valores = accionesArray.map(x => x.valor);
@@ -598,10 +645,14 @@
                             data: valores,
                             backgroundColor: bgColors,
                             borderColor: bgColors.map(c => c.replace('rgb', 'rgba').replace(')', ', 1)')),
-                            borderWidth: 1
+                            borderWidth: 1,
+                            maxBarThickness: 72
                         }]
                     },
                     options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        layout: { padding: { top: 24, right: 12 } },
                         plugins: {
                             datalabels: {
                                 anchor: 'end',
@@ -684,12 +735,24 @@
             }
 
             function aplicarFiltrosLocales() {
-                const turnoSel = filtroTurno.value.toLowerCase();
+                const turnoSel = (filtroTurno.value || '').toLowerCase();
+                const textoBusq = (buscarTablaInput ? buscarTablaInput.value : '').trim().toLowerCase();
 
                 const datosFiltrados = globalTablaResumen.filter(row => {
                     const matchesTurno = !turnoSel || (row.Turno || '').toLowerCase().includes(turnoSel);
-                    return matchesTurno;
+                    if (!matchesTurno) return false;
+                    if (textoBusq !== '') {
+                        const haystack = [row.Fecha, row.PC, row.Usuario, row.Turno, row.Categoria]
+                            .join(' ')
+                            .toLowerCase();
+                        return haystack.includes(textoBusq);
+                    }
+                    return true;
                 });
+
+                if (lblConteoFilasTabla) {
+                    lblConteoFilasTabla.textContent = `Mostrando ${datosFiltrados.length} de ${globalTablaResumen.length} registro(s)`;
+                }
 
                 renderizarTablaResumen(datosFiltrados, globalAccionesResumen);
             }
@@ -814,14 +877,19 @@
                 if (lblNoCons) lblNoCons.textContent = `No Considerados: ${noConsiderados}`;
                 document.getElementById('lblTotalProcesados').textContent = `Total Proc: ${validados + duplicados + renombrados}`;
 
-                // Inicializar DataTable
-                dataTableInstance = $('#tablaAuditoria').DataTable({
-                    responsive: false,
-                    language: {
-                        url: "https://cdn.datatables.net/plug-ins/1.13.6/i18n/Spanish.json"
-                    },
-                    order: [[0, "desc"]]
-                });
+                // Inicializar DataTable sin paginación ni buscador duplicado (scroll vertical + buscador propio arriba)
+                if (window.jQuery && $.fn && $.fn.DataTable) {
+                    dataTableInstance = $('#tablaAuditoria').DataTable({
+                        responsive: false,
+                        paging: false,
+                        searching: false,
+                        info: false,
+                        language: {
+                            url: "https://cdn.datatables.net/plug-ins/1.13.6/i18n/Spanish.json"
+                        },
+                        order: [[0, "desc"]]
+                    });
+                }
             }
 
             cargarDashboard();

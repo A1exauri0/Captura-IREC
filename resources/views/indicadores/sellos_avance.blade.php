@@ -98,13 +98,13 @@
     .chart-box-lg {
         position: relative;
         width: 100%;
-        height: 350px;
+        height: 400px;
     }
 
     .chart-box-pie {
         position: relative;
         width: 100%;
-        height: 320px;
+        height: 360px;
         display: flex;
         justify-content: center;
         align-items: center;
@@ -526,6 +526,9 @@
                         }]
                     },
                     options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        layout: { padding: { top: 24, right: 12 } },
                         plugins: {
                             datalabels: {
                                 anchor: 'end',
@@ -571,6 +574,9 @@
                         }]
                     },
                     options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        layout: { padding: { top: 24, right: 12 } },
                         plugins: {
                             datalabels: {
                                 anchor: 'end',

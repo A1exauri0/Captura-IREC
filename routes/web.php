@@ -285,6 +285,7 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
         // Flujo Solo-BD + Stellum: Inconsistencias (R01-R09), Colisiones (revisar=1), Aprobación Masiva y Asignaciones
         Route::name('admin.inconsistencias.')->prefix('inconsistencias')->group(function () {
             Route::get('/', [FlujoStellumController::class, 'inconsistencias'])->name('index');
+            Route::get('/{tipo}/{id}/ver-pdf', [FlujoStellumController::class, 'verPdfInconsistencia'])->name('ver_pdf');
             Route::post('/{tipo}/{id}', [FlujoStellumController::class, 'actualizarInconsistencia'])->name('actualizar');
         });
 
