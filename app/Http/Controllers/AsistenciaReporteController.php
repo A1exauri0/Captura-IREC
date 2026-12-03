@@ -92,6 +92,7 @@ class AsistenciaReporteController extends Controller
             if ($fechaRaw !== '') {
                 $personas[$key]['dias'][$fechaRaw] = [
                     $this->extraerHora($reg['hora_entrada'] ?? null),
+                    $this->extraerHora($reg['hora_primer_registro'] ?? null),
                     $this->extraerHora($reg['hora_salida'] ?? null),
                 ];
             }
@@ -163,23 +164,26 @@ class AsistenciaReporteController extends Controller
         $ws->setCellValue('B1', 'TURNO');
         $ws->getStyle('A1:B2')->applyFromArray($styleHeaderMain);
 
-        // Columnas por día: cada día ocupa 2 columnas (RE y RS)
+        // Columnas por día: cada día ocupa 3 columnas (RE, 1er Reg. y RS)
         $colCursor = 3;
         foreach ($fechasOrdenadas as $isoDate) {
             $colRe = Coordinate::stringFromColumnIndex($colCursor);
-            $colRs = Coordinate::stringFromColumnIndex($colCursor + 1);
+            $colPr = Coordinate::stringFromColumnIndex($colCursor + 1);
+            $colRs = Coordinate::stringFromColumnIndex($colCursor + 2);
 
             $ws->mergeCells("{$colRe}1:{$colRs}1");
             $ws->setCellValue("{$colRe}1", $this->formatearFechaCabecera($isoDate));
             $ws->getStyle("{$colRe}1:{$colRs}1")->applyFromArray($styleHeaderMain);
 
             $ws->setCellValue("{$colRe}2", 'RE');
+            $ws->setCellValue("{$colPr}2", '1er Reg.');
             $ws->setCellValue("{$colRs}2", 'RS');
             $ws->getStyle("{$colRe}2:{$colRs}2")->applyFromArray($styleHeaderSub);
 
             $ws->getColumnDimension($colRe)->setWidth(11.5);
+            $ws->getColumnDimension($colPr)->setWidth(11.5);
             $ws->getColumnDimension($colRs)->setWidth(11.5);
-            $colCursor += 2;
+            $colCursor += 3;
         }
 
         $maxColLetra = Coordinate::stringFromColumnIndex(max(2, $colCursor - 1));
@@ -203,14 +207,16 @@ class AsistenciaReporteController extends Controller
 
             $colCursor = 3;
             foreach ($fechasOrdenadas as $isoDate) {
-                [$reVal, $rsVal] = $persona['dias'][$isoDate] ?? ['', ''];
+                [$reVal, $prVal, $rsVal] = $persona['dias'][$isoDate] ?? ['', '', ''];
                 $colRe = Coordinate::stringFromColumnIndex($colCursor);
-                $colRs = Coordinate::stringFromColumnIndex($colCursor + 1);
+                $colPr = Coordinate::stringFromColumnIndex($colCursor + 1);
+                $colRs = Coordinate::stringFromColumnIndex($colCursor + 2);
 
                 $ws->setCellValue("{$colRe}{$rowNum}", $reVal !== '' ? $reVal : null);
+                $ws->setCellValue("{$colPr}{$rowNum}", $prVal !== '' ? $prVal : null);
                 $ws->setCellValue("{$colRs}{$rowNum}", $rsVal !== '' ? $rsVal : null);
 
-                $colCursor += 2;
+                $colCursor += 3;
             }
 
             $ws->getStyle("A{$rowNum}:{$maxColLetra}{$rowNum}")->applyFromArray([
@@ -275,6 +281,7 @@ class AsistenciaReporteController extends Controller
             'Turno',
             'Entrada Esperada',
             'Hora Entrada',
+            'Hora 1er Registro',
             'Hora Salida',
             'Retardo (min)',
             'Tiempo Laborado',
@@ -299,6 +306,7 @@ class AsistenciaReporteController extends Controller
                     $r['turno_nombre'] ?? '',
                     $r['hora_entrada_esperada'] ?? '',
                     $r['hora_entrada'] ?? '',
+                    $r['hora_primer_registro'] ?? '',
                     !empty($r['hora_salida']) ? $r['hora_salida'] : 'Pendiente',
                     $r['minutos_retardo'] ?? 0,
                     $r['horas_trabajadas'] ?? '',
@@ -368,30 +376,35 @@ class AsistenciaReporteController extends Controller
             ->orderBy('id')
             ->get(['id', 'nombre', 'hora_entrada', 'hora_salida', 'tolerancia_minutos']);
 
-        // Consultar en bloque cuántos documentos hizo en el día cada usuario que ya firmó salida
+        // Consultar en bloque documentos del día y hora del 1er registro en auditoria_sellos por (user_id, dia)
         $docsPorUserFecha = [];
-        $finalizados = $items->filter(fn (Asistencia $a) => $a->hora_salida !== null);
-        if ($finalizados->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('auditoria_sellos')) {
-            $userIds = $finalizados->pluck('user_id')->unique()->values()->all();
+        $primerRegPorUserFecha = [];
+        if ($items->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('auditoria_sellos')) {
+            $userIds = $items->pluck('user_id')->unique()->values()->all();
             if (!empty($userIds)) {
-                $rowsDocs = \Illuminate\Support\Facades\DB::table('auditoria_sellos')
+                $rowsAud = \Illuminate\Support\Facades\DB::table('auditoria_sellos')
                     ->whereIn('user_id', $userIds)
                     ->whereRaw("COALESCE(accion, '') <> 'rotar_pagina'")
                     ->whereBetween('fecha_hora', [$fechaInicio . ' 00:00:00', $fechaFin . ' 23:59:59'])
-                    ->selectRaw('user_id, DATE(fecha_hora) as dia, COUNT(*) as docs')
+                    ->selectRaw('user_id, DATE(fecha_hora) as dia, COUNT(*) as docs, MIN(COALESCE(fecha_hora, created_at)) as primer_registro')
                     ->groupBy('user_id', \Illuminate\Support\Facades\DB::raw('DATE(fecha_hora)'))
                     ->get();
-                foreach ($rowsDocs as $rd) {
-                    $docsPorUserFecha[$rd->user_id . '|' . $rd->dia] = (int) $rd->docs;
+                foreach ($rowsAud as $ra) {
+                    $k = $ra->user_id . '|' . $ra->dia;
+                    $docsPorUserFecha[$k] = (int) $ra->docs;
+                    $primerRegPorUserFecha[$k] = $ra->primer_registro ? (string) $ra->primer_registro : null;
                 }
             }
         }
 
-        $registros = $items->map(function (Asistencia $a) use ($docsPorUserFecha) {
+        $registros = $items->map(function (Asistencia $a) use ($docsPorUserFecha, $primerRegPorUserFecha) {
             $fechaStr = $a->fecha_laboral?->format('Y-m-d');
             $finalizo = $a->hora_salida !== null;
             $docsDia = $finalizo && $fechaStr
                 ? ($docsPorUserFecha[$a->user_id . '|' . $fechaStr] ?? 0)
+                : null;
+            $primerReg = $fechaStr
+                ? ($primerRegPorUserFecha[$a->user_id . '|' . $fechaStr] ?? null)
                 : null;
 
             return [
@@ -404,6 +417,7 @@ class AsistenciaReporteController extends Controller
                 'turno_nombre'          => $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
                 'hora_entrada_esperada' => $a->hora_entrada_esperada ? substr((string) $a->hora_entrada_esperada, 0, 5) : '',
                 'hora_entrada'          => $a->hora_entrada?->format('Y-m-d H:i:s'),
+                'hora_primer_registro'  => $primerReg,
                 'hora_salida'           => $a->hora_salida?->format('Y-m-d H:i:s'),
                 'minutos_retardo'       => (int) $a->minutos_retardo,
                 'minutos_trabajados'    => $a->minutos_trabajados,

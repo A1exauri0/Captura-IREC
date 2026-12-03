@@ -135,6 +135,7 @@
                             <th>Usuario</th>
                             <th>Turno</th>
                             <th class="text-center">Entrada</th>
+                            <th class="text-center">1er Registro</th>
                             <th class="text-center">Salida</th>
                             <th class="text-center">Retardo</th>
                             <th class="text-center">Laborado</th>
@@ -146,6 +147,7 @@
                         @forelse($registros as $reg)
                             @php
                                 $entradaH = !empty($reg['hora_entrada']) ? substr($reg['hora_entrada'], -8) : '--:--';
+                                $primerRegH = !empty($reg['hora_primer_registro']) ? substr($reg['hora_primer_registro'], -8) : '--:--';
                                 $finalizo = !empty($reg['hora_salida']);
                                 $salidaH = $finalizo ? substr($reg['hora_salida'], -8) : '--:--';
                                 $retMin = (int) ($reg['minutos_retardo'] ?? 0);
@@ -159,6 +161,7 @@
                                 <td class="font-weight-bold text-dark">{{ $reg['user_name'] ?? '' }}</td>
                                 <td><span class="font-weight-bold" style="color:#034d6d;">{{ $reg['turno_nombre'] ?? '' }}</span></td>
                                 <td class="text-center font-mono {{ $claseEntrada }}" title="{{ $esRetardo ? 'Retardo (+' . $retMin . ' min)' : 'A tiempo' }}">{{ $entradaH }}</td>
+                                <td class="text-center font-mono {{ $primerRegH !== '--:--' ? 'text-primary font-weight-bold' : 'text-muted' }}" title="Hora del 1er registro en auditoria_sellos">{{ $primerRegH }}</td>
                                 <td class="text-center font-mono {{ $finalizo ? 'text-dark font-weight-bold' : 'text-muted' }}">{{ $salidaH }}</td>
                                 <td class="text-center font-mono {{ $retMin > 0 ? 'text-danger font-weight-bold' : 'text-muted' }}">
                                     {{ $retMin > 0 ? '+' . $retMin . 'm' : '0m' }}
@@ -178,7 +181,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="text-center text-muted py-4">
+                                <td colspan="10" class="text-center text-muted py-4">
                                     No hay registros de asistencia para los filtros seleccionados.
                                 </td>
                             </tr>
