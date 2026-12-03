@@ -19,6 +19,7 @@ use App\Http\Controllers\PdfCacheController;
 use App\Http\Controllers\RotacionesCalidadController;
 use App\Http\Controllers\ReporteErrorController;
 use App\Http\Controllers\AsistenciaReporteController;
+use App\Http\Controllers\BiometricoWebController;
 
 // =========================================================================
 // AUTENTICACIÓN
@@ -202,11 +203,26 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::post('/asignar', [TurnoController::class, 'asignarUsuarios'])->name('asignar');
         });
 
-        // Asistencias biométricas y reportes (Excel matriz RE/RS + CSV Detallado)
+        // Asistencias biométricas: Checador Web, Registro de Huellas y Reportes (Excel RE/RS + CSV)
         Route::name('admin.asistencias.')->prefix('asistencias')->group(function () {
             Route::get('/', [AsistenciaReporteController::class, 'index'])->name('index');
             Route::get('/exportar-excel', [AsistenciaReporteController::class, 'exportarExcel'])->name('exportar_excel');
             Route::get('/exportar-csv', [AsistenciaReporteController::class, 'exportarCsv'])->name('exportar_csv');
+
+            // Vistas web del sistema biométrico integrado (conecta directo con ZKBIOOnline local)
+            Route::get('/checador', [BiometricoWebController::class, 'checador'])->name('checador');
+            Route::get('/enrolamiento', [BiometricoWebController::class, 'enrolamiento'])->name('enrolamiento');
+
+            // Endpoints JSON autenticados por sesión web (reutilizan BiometricoApiController sin exponer token)
+            Route::prefix('biometrico')->name('biometrico.')->group(function () {
+                Route::get('/ping', [BiometricoWebController::class, 'ping'])->name('ping');
+                Route::get('/usuarios', [BiometricoWebController::class, 'usuarios'])->name('usuarios');
+                Route::get('/huellas', [BiometricoWebController::class, 'huellas'])->name('huellas');
+                Route::post('/huellas', [BiometricoWebController::class, 'storeHuella'])->name('huellas.store');
+                Route::delete('/huellas/{id}', [BiometricoWebController::class, 'destroyHuella'])->name('huellas.destroy');
+                Route::post('/checar', [BiometricoWebController::class, 'checar'])->name('checar');
+                Route::get('/hoy', [BiometricoWebController::class, 'hoy'])->name('hoy');
+            });
         });
 
         // Catálogos: Rutas PDF, CRUD Delegaciones y CRUD Municipios/Localidades

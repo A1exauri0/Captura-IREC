@@ -132,10 +132,14 @@
                 "active_routes": ["admin.turnos.*"]
             },
             {
-                "label": "Asistencias y Reportes",
+                "id": "submenu-asistencias",
+                "label": "Asistencias",
                 "icon": "fa-solid fa-fingerprint",
-                "route": "admin.asistencias.index",
-                "active_routes": ["admin.asistencias.*"]
+                "children": [
+                    { "label": "Checador Biométrico", "icon": "fa-solid fa-id-badge", "route": "admin.asistencias.checador" },
+                    { "label": "Registro de Huellas", "icon": "fa-solid fa-fingerprint", "route": "admin.asistencias.enrolamiento" },
+                    { "label": "Reportes de Asistencia", "icon": "fa-solid fa-file-excel", "route": "admin.asistencias.index" }
+                ]
             },
             {
                 "label": "Asignación de Captura",

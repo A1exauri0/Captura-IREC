@@ -1,0 +1,119 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Huella;
+use App\Models\Turno;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class BiometricoWebTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function crearAdmin(): User
+    {
+        Role::firstOrCreate(['name' => 'superadmin', 'guard_name' => 'web']);
+        $admin = User::create([
+            'name'     => 'Admin Biometrico',
+            'user'     => 'admin_bio_' . uniqid(),
+            'email'    => 'admin_bio_' . uniqid() . '@example.com',
+            'password' => Hash::make('secret123'),
+            'estatus'  => true,
+        ]);
+        $admin->assignRole('superadmin');
+
+        return $admin;
+    }
+
+    public function test_admin_puede_abrir_checador_y_enrolamiento_web(): void
+    {
+        $admin = $this->crearAdmin();
+
+        $this->actingAs($admin)->get(route('admin.asistencias.checador'))
+            ->assertOk()
+            ->assertSee('Checador Biométrico Web')
+            ->assertSee('zkbioonline.js');
+
+        $this->actingAs($admin)->get(route('admin.asistencias.enrolamiento'))
+            ->assertOk()
+            ->assertSee('Registro de Huellas Biométricas')
+            ->assertSee('zkbioonline.js');
+    }
+
+    public function test_flujo_web_enrolar_checar_y_eliminar_huella(): void
+    {
+        $admin = $this->crearAdmin();
+        $turno = Turno::create([
+            'nombre'             => 'Matutino Test',
+            'hora_entrada'       => '08:00:00',
+            'hora_salida'        => '16:00:00',
+            'tolerancia_minutos' => 10,
+            'estatus'            => true,
+        ]);
+
+        $empleado = User::create([
+            'name'     => 'Empleado Huella',
+            'user'     => 'emp_bio_' . uniqid(),
+            'email'    => 'emp_bio_' . uniqid() . '@example.com',
+            'password' => Hash::make('secret123'),
+            'turno_id' => $turno->id,
+            'estatus'  => true,
+        ]);
+
+        // 1. Ping & usuarios
+        $this->actingAs($admin)->getJson(route('admin.asistencias.biometrico.ping'))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->actingAs($admin)->getJson(route('admin.asistencias.biometrico.usuarios'))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        // 2. Registrar 3 muestras de huella vía sesión web (registrado_por automático)
+        $resStore = $this->actingAs($admin)->postJson(route('admin.asistencias.biometrico.huellas.store'), [
+            'user_id'            => $empleado->id,
+            'dedo'               => 'pulgar_derecho',
+            'muestra_1'          => base64_encode('tpl_sample_1_zkfp10_data'),
+            'muestra_2'          => base64_encode('tpl_sample_2_zkfp10_data'),
+            'muestra_3'          => base64_encode('tpl_sample_3_zkfp10_data'),
+            'formato'            => 'zkfp10',
+            'calidad'            => 88,
+            'dispositivo_modelo' => 'ZKTeco ZK9500 (ZKBioOnline v5.2)',
+        ]);
+
+        $resStore->assertStatus(201)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('total_creadas', 3);
+
+        $huellaId = (int) $resStore->json('huella.id');
+        $this->assertSame($admin->id, (int) Huella::find($huellaId)->registrado_por);
+
+        // 3. Checar asistencia vía sesión web
+        $resChecar = $this->actingAs($admin)->postJson(route('admin.asistencias.biometrico.checar'), [
+            'user_id'     => $empleado->id,
+            'huella_id'   => $huellaId,
+            'score'       => 95,
+            'dispositivo' => 'ZKTeco ZK9500 (ZKBioOnline v5.2)',
+        ]);
+
+        $resChecar->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('accion', 'entrada');
+
+        // 4. Listar chequeos de hoy
+        $this->actingAs($admin)->getJson(route('admin.asistencias.biometrico.hoy'))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonCount(1, 'registros');
+
+        // 5. Desactivar las 3 huellas del dedo
+        $this->actingAs($admin)->deleteJson(route('admin.asistencias.biometrico.huellas.destroy', ['id' => $huellaId]) . '?todo_el_dedo=1')
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('desactivadas', 3);
+    }
+}
