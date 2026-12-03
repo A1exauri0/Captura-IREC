@@ -146,23 +146,33 @@
                         @forelse($registros as $reg)
                             @php
                                 $entradaH = !empty($reg['hora_entrada']) ? substr($reg['hora_entrada'], -8) : '--:--';
-                                $salidaH = !empty($reg['hora_salida']) ? substr($reg['hora_salida'], -8) : 'En turno';
+                                $finalizo = !empty($reg['hora_salida']);
+                                $salidaH = $finalizo ? substr($reg['hora_salida'], -8) : '--:--';
                                 $retMin = (int) ($reg['minutos_retardo'] ?? 0);
                                 $est = $reg['estatus'] ?? '';
-                                $badgeClass = $est === 'a_tiempo' ? 'badge-success' : ($est === 'retardo' ? 'badge-warning' : 'badge-info');
+                                $esRetardo = $est === 'retardo' || $retMin > 0;
+                                $claseEntrada = $esRetardo ? 'text-danger font-weight-bold' : 'text-success font-weight-bold';
+                                $docsDia = $reg['documentos_dia'] ?? null;
                             @endphp
                             <tr>
                                 <td class="font-mono">{{ $reg['fecha_laboral'] ?? '' }}</td>
                                 <td class="font-weight-bold text-dark">{{ $reg['user_name'] ?? '' }}</td>
                                 <td><span class="font-weight-bold" style="color:#034d6d;">{{ $reg['turno_nombre'] ?? '' }}</span></td>
-                                <td class="text-center font-mono">{{ $entradaH }}</td>
-                                <td class="text-center font-mono {{ empty($reg['hora_salida']) ? 'text-primary font-weight-bold' : '' }}">{{ $salidaH }}</td>
-                                <td class="text-center font-mono {{ $retMin > 0 ? 'text-warning font-weight-bold' : 'text-muted' }}">
+                                <td class="text-center font-mono {{ $claseEntrada }}" title="{{ $esRetardo ? 'Retardo (+' . $retMin . ' min)' : 'A tiempo' }}">{{ $entradaH }}</td>
+                                <td class="text-center font-mono {{ $finalizo ? 'text-dark font-weight-bold' : 'text-muted' }}">{{ $salidaH }}</td>
+                                <td class="text-center font-mono {{ $retMin > 0 ? 'text-danger font-weight-bold' : 'text-muted' }}">
                                     {{ $retMin > 0 ? '+' . $retMin . 'm' : '0m' }}
                                 </td>
                                 <td class="text-center font-mono text-muted">{{ $reg['horas_trabajadas'] ?: '-' }}</td>
                                 <td class="text-center">
-                                    <span class="badge {{ $badgeClass }}">{{ $reg['estatus_etiqueta'] ?: $est }}</span>
+                                    @if($finalizo)
+                                        <span class="badge badge-secondary">Finalizó</span>
+                                        @if($docsDia !== null)
+                                            <div class="text-muted font-weight-bold" style="font-size: 0.72rem;">{{ number_format((int) $docsDia) }} docs</div>
+                                        @endif
+                                    @else
+                                        <span class="badge badge-info">En turno</span>
+                                    @endif
                                 </td>
                                 <td class="text-muted small">{{ trim(($reg['dedo'] ?? '') . ' · ' . ($reg['dispositivo_entrada'] ?? ''), ' ·') }}</td>
                             </tr>

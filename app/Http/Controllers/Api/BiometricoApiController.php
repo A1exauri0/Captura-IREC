@@ -402,13 +402,40 @@ class BiometricoApiController extends Controller
         /** @var Asistencia|null $asistencia */
         $asistencia = $resultado['asistencia'];
 
+        // Si acaba de firmar salida, consultar cuántos documentos hizo en el día/turno (sin agregar columnas en BD)
+        $documentosDia = null;
+        $paginasDia = null;
+        $mensajeFinal = $resultado['mensaje'];
+        if (($resultado['accion'] ?? '') === 'salida' && $asistencia && \Illuminate\Support\Facades\Schema::hasTable('auditoria_sellos')) {
+            $fechaLab = $asistencia->fecha_laboral?->format('Y-m-d') ?? now()->timezone(config('app.timezone', 'America/Mexico_City'))->toDateString();
+            $qDocs = DB::table('auditoria_sellos')
+                ->where('user_id', $usuario->id)
+                ->whereRaw("COALESCE(accion, '') <> 'rotar_pagina'");
+
+            if ($asistencia->hora_entrada && $asistencia->hora_salida) {
+                $qDocs->whereBetween('fecha_hora', [
+                    $asistencia->hora_entrada->copy()->startOfDay()->format('Y-m-d H:i:s'),
+                    $asistencia->hora_salida->copy()->endOfDay()->format('Y-m-d H:i:s'),
+                ]);
+            } else {
+                $qDocs->whereDate('fecha_hora', $fechaLab);
+            }
+
+            $resDocs = $qDocs->selectRaw('COUNT(*) as docs, COALESCE(SUM(paginas), 0) as pags')->first();
+            $documentosDia = (int) ($resDocs->docs ?? 0);
+            $paginasDia = (int) ($resDocs->pags ?? 0);
+            $mensajeFinal .= " · {$documentosDia} documento(s) trabajados hoy.";
+        }
+
         return response()->json([
             'ok'                 => true,
             'accion'             => $resultado['accion'],
             'estatus'            => $resultado['estatus'] ?? $asistencia?->estatus,
             'minutos_retardo'    => $resultado['minutos_retardo'] ?? 0,
             'minutos_trabajados' => $resultado['minutos_trabajados'] ?? $asistencia?->minutos_trabajados,
-            'mensaje'            => $resultado['mensaje'],
+            'documentos_dia'     => $documentosDia,
+            'paginas_dia'        => $paginasDia,
+            'mensaje'            => $mensajeFinal,
             'hora_servidor'      => $resultado['hora_servidor'],
             'usuario'            => [
                 'id'    => $usuario->id,
@@ -455,24 +482,56 @@ class BiometricoApiController extends Controller
             $query->where('turno_id', (int) $turnoId);
         }
 
-        $registros = $query
+        $itemsHoy = $query
             ->orderByDesc('updated_at')
             ->limit($limite)
-            ->get()
-            ->map(function (Asistencia $a) {
+            ->get();
+
+        // Para quienes ya firmaron salida, consultar en bloque cuántos documentos hicieron ese día (sin columnas nuevas)
+        $docsPorUserFecha = [];
+        $finalizados = $itemsHoy->filter(fn (Asistencia $a) => $a->hora_salida !== null);
+        if ($finalizados->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('auditoria_sellos')) {
+            $userIds = $finalizados->pluck('user_id')->unique()->values()->all();
+            $fechas = $finalizados->map(fn (Asistencia $a) => $a->fecha_laboral?->format('Y-m-d'))->filter()->unique()->values()->all();
+            if (!empty($userIds) && !empty($fechas)) {
+                $minFecha = min($fechas) . ' 00:00:00';
+                $maxFecha = max($fechas) . ' 23:59:59';
+                $rowsDocs = DB::table('auditoria_sellos')
+                    ->whereIn('user_id', $userIds)
+                    ->whereRaw("COALESCE(accion, '') <> 'rotar_pagina'")
+                    ->whereBetween('fecha_hora', [$minFecha, $maxFecha])
+                    ->selectRaw('user_id, DATE(fecha_hora) as dia, COUNT(*) as docs')
+                    ->groupBy('user_id', DB::raw('DATE(fecha_hora)'))
+                    ->get();
+                foreach ($rowsDocs as $rd) {
+                    $docsPorUserFecha[$rd->user_id . '|' . $rd->dia] = (int) $rd->docs;
+                }
+            }
+        }
+
+        $registros = $itemsHoy
+            ->map(function (Asistencia $a) use ($docsPorUserFecha) {
+                $fechaStr = $a->fecha_laboral?->format('Y-m-d');
+                $finalizo = $a->hora_salida !== null;
+                $docsDia = $finalizo && $fechaStr
+                    ? ($docsPorUserFecha[$a->user_id . '|' . $fechaStr] ?? 0)
+                    : null;
+
                 return [
                     'id'                 => $a->id,
                     'user_id'            => $a->user_id,
                     'user_name'          => $a->usuario?->name ?? 'Usuario #' . $a->user_id,
                     'turno_id'           => $a->turno_id,
                     'turno_nombre'       => $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
-                    'fecha_laboral'      => $a->fecha_laboral?->format('Y-m-d'),
+                    'fecha_laboral'      => $fechaStr,
                     'hora_entrada'       => $a->hora_entrada?->format('H:i:s'),
                     'hora_salida'        => $a->hora_salida?->format('H:i:s'),
                     'minutos_retardo'    => $a->minutos_retardo,
                     'minutos_trabajados' => $a->minutos_trabajados,
                     'estatus'            => $a->estatus,
                     'estatus_etiqueta'   => $a->estatus_etiqueta,
+                    'finalizo'           => $finalizo,
+                    'documentos_dia'     => $docsDia,
                     'dedo'               => $a->huella?->dedo_nombre,
                 ];
             })

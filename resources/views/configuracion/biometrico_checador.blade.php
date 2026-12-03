@@ -361,18 +361,26 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             tbody.innerHTML = data.registros.map(r => {
-                const badgeClass = r.estatus === 'retardo'
-                    ? 'badge-warning'
-                    : (r.estatus === 'a_tiempo' ? 'badge-success' : 'badge-secondary');
+                const esRetardo = r.estatus === 'retardo' || Number(r.minutos_retardo || 0) > 0;
+                const claseEntrada = esRetardo ? 'text-danger' : 'text-success';
+                const tituloEntrada = esRetardo ? `Retardo (+${Number(r.minutos_retardo || 0)} min)` : 'A tiempo';
+                const finalizo = !!r.hora_salida;
+                const badgeEstatus = finalizo
+                    ? '<span class="badge badge-secondary">Finalizó</span>'
+                    : '<span class="badge badge-info">En turno</span>';
+                const docsHtml = (finalizo && r.documentos_dia !== null && r.documentos_dia !== undefined)
+                    ? `<div class="text-muted font-weight-bold" style="font-size:11px;">${Number(r.documentos_dia).toLocaleString('es-MX')} docs</div>`
+                    : '';
+
                 return `
                     <tr>
                         <td class="pl-3">
                             <div class="font-weight-bold text-dark">${escapeHtml(r.user_name)}</div>
                             <div class="text-muted" style="font-size:11px;">${escapeHtml(r.turno_nombre)}</div>
                         </td>
-                        <td class="font-weight-bold text-success">${escapeHtml(r.hora_entrada || '—')}</td>
-                        <td class="font-weight-bold text-primary">${escapeHtml(r.hora_salida || '—')}</td>
-                        <td class="pr-3"><span class="badge ${badgeClass}">${escapeHtml(r.estatus_etiqueta || r.estatus || '—')}</span></td>
+                        <td class="font-weight-bold ${claseEntrada}" title="${escapeHtml(tituloEntrada)}">${escapeHtml(r.hora_entrada || '—')}</td>
+                        <td class="font-weight-bold text-dark">${escapeHtml(r.hora_salida || '—')}</td>
+                        <td class="pr-3">${badgeEstatus}${docsHtml}</td>
                     </tr>
                 `;
             }).join('');

@@ -368,10 +368,35 @@ class AsistenciaReporteController extends Controller
             ->orderBy('id')
             ->get(['id', 'nombre', 'hora_entrada', 'hora_salida', 'tolerancia_minutos']);
 
-        $registros = $items->map(function (Asistencia $a) {
+        // Consultar en bloque cuántos documentos hizo en el día cada usuario que ya firmó salida
+        $docsPorUserFecha = [];
+        $finalizados = $items->filter(fn (Asistencia $a) => $a->hora_salida !== null);
+        if ($finalizados->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasTable('auditoria_sellos')) {
+            $userIds = $finalizados->pluck('user_id')->unique()->values()->all();
+            if (!empty($userIds)) {
+                $rowsDocs = \Illuminate\Support\Facades\DB::table('auditoria_sellos')
+                    ->whereIn('user_id', $userIds)
+                    ->whereRaw("COALESCE(accion, '') <> 'rotar_pagina'")
+                    ->whereBetween('fecha_hora', [$fechaInicio . ' 00:00:00', $fechaFin . ' 23:59:59'])
+                    ->selectRaw('user_id, DATE(fecha_hora) as dia, COUNT(*) as docs')
+                    ->groupBy('user_id', \Illuminate\Support\Facades\DB::raw('DATE(fecha_hora)'))
+                    ->get();
+                foreach ($rowsDocs as $rd) {
+                    $docsPorUserFecha[$rd->user_id . '|' . $rd->dia] = (int) $rd->docs;
+                }
+            }
+        }
+
+        $registros = $items->map(function (Asistencia $a) use ($docsPorUserFecha) {
+            $fechaStr = $a->fecha_laboral?->format('Y-m-d');
+            $finalizo = $a->hora_salida !== null;
+            $docsDia = $finalizo && $fechaStr
+                ? ($docsPorUserFecha[$a->user_id . '|' . $fechaStr] ?? 0)
+                : null;
+
             return [
                 'id'                    => $a->id,
-                'fecha_laboral'         => $a->fecha_laboral?->format('Y-m-d'),
+                'fecha_laboral'         => $fechaStr,
                 'user_id'               => $a->user_id,
                 'user_name'             => $a->usuario?->name ?? ('Usuario #' . $a->user_id),
                 'user_login'            => $a->usuario?->user ?? '',
@@ -385,6 +410,8 @@ class AsistenciaReporteController extends Controller
                 'horas_trabajadas'      => $a->horas_trabajadas_texto,
                 'estatus'               => $a->estatus,
                 'estatus_etiqueta'      => $a->estatus_etiqueta,
+                'finalizo'              => $finalizo,
+                'documentos_dia'        => $docsDia,
                 'dedo'                  => $a->huella ? "{$a->huella->dedo_nombre} ({$a->huella->numero_muestra}/3)" : 'Manual',
                 'dispositivo_entrada'   => $a->dispositivo_entrada ?? '',
                 'dispositivo_salida'    => $a->dispositivo_salida ?? '',
