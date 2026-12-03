@@ -13,9 +13,6 @@ const CapturaMuestreoApp = (function () {
         'DOCUMENTOS_PRIVADOS',
         'ACTOS_Y_CONTRATOS',
         'ADQUISICIONES_DE_GOBIERNO',
-        'AUXILIAR_ACTOS_Y_CONTRATOS',
-        'AUXILIAR_CREDITO_AGRICOLA',
-        'AUXILIAR_DOCUMENTOS_PRIVADOS',
     ];
 
     const CATALOGO_FRACC = [
@@ -1289,6 +1286,12 @@ const CapturaMuestreoApp = (function () {
                     return {
                         esValido: false,
                         mensajeError: "Error: El campo Tomo no puede iniciar con 'F' (Fraccionamiento va en el bloque 6)."
+                    };
+                }
+                if (partes[3].toUpperCase().includes('AUXILIAR')) {
+                    return {
+                        esValido: false,
+                        mensajeError: "Error: El campo Tomo no debe llevar 'AUXILIAR'; captura '00' en su lugar."
                     };
                 }
                 const resTomo = validarPalabraReservada(partes[3], CATALOGO_TOMOS, 'Tomo (bloque 4)');

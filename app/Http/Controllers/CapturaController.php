@@ -2084,9 +2084,9 @@ class CapturaController extends Controller
                         $notasEq[] = "Validado por diferencia de ceros (0) en el campo Libro ({$segO} -> {$segN}).";
                         continue;
                     }
-                    // Bloque 4 (Tomo): AUXILIAR -> 00
-                    if ($idxSeg === 3 && strcasecmp($segO, 'AUXILIAR') === 0 && $segN === '00') {
-                        $notasEq[] = "Validado por equivalencia en Tomo (AUXILIAR -> 00).";
+                    // Bloque 4 (Tomo): AUXILIAR / AUXILIAR_* -> 00
+                    if ($idxSeg === 3 && (strcasecmp($segO, 'AUXILIAR') === 0 || str_starts_with(strtoupper($segO), 'AUXILIAR_')) && $segN === '00') {
+                        $notasEq[] = "Validado por equivalencia en Tomo ({$segO} -> 00).";
                         continue;
                     }
                     // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS -> catálogo fraccionamientos_y_colonias según Libro
