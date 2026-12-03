@@ -437,12 +437,19 @@ class BiometricoApiController extends Controller
      */
     public function hoy(Request $request): JsonResponse
     {
-        $limite = min(100, max(5, (int) $request->query('limit', 25)));
-        $desde = now()->timezone(config('app.timezone', 'America/Mexico_City'))->subDay()->toDateString();
+        $limite = min(200, max(5, (int) $request->query('limit', 50)));
+        $tz = config('app.timezone', 'America/Mexico_City');
+        $fecha = trim((string) $request->query('fecha', ''));
         $turnoId = $request->query('turno_id');
 
-        $query = Asistencia::with(['usuario', 'turno', 'huella'])
-            ->whereDate('fecha_laboral', '>=', $desde);
+        $query = Asistencia::with(['usuario', 'turno', 'huella']);
+
+        if ($fecha !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha)) {
+            $query->whereDate('fecha_laboral', $fecha);
+        } else {
+            $desde = now()->timezone($tz)->subDay()->toDateString();
+            $query->whereDate('fecha_laboral', '>=', $desde);
+        }
 
         if (!empty($turnoId)) {
             $query->where('turno_id', (int) $turnoId);

@@ -159,8 +159,11 @@
                 <h6 class="mb-0 font-weight-bold text-dark">
                     <i class="fa-solid fa-clock-rotate-left text-primary mr-1"></i> Chequeos Recientes
                 </h6>
-                <div class="d-flex align-items-center" style="gap: 0.4rem;">
-                    <select id="selectFiltroTurnoHoy" class="form-control form-control-sm" style="width: auto; max-width: 170px; font-size: 12px;">
+                <div class="d-flex flex-wrap align-items-center" style="gap: 0.4rem;">
+                    <input type="date" id="inputFiltroFechaHoy" class="form-control form-control-sm"
+                           value="{{ $fechaHoy ?? now()->toDateString() }}"
+                           style="width: auto; font-size: 12px;" title="Filtrar por día">
+                    <select id="selectFiltroTurnoHoy" class="form-control form-control-sm" style="width: auto; max-width: 160px; font-size: 12px;">
                         <option value="">Todos los turnos</option>
                         @foreach($turnos ?? [] as $t)
                             <option value="{{ $t->id }}">{{ $t->nombre }}</option>
@@ -339,9 +342,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function cargarChequeosHoy() {
         try {
+            const fecha = document.getElementById('inputFiltroFechaHoy')?.value || '';
             const turnoId = document.getElementById('selectFiltroTurnoHoy')?.value || '';
             const url = new URL(ROUTES.hoy, window.location.origin);
-            url.searchParams.set('limit', '50');
+            url.searchParams.set('limit', '100');
+            if (fecha) {
+                url.searchParams.set('fecha', fecha);
+            }
             if (turnoId) {
                 url.searchParams.set('turno_id', turnoId);
             }
@@ -536,6 +543,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnReconectarLector').addEventListener('click', () => conectarLector());
     document.getElementById('btnSyncHuellas').addEventListener('click', () => sincronizarHuellas(true));
     document.getElementById('btnRefrescarHoy').addEventListener('click', () => cargarChequeosHoy());
+    document.getElementById('inputFiltroFechaHoy')?.addEventListener('change', () => cargarChequeosHoy());
     document.getElementById('selectFiltroTurnoHoy')?.addEventListener('change', () => cargarChequeosHoy());
     if (selectUrl) {
         selectUrl.addEventListener('change', () => {

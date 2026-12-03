@@ -28,6 +28,7 @@ class BiometricoWebController extends Controller
 
         return view('configuracion.biometrico_checador', [
             'horaServidorIso' => $ahora->toIso8601String(),
+            'fechaHoy'        => $ahora->toDateString(),
             'timezone'        => $ahora->timezoneName,
             'huellasActivas'  => $huellasActivas,
             'usuariosActivos' => $usuariosActivos,
