@@ -1790,9 +1790,30 @@ class CapturaController extends Controller
                     'Access-Control-Expose-Headers' => 'X-Pdf-Origen',
                 ];
 
-                // 0. Si este servidor tiene acceso directo por VPN/red (UNC Windows o montaje Linux VPN_PDF_ROOT) a ruta_origen, servirlo directo
-                // (salvo que el usuario haya elegido explícitamente volver a Stellum con ?forzar_stellum=1)
                 $forzarStellum = $request->boolean('forzar_stellum');
+                $soloVerificarVpn = $request->boolean('verificar_vpn');
+                $cache = app(PdfCacheService::class);
+
+                // 0. Vía ultrarrápida (0 ms): si el PDF o un hermano del mismo hash ya está en caché SSD, servirlo directo sin tocar SMB ni BD
+                if (!$soloVerificarVpn) {
+                    $pathCacheRapido = null;
+                    if ($cache->existeEnCache($indiceId)) {
+                        $pathCacheRapido = $cache->rutaArchivo($indiceId);
+                    } else {
+                        $pathCacheRapido = $cache->vincularDesdeHash($indiceId);
+                    }
+                    if ($pathCacheRapido && is_file($pathCacheRapido)) {
+                        $headers['X-Pdf-Origen'] = 'stellum-cache-ssd';
+                        if (config('services.stellum_bridge.pdf_cache_xaccel', false)) {
+                            $headers['X-Accel-Redirect'] = '/_internal_pdf_cache/' . $indiceId . '.pdf';
+                            return response('', 200, $headers);
+                        }
+                        return response()->file($pathCacheRapido, $headers);
+                    }
+                }
+
+                // 1. Si este servidor tiene acceso directo por VPN/red (UNC Windows o montaje Linux VPN_PDF_ROOT) a ruta_origen, servirlo directo
+                // (salvo que el usuario haya elegido explícitamente volver a Stellum con ?forzar_stellum=1)
                 $rutaOrigenLocal = !$forzarStellum
                     ? ArchivoSesion::where('indice_pdf_id', $indiceId)
                         ->whereNotNull('ruta_origen')
@@ -1817,7 +1838,7 @@ class CapturaController extends Controller
                 }
 
                 // Modo de verificación silenciosa desde frontend para saber si el servidor ya tiene acceso directo VPN
-                if ($request->boolean('verificar_vpn')) {
+                if ($soloVerificarVpn) {
                     return response()->json([
                         'ok'          => true,
                         'vpn_directo' => $rutaDirectaEncontrada !== null,
@@ -1832,7 +1853,6 @@ class CapturaController extends Controller
                 $timeout = max(30, (int) config('services.stellum_bridge.pdf_download_timeout', 240));
                 @set_time_limit($timeout + 30);
 
-                $cache = app(PdfCacheService::class);
                 $res = $cache->asegurarEnCache($indiceId, $timeout);
 
                 if (!$res['ok'] || empty($res['path'])) {
