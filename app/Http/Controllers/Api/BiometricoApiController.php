@@ -367,10 +367,11 @@ class BiometricoApiController extends Controller
     public function checar(Request $request, AsistenciaService $asistenciaService): JsonResponse
     {
         $data = $request->validate([
-            'user_id'     => 'required|integer|exists:users,id',
-            'huella_id'   => 'nullable|integer|exists:huellas,id',
-            'score'       => 'nullable|integer|min:0|max:1000',
-            'dispositivo' => 'nullable|string|max:100',
+            'user_id'                   => 'required|integer|exists:users,id',
+            'huella_id'                 => 'nullable|integer|exists:huellas,id',
+            'score'                     => 'nullable|integer|min:0|max:1000',
+            'dispositivo'               => 'nullable|string|max:100',
+            'confirmar_salida_temprana' => 'nullable|boolean',
         ]);
 
         $usuario = User::with('turnoRelacion')->findOrFail($data['user_id']);
@@ -391,8 +392,9 @@ class BiometricoApiController extends Controller
         }
 
         $resultado = $asistenciaService->registrarChequeo($usuario, $huella, [
-            'score'       => $data['score'] ?? null,
-            'dispositivo' => $data['dispositivo'] ?? null,
+            'score'                     => $data['score'] ?? null,
+            'dispositivo'               => $data['dispositivo'] ?? null,
+            'confirmar_salida_temprana' => !empty($data['confirmar_salida_temprana']),
         ]);
 
         if (!$resultado['ok']) {
@@ -428,9 +430,12 @@ class BiometricoApiController extends Controller
         }
 
         return response()->json([
-            'ok'                 => true,
-            'accion'             => $resultado['accion'],
-            'estatus'            => $resultado['estatus'] ?? $asistencia?->estatus,
+            'ok'                       => true,
+            'accion'                   => $resultado['accion'],
+            'requiere_confirmacion'    => (bool) ($resultado['requiere_confirmacion'] ?? false),
+            'hora_salida_esperada'     => $resultado['hora_salida_esperada'] ?? null,
+            'minutos_faltantes_salida' => $resultado['minutos_faltantes_salida'] ?? null,
+            'estatus'                  => $resultado['estatus'] ?? $asistencia?->estatus,
             'minutos_retardo'    => $resultado['minutos_retardo'] ?? 0,
             'minutos_trabajados' => $resultado['minutos_trabajados'] ?? $asistencia?->minutos_trabajados,
             'documentos_dia'     => $documentosDia,

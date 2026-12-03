@@ -116,4 +116,50 @@ class BiometricoWebTest extends TestCase
             ->assertJsonPath('ok', true)
             ->assertJsonPath('desactivadas', 3);
     }
+
+    public function test_salida_antes_de_hora_pide_confirmacion_y_registra_al_confirmar(): void
+    {
+        $admin = $this->crearAdmin();
+        $turno = Turno::create([
+            'nombre'             => 'Vespertino Test',
+            'hora_entrada'       => '14:00:00',
+            'hora_salida'        => '22:00:00',
+            'tolerancia_minutos' => 10,
+            'estatus'            => true,
+        ]);
+
+        $empleado = User::create([
+            'name'     => 'Empleado Salida Temprana',
+            'user'     => 'emp_early_' . uniqid(),
+            'email'    => 'emp_early_' . uniqid() . '@example.com',
+            'password' => Hash::make('secret123'),
+            'turno_id' => $turno->id,
+            'estatus'  => true,
+        ]);
+
+        $service = app(\App\Services\AsistenciaService::class);
+
+        // 1. Entrada a las 14:02
+        $ent = $service->registrarChequeo($empleado, null, [], \Carbon\Carbon::parse('2026-12-02 14:02:00', 'America/Mexico_City'));
+        $this->assertTrue($ent['ok']);
+        $this->assertSame('entrada', $ent['accion']);
+
+        // 2. Intento de salida a las 21:59 (1 min antes de las 22:00) SIN confirmación -> pide confirmación y NO cierra salida
+        $pre = $service->registrarChequeo($empleado, null, [], \Carbon\Carbon::parse('2026-12-02 21:59:00', 'America/Mexico_City'));
+        $this->assertTrue($pre['ok']);
+        $this->assertSame('confirmar_salida_temprana', $pre['accion']);
+        $this->assertTrue($pre['requiere_confirmacion']);
+        $this->assertNull($pre['asistencia']->hora_salida);
+
+        // 3. Con confirmar_salida_temprana = true -> registra la salida
+        $sal = $service->registrarChequeo(
+            $empleado,
+            null,
+            ['confirmar_salida_temprana' => true],
+            \Carbon\Carbon::parse('2026-12-02 21:59:00', 'America/Mexico_City')
+        );
+        $this->assertTrue($sal['ok']);
+        $this->assertSame('salida', $sal['accion']);
+        $this->assertNotNull($sal['asistencia']->hora_salida);
+    }
 }

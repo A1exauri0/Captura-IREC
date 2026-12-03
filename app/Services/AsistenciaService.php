@@ -47,6 +47,7 @@ class AsistenciaService
 
         $score = isset($meta['score']) && is_numeric($meta['score']) ? (int) $meta['score'] : null;
         $dispositivo = isset($meta['dispositivo']) ? mb_substr(trim((string) $meta['dispositivo']), 0, 100) : null;
+        $confirmarSalidaTemprana = !empty($meta['confirmar_salida_temprana']);
         $antiReboteMin = max(0, (int) config('services.biometrico.antirebote_minutos', 5));
 
         return DB::transaction(function () use (
@@ -58,6 +59,7 @@ class AsistenciaService
             $ahora,
             $score,
             $dispositivo,
+            $confirmarSalidaTemprana,
             $antiReboteMin
         ) {
             if ($huella) {
@@ -123,6 +125,42 @@ class AsistenciaService
                         'hora_servidor' => $ahora->format('Y-m-d H:i:s'),
                         'asistencia'    => $asistencia->load(['usuario', 'turno', 'huella']),
                     ];
+                }
+
+                // Validar si está intentando registrar salida antes de su hora de salida esperada
+                $horaSalStr = trim((string) ($asistencia->hora_salida_esperada ?? $turno?->hora_salida ?? ''));
+                $horaEntStr = trim((string) ($asistencia->hora_entrada_esperada ?? $turno?->hora_entrada ?? ''));
+                if (!$confirmarSalidaTemprana && $horaSalStr !== '') {
+                    try {
+                        $tzObj = $ahora->getTimezone();
+                        $salidaEsperada = Carbon::parse($fechaLaboral . ' ' . substr($horaSalStr, 0, 8), $tzObj);
+                        if ($horaEntStr !== '') {
+                            $entradaEsperada = Carbon::parse($fechaLaboral . ' ' . substr($horaEntStr, 0, 8), $tzObj);
+                            if ($salidaEsperada->lte($entradaEsperada)) {
+                                // Turno nocturno que cruza medianoche
+                                $salidaEsperada->addDay();
+                            }
+                        }
+
+                        if ($ahora->lt($salidaEsperada)) {
+                            $minFaltantes = max(1, (int) ceil($ahora->diffInSeconds($salidaEsperada, false) / 60));
+
+                            return [
+                                'ok'                       => true,
+                                'accion'                   => 'confirmar_salida_temprana',
+                                'requiere_confirmacion'    => true,
+                                'hora_salida_esperada'     => $salidaEsperada->format('H:i'),
+                                'minutos_faltantes_salida' => $minFaltantes,
+                                'estatus'                  => $asistencia->estatus,
+                                'minutos_retardo'          => $asistencia->minutos_retardo,
+                                'mensaje'                  => "Aún faltan {$minFaltantes} min para tu hora de salida ({$salidaEsperada->format('H:i')}). ¿Deseas registrar tu salida antes de tiempo?",
+                                'hora_servidor'            => $ahora->format('Y-m-d H:i:s'),
+                                'asistencia'               => $asistencia->load(['usuario', 'turno', 'huella']),
+                            ];
+                        }
+                    } catch (\Throwable $e) {
+                        // Si el formato de hora del turno no es parseable, continuar sin bloquear salida
+                    }
                 }
 
                 $minutosTrabajados = max(0, (int) $horaEntrada->diffInMinutes($ahora));

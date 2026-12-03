@@ -588,23 +588,63 @@ document.addEventListener('DOMContentLoaded', () => {
                     document.getElementById('overlayKioskoTitulo').textContent = match.user_name;
                     document.getElementById('overlayKioskoExtra').textContent = 'Registrando asistencia en servidor...';
 
-                    // Registrar chequeo en AWS
-                    const resp = await fetch(ROUTES.checar, {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json',
-                            'X-CSRF-TOKEN': CSRF,
-                        },
-                        body: JSON.stringify({
-                            user_id: match.user_id,
-                            huella_id: match.huella_id,
-                            score: match.score,
-                            dispositivo: driver.deviceModel,
-                        }),
-                    });
-                    const resData = await resp.json();
+                    // Registrar chequeo en AWS (si detecta salida antes de tiempo, pedir confirmación)
+                    const enviarChequeo = async (confirmarSalidaTemprana = false) => {
+                        const resp = await fetch(ROUTES.checar, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': CSRF,
+                            },
+                            body: JSON.stringify({
+                                user_id: match.user_id,
+                                huella_id: match.huella_id,
+                                score: match.score,
+                                dispositivo: driver.deviceModel,
+                                confirmar_salida_temprana: confirmarSalidaTemprana,
+                            }),
+                        });
+                        return { resp, resData: await resp.json() };
+                    };
+
+                    let { resp, resData } = await enviarChequeo(false);
+
+                    if (resp.ok && resData.ok && (resData.accion === 'confirmar_salida_temprana' || resData.requiere_confirmacion)) {
+                        reproducirTono('warn');
+                        ocultarOverlayKiosko();
+                        const nombreConf = resData.usuario?.name || match.user_name;
+                        const conf = await Swal.fire({
+                            icon: 'warning',
+                            title: '¿Registrar salida antes de tiempo?',
+                            html: `<strong>${escapeHtml(nombreConf)}</strong><br>${escapeHtml(resData.mensaje || 'Aún no es tu hora de salida.')}`,
+                            showCancelButton: true,
+                            confirmButtonText: 'Sí, registrar salida',
+                            cancelButtonText: 'No, cancelar',
+                            confirmButtonColor: '#d97706',
+                            allowOutsideClick: false,
+                        });
+
+                        if (conf.isConfirmed) {
+                            mostrarOverlayKiosko(
+                                'procesando',
+                                'REGISTRANDO SALIDA',
+                                nombreConf,
+                                'Guardando salida anticipada en el servidor...',
+                                ''
+                            );
+                            ({ resp, resData } = await enviarChequeo(true));
+                        } else {
+                            setVisualEstado('idle', 'Salida cancelada', `${nombreConf} continúa en turno.`);
+                            mostrarOverlayKiosko('warn', 'CANCELADO', nombreConf, 'La salida anticipada fue cancelada. Continúas en turno.', '');
+                            await new Promise(r => setTimeout(r, 1800));
+                            await driver.cancelCapture();
+                            ocultarOverlayKiosko();
+                            if (!document.getElementById('chkEscuchaContinua').checked) break;
+                            continue;
+                        }
+                    }
 
                     if (resp.ok && resData.ok) {
                         const esRetardo = resData.estatus === 'retardo' || (resData.minutos_retardo || 0) > 0;
