@@ -555,7 +555,8 @@ class BiometricoApiController extends Controller
             ->withCount(['huellasActivas as huellas_activas_count'])
             ->where('estatus', true)
             ->whereNotNull('turno_id')
-            ->whereHas('turnoRelacion', fn ($qt) => $qt->where('estatus', true));
+            ->whereHas('turnoRelacion', fn ($qt) => $qt->where('estatus', true))
+            ->whereDoesntHave('roles', fn ($qr) => $qr->whereIn('name', ['Supervisor - IREC', 'Validador - IREC']));
 
         if (!empty($turnoId)) {
             $qFaltantes->where('turno_id', (int) $turnoId);
