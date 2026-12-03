@@ -556,7 +556,8 @@ class BiometricoApiController extends Controller
             ->where('estatus', true)
             ->whereNotNull('turno_id')
             ->whereHas('turnoRelacion', fn ($qt) => $qt->where('estatus', true))
-            ->whereDoesntHave('roles', fn ($qr) => $qr->whereIn('name', ['Supervisor - IREC', 'Validador - IREC']));
+            ->whereDoesntHave('roles', fn ($qr) => $qr->whereIn('name', ['Supervisor - IREC', 'Validador - IREC']))
+            ->whereRaw('LOWER(TRIM(name)) NOT IN (?, ?)', ['supervisor operativo cis', 'validador de calidad']);
 
         if (!empty($turnoId)) {
             $qFaltantes->where('turno_id', (int) $turnoId);
