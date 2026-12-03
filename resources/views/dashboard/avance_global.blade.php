@@ -202,34 +202,14 @@
             </div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="px-5 py-3.5 border-b border-slate-200 space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                    <h3 class="text-sm font-bold text-slate-800">
-                        <i class="fa-solid fa-ranking-star text-amber-500 mr-1.5"></i> Top Capturistas (Sellos)
-                    </h3>
-                    <span id="lblSubtituloTop" class="text-[11px] font-medium text-slate-400">Histórico general</span>
-                </div>
-                <div id="filtrosTopCapturistas" class="flex flex-wrap items-center gap-1.5">
-                    <button type="button" data-filtro-top="global"
-                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-800 text-white shadow-sm">
-                        Todos
-                    </button>
-                    <button type="button" data-filtro-top="hoy"
-                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
-                        Hoy
-                    </button>
-                    <button type="button" data-filtro-top="matutino"
-                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
-                        Hoy · Matutino
-                    </button>
-                    <button type="button" data-filtro-top="vespertino"
-                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
-                        Hoy · Vespertino
-                    </button>
-                </div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-800">
+                    <i class="fa-solid fa-ranking-star text-amber-500 mr-1.5"></i> Top Capturistas (Sellos)
+                </h3>
+                <span id="lblSubtituloTop" class="text-[11px] font-medium text-slate-400">Histórico general</span>
             </div>
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto flex-1">
                 <table class="w-full text-xs text-left">
                     <thead class="bg-slate-50 text-slate-600 uppercase text-[11px] border-b border-slate-200">
                         <tr>
@@ -254,6 +234,26 @@
                         @endforelse
                     </tbody>
                 </table>
+            </div>
+            <div class="px-5 py-3 border-t border-slate-200 bg-slate-50/70">
+                <div id="filtrosTopCapturistas" class="flex flex-wrap items-center justify-center gap-1.5">
+                    <button type="button" data-filtro-top="global"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-800 text-white shadow-sm">
+                        Todos
+                    </button>
+                    <button type="button" data-filtro-top="hoy"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+                        Hoy
+                    </button>
+                    <button type="button" data-filtro-top="matutino"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+                        Hoy · Matutino
+                    </button>
+                    <button type="button" data-filtro-top="vespertino"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+                        Hoy · Vespertino
+                    </button>
+                </div>
             </div>
         </div>
     </div>
