@@ -180,7 +180,8 @@ class RegresarAuxiliarSinFraccCommand extends Command
     }
 
     /**
-     * Verifica si el bloque 6 (Fraccionamiento) de archivo_nuevo está vacío o es 00 / 0.
+     * Verifica si el bloque 6 (Fraccionamiento) de archivo_nuevo está vacío o es puramente numérico (00, 0, 05, etc.),
+     * ya que un fraccionamiento real del catálogo siempre contiene letras.
      * En nombres estándar de 9 bloques (Del_Secc_Libro_Tomo_Vol_Fracc_Anio_Inscr_Bis),
      * los últimos 3 bloques son Anio, Inscr, Bis y el bloque anterior (índice 5..count-4) es Fraccionamiento.
      */
@@ -200,6 +201,6 @@ class RegresarAuxiliarSinFraccCommand extends Command
         $fraccSegs = array_slice($partes, 5, $n - 8);
         $fracc = strtoupper(trim(implode('_', $fraccSegs)));
 
-        return $fracc === '' || $fracc === '00' || $fracc === '0';
+        return $fracc === '' || (bool) preg_match('/^\d+$/', $fracc);
     }
 }
