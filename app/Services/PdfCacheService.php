@@ -1030,7 +1030,7 @@ class PdfCacheService
 
         $remainingFiles = count(glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: []);
 
-        // 3. Limpiar archivos en by_hash/*.pdf huérfanos (sin ningún {id}.pdf enlazado y mayores a TTL)
+        // 3. Limpiar archivos en by_hash/*.pdf huérfanos (sin ningún {id}.pdf enlazado y mayores a 5 min)
         $hashDir = $dir . DIRECTORY_SEPARATOR . 'by_hash';
         if (is_dir($hashDir)) {
             foreach (glob($hashDir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $hFile) {
@@ -1040,8 +1040,11 @@ class PdfCacheService
                 $st = @stat($hFile);
                 $nlink = $st ? (int) ($st['nlink'] ?? 1) : 1;
                 $edadH = $ahora - (int) @filemtime($hFile);
-                if ($nlink <= 1 && $edadH > $ttlSec) {
-                    @unlink($hFile);
+                if ($nlink <= 1 && $edadH > 300) {
+                    $szH = (int) @filesize($hFile);
+                    if (@unlink($hFile)) {
+                        $freedBytes += $szH;
+                    }
                 }
             }
         }
