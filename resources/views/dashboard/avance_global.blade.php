@@ -263,7 +263,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const tendencia = @json($tendenciaDias);
-    let topCapturistasFiltros = @json($topCapturistasFiltros ?? ['global' => $topCapturistas, 'hoy' => [], 'matutino' => [], 'vespertino' => []]);
+    let topCapturistasFiltros = @json($topCapturistasFiltros);
     let filtroTopActivo = 'global';
     const subtitulosTop = {
         global: 'Histórico general',
