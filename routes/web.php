@@ -350,3 +350,16 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             });
     });
 });
+
+// Kiosco público aislado de SOLO ENTRADAS biométricas (sin sesión ni controles de administrador)
+Route::prefix('checador-entradas')
+    ->name('checador.entradas.')
+    ->group(function () {
+        Route::get('/', [BiometricoWebController::class, 'kioscoEntradas'])->name('index');
+        Route::get('/huellas', [BiometricoWebController::class, 'kioscoHuellas'])
+            ->middleware('throttle:60,1')
+            ->name('huellas');
+        Route::post('/registrar', [BiometricoWebController::class, 'kioscoRegistrarEntrada'])
+            ->middleware('throttle:120,1')
+            ->name('registrar');
+    });

@@ -281,4 +281,69 @@ class BiometricoWebTest extends TestCase
         $this->assertSame($matutino->id, $sal['asistencia']->turno_id);
         $this->assertSame('Matutino Vigente', $sal['asistencia']->turno_nombre);
     }
+
+    public function test_kiosco_solo_entradas_es_publico_y_jamás_registra_salida_ni_doble_entrada(): void
+    {
+        $turno = Turno::create([
+            'nombre'             => 'Matutino Kiosco',
+            'hora_entrada'       => '06:00:00',
+            'hora_salida'        => '14:00:00',
+            'tolerancia_minutos' => 10,
+            'estatus'            => true,
+        ]);
+
+        $empleado = User::create([
+            'name'     => 'Empleado Kiosco Solo Entrada',
+            'user'     => 'emp_kiosco_' . uniqid(),
+            'email'    => 'emp_kiosco_' . uniqid() . '@example.com',
+            'password' => Hash::make('secret123'),
+            'turno'    => 'Matutino Kiosco',
+            'turno_id' => $turno->id,
+            'estatus'  => true,
+        ]);
+
+        // 1. La vista del kiosco abre sin sesión de administrador y no expone links de /admin/
+        $respVista = $this->get('/checador-entradas');
+        $respVista->assertOk();
+        $respVista->assertSee('Iniciar Checador');
+        $respVista->assertDontSee('/admin/asistencias');
+
+        // 2. Sin sesión NO se puede acceder a endpoints administrativos de biométrico
+        $this->postJson('/admin/asistencias/biometrico/checar', ['user_id' => $empleado->id])
+            ->assertUnauthorized();
+        $this->postJson('/admin/asistencias/biometrico/huellas', [])
+            ->assertUnauthorized();
+
+        // 3. Primer escaneo en kiosco -> registra ENTRADA
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-03 06:05:00', 'America/Mexico_City'));
+        $r1 = $this->postJson('/checador-entradas/registrar', [
+            'user_id' => $empleado->id,
+            'score'   => 95,
+        ]);
+        $r1->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('accion', 'entrada')
+            ->assertJsonPath('usuario.name', 'Empleado Kiosco Solo Entrada');
+
+        $this->assertSame(1, \App\Models\Asistencia::where('user_id', $empleado->id)->count());
+        $asist1 = \App\Models\Asistencia::where('user_id', $empleado->id)->first();
+        $this->assertNull($asist1->hora_salida);
+
+        // 4. Segundo escaneo 8 horas después (incluso intentando pasar solo_entrada=false / confirmar_salida_temprana=true)
+        //    -> JAMÁS registra salida ni crea segundo registro
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-03 14:10:00', 'America/Mexico_City'));
+        $r2 = $this->postJson('/checador-entradas/registrar', [
+            'user_id'                   => $empleado->id,
+            'score'                     => 98,
+            'solo_entrada'              => false,
+            'confirmar_salida_temprana' => true,
+        ]);
+        $r2->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('accion', 'entrada_ya_registrada');
+
+        $this->assertSame(1, \App\Models\Asistencia::where('user_id', $empleado->id)->count());
+        $this->assertNull($asist1->fresh()->hora_salida);
+        \Carbon\Carbon::setTestNow();
+    }
 }

@@ -50,6 +50,7 @@ class AsistenciaService
         $score = isset($meta['score']) && is_numeric($meta['score']) ? (int) $meta['score'] : null;
         $dispositivo = isset($meta['dispositivo']) ? mb_substr(trim((string) $meta['dispositivo']), 0, 100) : null;
         $confirmarSalidaTemprana = !empty($meta['confirmar_salida_temprana']);
+        $soloEntrada = !empty($meta['solo_entrada']);
         $antiReboteMin = max(0, (int) config('services.biometrico.antirebote_minutos', 5));
 
         return DB::transaction(function () use (
@@ -62,6 +63,7 @@ class AsistenciaService
             $score,
             $dispositivo,
             $confirmarSalidaTemprana,
+            $soloEntrada,
             $antiReboteMin
         ) {
             if ($huella) {
@@ -131,6 +133,22 @@ class AsistenciaService
                     'mensaje'          => $mensaje,
                     'hora_servidor'    => $ahora->format('Y-m-d H:i:s'),
                     'asistencia'       => $asistencia->fresh(['usuario', 'turno', 'huella']),
+                ];
+            }
+
+            // Modo kiosco solo-entrada: si ya existe asistencia hoy, jamás registrar salida ni duplicar entrada
+            if ($soloEntrada) {
+                $horaEntradaPrev = $asistencia->hora_entrada?->copy()->timezone($ahora->getTimezone());
+                $horaTxt = $horaEntradaPrev ? $horaEntradaPrev->format('H:i:s') : '--:--:--';
+
+                return [
+                    'ok'              => true,
+                    'accion'          => 'entrada_ya_registrada',
+                    'estatus'         => $asistencia->estatus,
+                    'minutos_retardo' => $asistencia->minutos_retardo,
+                    'mensaje'         => "Tu entrada de hoy ya quedó registrada a las {$horaTxt}. Solo se permite un registro de entrada.",
+                    'hora_servidor'   => $ahora->format('Y-m-d H:i:s'),
+                    'asistencia'      => $asistencia->load(['usuario.turnoRelacion', 'turno', 'huella']),
                 ];
             }
 
