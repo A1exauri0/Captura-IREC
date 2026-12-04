@@ -3474,6 +3474,21 @@ class CapturaController extends Controller
         ]);
     }
 
+    /**
+     * Devuelve el catálogo activo de inconsistencias para recargarlo en caliente desde la estación de captura.
+     */
+    public function catalogoInconsistencias()
+    {
+        $items = CatalogoInconsistencia::where('activo', true)
+            ->orderBy('id')
+            ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
+
+        return response()->json([
+            'ok'    => true,
+            'items' => $items,
+        ]);
+    }
+
     // =========================================================
     // AUDITORÍA (desde la web)
     // =========================================================

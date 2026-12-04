@@ -2583,7 +2583,7 @@
 
         // Búsqueda completamente automática de lote al abrir la página (auto-selección de regla por asignación de usuario)
         const ASIGNACION_USUARIO = @json($asignacionUsuario ?? null);
-        const CATALOGO_INCONSISTENCIAS = @json($catalogoInconsistencias ?? []);
+        let CATALOGO_INCONSISTENCIAS = @json($catalogoInconsistencias ?? []);
         const ESTADO_HORARIO = @json($estadoHorario ?? ['permitido' => true, 'en_horario' => true, 'mensaje' => null]);
         const SERVIDOR_TZ = @json($servidorZonaHoraria ?? 'America/Mexico_City');
         const SERVIDOR_OFFSET_MS = {{ (int) ($servidorTimestampMs ?? (now()->timestamp * 1000)) }} - Date.now();
@@ -2759,6 +2759,66 @@
                     }
                 });
                 actualizarInfoInc();
+            }
+
+            const btnActualizarCatInc = document.getElementById('btnActualizarCatalogoInc');
+            const lblEstadoCatInc = document.getElementById('lblEstadoCatalogoInc');
+            if (btnActualizarCatInc && selInc) {
+                btnActualizarCatInc.addEventListener('click', async () => {
+                    if (btnActualizarCatInc.disabled) return;
+                    const valorPrevio = selInc.value;
+                    btnActualizarCatInc.disabled = true;
+                    const ico = btnActualizarCatInc.querySelector('i');
+                    if (ico) ico.classList.add('fa-spin');
+                    if (lblEstadoCatInc) {
+                        lblEstadoCatInc.textContent = 'Actualizando...';
+                        lblEstadoCatInc.className = 'text-[11px] text-sky-600 dark:text-sky-400 font-semibold';
+                    }
+
+                    try {
+                        const resp = await fetch("{{ route('admin.captura.catalogoInconsistencias') }}", {
+                            credentials: 'same-origin',
+                            headers: { 'Accept': 'application/json' },
+                        });
+                        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                        const data = await resp.json();
+                        if (!data.ok || !Array.isArray(data.items)) {
+                            throw new Error('Respuesta inválida');
+                        }
+
+                        CATALOGO_INCONSISTENCIAS = data.items;
+                        selInc.innerHTML = '';
+                        CATALOGO_INCONSISTENCIAS.forEach((inc) => {
+                            const opt = document.createElement('option');
+                            opt.value = inc.codigo;
+                            opt.dataset.id = String(inc.id ?? '');
+                            opt.className = 'bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100';
+                            opt.textContent = `${inc.codigo} — ${inc.motivo_rechazo}`;
+                            selInc.appendChild(opt);
+                        });
+
+                        if (valorPrevio && CATALOGO_INCONSISTENCIAS.some(c => c.codigo === valorPrevio)) {
+                            selInc.value = valorPrevio;
+                        }
+                        actualizarInfoInc();
+
+                        if (lblEstadoCatInc) {
+                            lblEstadoCatInc.textContent = `Actualizado (${CATALOGO_INCONSISTENCIAS.length}) ✓`;
+                            lblEstadoCatInc.className = 'text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold';
+                            setTimeout(() => {
+                                if (lblEstadoCatInc.textContent.includes('✓')) lblEstadoCatInc.textContent = '';
+                            }, 3000);
+                        }
+                    } catch (err) {
+                        if (lblEstadoCatInc) {
+                            lblEstadoCatInc.textContent = 'Error al actualizar';
+                            lblEstadoCatInc.className = 'text-[11px] text-red-600 dark:text-red-400 font-semibold';
+                        }
+                    } finally {
+                        btnActualizarCatInc.disabled = false;
+                        if (ico) ico.classList.remove('fa-spin');
+                    }
+                });
             }
 
             document.getElementById('btnCancelarIncCatalogo')?.addEventListener('click', () => {
@@ -3005,7 +3065,17 @@
                 </div>
             </div>
             <div class="mb-4">
-                <label class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Código y Motivo de Rechazo</label>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                    <label for="selectCodigoInconsistencia" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300">Código y Motivo de Rechazo</label>
+                    <div class="flex items-center gap-2">
+                        <span id="lblEstadoCatalogoInc" class="text-[11px]"></span>
+                        <button type="button" id="btnActualizarCatalogoInc"
+                                title="Recargar catálogo de inconsistencias sin perder el PDF actual"
+                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-sky-100 hover:bg-sky-200 dark:bg-sky-900/60 dark:hover:bg-sky-800 text-sky-700 dark:text-sky-300 transition">
+                            <i class="fa-solid fa-rotate text-[10px]"></i> Actualizar
+                        </button>
+                    </div>
+                </div>
                 <select id="selectCodigoInconsistencia" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded">
                     @foreach(($catalogoInconsistencias ?? []) as $inc)
                         <option value="{{ $inc->codigo }}" data-id="{{ $inc->id }}" class="bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100">{{ $inc->codigo }} — {{ $inc->motivo_rechazo }}</option>
