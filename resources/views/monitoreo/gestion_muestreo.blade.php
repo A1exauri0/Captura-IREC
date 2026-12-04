@@ -240,6 +240,10 @@
                         </select>
                         <input type="text" id="buscarDetalleMuestreo" class="form-control form-control-sm"
                             style="min-width: 220px;" placeholder="Buscar archivo, ruta o persona...">
+                        <label class="mb-0 d-inline-flex align-items-center px-2 py-1 rounded border bg-white text-xs font-weight-bold text-slate-700" style="cursor: pointer; gap: 5px;">
+                            <input type="checkbox" id="chkMostrarValidadorSuperior" style="cursor: pointer;">
+                            <span>Mostrar usuario validador superior</span>
+                        </label>
                     </div>
                     <span class="text-xs text-muted" id="lblConteoDetalleMuestreo"></span>
                 </div>
@@ -257,12 +261,44 @@
                                     <th>Validador / Calidad</th>
                                     <th>Estado</th>
                                     <th class="text-center text-nowrap">Validación Error</th>
+                                    <th id="thValidadorSuperiorDetalle" class="d-none text-nowrap">Validador Superior</th>
                                 </tr>
                             </thead>
                             <tbody id="tbodyDetalleMuestreo"></tbody>
                         </table>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Comentario al Validar Error de Muestreo -->
+    <div id="modalComentarioValidacionError"
+        style="display: none; position: fixed; inset: 0; z-index: 1060; background: rgba(15, 23, 42, 0.65); align-items: center; justify-content: center; padding: 1rem;">
+        <div class="bg-white rounded shadow-lg" style="width: 100%; max-width: 480px; overflow: hidden;">
+            <div class="px-4 py-3 border-bottom d-flex align-items-center justify-content-between" id="headerComentarioValidacionError">
+                <h6 class="mb-0 font-weight-bold" id="tituloComentarioValidacionError">Confirmar validación</h6>
+                <button type="button" class="close" id="btnCerrarComentarioValidacionError" aria-label="Cerrar">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="p-4">
+                <div class="small text-muted mb-2" id="subtituloComentarioValidacionError"></div>
+                <div class="form-group mb-0">
+                    <label for="txtComentarioValidacionError" class="small font-weight-bold text-dark">
+                        ¿Deseas dejar un comentario? <span class="text-muted font-weight-normal">(opcional)</span>
+                    </label>
+                    <textarea id="txtComentarioValidacionError" class="form-control form-control-sm" rows="3" maxlength="1000"
+                        placeholder="Escribe un comentario o deja vacío para guardar sin comentario..."></textarea>
+                </div>
+            </div>
+            <div class="px-4 py-3 bg-light border-top d-flex justify-content-end" style="gap: 8px;">
+                <button type="button" class="btn btn-sm btn-outline-secondary font-weight-bold" id="btnCancelarComentarioValidacionError">
+                    Cancelar
+                </button>
+                <button type="button" class="btn btn-sm btn-primary font-weight-bold" id="btnGuardarComentarioValidacionError">
+                    <i class="fa-solid fa-check mr-1"></i> Guardar
+                </button>
             </div>
         </div>
     </div>
@@ -285,6 +321,8 @@
             const filtroCapturista = document.getElementById('filtroCapturistaDetalleMuestreo');
             const filtroAccion = document.getElementById('filtroAccionDetalleMuestreo');
             const inputBuscar = document.getElementById('buscarDetalleMuestreo');
+            const chkMostrarValSup = document.getElementById('chkMostrarValidadorSuperior');
+            const thValSup = document.getElementById('thValidadorSuperiorDetalle');
             const lblConteo = document.getElementById('lblConteoDetalleMuestreo');
 
             function escaparHtml(str) {
@@ -353,8 +391,14 @@
                     lblConteo.textContent = `Mostrando ${filtrados.length} de ${archivosDetalleActual.length} archivos`;
                 }
 
+                const mostrarValSup = !!(chkMostrarValSup && chkMostrarValSup.checked);
+                if (thValSup) {
+                    thValSup.classList.toggle('d-none', !mostrarValSup);
+                }
+                const totalCols = mostrarValSup ? 10 : 9;
+
                 if (filtrados.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="9" class="text-center py-3 text-muted">Sin resultados para el filtro seleccionado.</td></tr>';
+                    tbody.innerHTML = `<tr><td colspan="${totalCols}" class="text-center py-3 text-muted">Sin resultados para el filtro seleccionado.</td></tr>`;
                     return;
                 }
 
@@ -398,6 +442,9 @@
                     if (esErrorRow) {
                         const esValido = a.error_valido === true || a.error_valido === 1;
                         const esErroneo = a.error_valido === false || a.error_valido === 0;
+                        const comentarioHtml = a.comentario_error_valido
+                            ? `<div class="text-muted mt-1" style="font-size: 11px; max-width: 210px; white-space: normal; line-height: 1.25; margin: 4px auto 0;"><i class="fa-regular fa-comment-dots mr-1"></i>${escaparHtml(a.comentario_error_valido)}</div>`
+                            : '';
                         if (PUEDE_OMITIR_MUESTREO) {
                             validacionErrorCelda = `
                                 <div class="d-inline-flex align-items-center justify-content-center text-nowrap" style="gap: 8px;">
@@ -409,13 +456,18 @@
                                         <input type="checkbox" class="chk-validar-error-muestreo" data-archivo-id="${a.id}" data-valor="0" ${esErroneo ? 'checked' : ''} style="cursor: pointer;">
                                         <span>Erróneo</span>
                                     </label>
-                                </div>`;
+                                </div>${comentarioHtml}`;
                         } else {
-                            validacionErrorCelda = esValido
+                            validacionErrorCelda = (esValido
                                 ? '<span class="badge badge-success">Válido</span>'
-                                : (esErroneo ? '<span class="badge badge-danger">Erróneo</span>' : '<span class="badge badge-light border text-muted">Sin revisar</span>');
+                                : (esErroneo ? '<span class="badge badge-danger">Erróneo</span>' : '<span class="badge badge-light border text-muted">Sin revisar</span>')) + comentarioHtml;
                         }
                     }
+
+                    const valSupNombre = a.validador_superior && a.validador_superior.name
+                        ? escaparHtml(a.validador_superior.name)
+                        : '<span class="text-muted">—</span>';
+                    const colValSup = mostrarValSup ? `<td class="text-nowrap">${valSupNombre}</td>` : '';
 
                     return `<tr>
                                     <td class="px-3">${i + 1}</td>
@@ -427,6 +479,7 @@
                                     <td>${escaparHtml(a.revisor_calidad ? a.revisor_calidad.name : 'Libre')}</td>
                                     <td>${escaparHtml(a.estado)}</td>
                                     <td class="text-center">${validacionErrorCelda}</td>
+                                    ${colValSup}
                                 </tr>`;
                 }).join('');
             }
@@ -572,6 +625,59 @@
                 }
             });
 
+            const modalComErr = document.getElementById('modalComentarioValidacionError');
+            const tituloComErr = document.getElementById('tituloComentarioValidacionError');
+            const subtituloComErr = document.getElementById('subtituloComentarioValidacionError');
+            const txtComErr = document.getElementById('txtComentarioValidacionError');
+            const btnGuardarComErr = document.getElementById('btnGuardarComentarioValidacionError');
+            const btnCancelarComErr = document.getElementById('btnCancelarComentarioValidacionError');
+            const btnCerrarComErr = document.getElementById('btnCerrarComentarioValidacionError');
+
+            function pedirComentarioValidacionError(item, nuevoValor) {
+                return new Promise((resolve) => {
+                    if (!modalComErr || !txtComErr || !btnGuardarComErr) {
+                        resolve({ confirmado: true, comentario: '' });
+                        return;
+                    }
+                    const etiqueta = nuevoValor ? 'Válido' : 'Erróneo';
+                    const badgeCls = nuevoValor ? 'badge-success' : 'badge-danger';
+                    if (tituloComErr) {
+                        tituloComErr.innerHTML = `Marcar error como <span class="badge ${badgeCls} ml-1">${etiqueta}</span>`;
+                    }
+                    if (subtituloComErr) {
+                        subtituloComErr.textContent = `Archivo: ${item ? (item.archivo_capturado || item.archivo_original || ('#' + item.id)) : ''}`;
+                    }
+                    txtComErr.value = (item && item.comentario_error_valido) ? String(item.comentario_error_valido) : '';
+                    modalComErr.style.display = 'flex';
+                    setTimeout(() => txtComErr.focus(), 40);
+
+                    const limpiar = () => {
+                        modalComErr.style.display = 'none';
+                        btnGuardarComErr.removeEventListener('click', onGuardar);
+                        btnCancelarComErr?.removeEventListener('click', onCancelar);
+                        btnCerrarComErr?.removeEventListener('click', onCancelar);
+                        modalComErr.removeEventListener('click', onBackdrop);
+                    };
+                    const onGuardar = () => {
+                        const com = txtComErr.value.trim();
+                        limpiar();
+                        resolve({ confirmado: true, comentario: com });
+                    };
+                    const onCancelar = () => {
+                        limpiar();
+                        resolve({ confirmado: false, comentario: null });
+                    };
+                    const onBackdrop = (ev) => {
+                        if (ev.target === modalComErr) onCancelar();
+                    };
+
+                    btnGuardarComErr.addEventListener('click', onGuardar);
+                    btnCancelarComErr?.addEventListener('click', onCancelar);
+                    btnCerrarComErr?.addEventListener('click', onCancelar);
+                    modalComErr.addEventListener('click', onBackdrop);
+                });
+            }
+
             tbody?.addEventListener('change', async function (e) {
                 const chk = e.target.closest('.chk-validar-error-muestreo');
                 if (!chk) return;
@@ -579,7 +685,20 @@
                 const id = Number(chk.dataset.archivoId || 0);
                 if (!id) return;
 
+                const item = archivosDetalleActual.find(x => Number(x.id) === id) || null;
                 const nuevoValor = chk.checked ? (chk.dataset.valor === '1') : null;
+                let comentarioEnviar = null;
+
+                // Si se marcó como Válido o Erróneo, abrir ventana para dejar comentario opcional
+                if (nuevoValor !== null) {
+                    const resModal = await pedirComentarioValidacionError(item, nuevoValor);
+                    if (!resModal.confirmado) {
+                        chk.checked = !chk.checked;
+                        return;
+                    }
+                    comentarioEnviar = resModal.comentario !== '' ? resModal.comentario : null;
+                }
+
                 const td = chk.closest('td');
                 const checks = td ? Array.from(td.querySelectorAll('.chk-validar-error-muestreo')) : [chk];
                 checks.forEach(c => { c.disabled = true; });
@@ -593,15 +712,20 @@
                             'Accept': 'application/json',
                             'X-CSRF-TOKEN': CSRF_TOKEN,
                         },
-                        body: JSON.stringify({ error_valido: nuevoValor }),
+                        body: JSON.stringify({
+                            error_valido: nuevoValor,
+                            comentario_error_valido: comentarioEnviar,
+                        }),
                     });
                     const data = await resp.json();
                     if (!resp.ok || !data.ok) {
                         throw new Error(data.mensaje || 'No se pudo guardar la validación.');
                     }
-                    const item = archivosDetalleActual.find(x => Number(x.id) === id);
                     if (item) {
                         item.error_valido = data.error_valido;
+                        item.comentario_error_valido = data.comentario_error_valido ?? null;
+                        item.error_valido_por = data.error_valido_por ?? null;
+                        item.validador_superior = data.validador_superior ?? null;
                     }
                     renderTablaDetalle();
                 } catch (err) {
@@ -618,6 +742,7 @@
             filtroCapturista?.addEventListener('change', renderTablaDetalle);
             filtroAccion?.addEventListener('change', renderTablaDetalle);
             inputBuscar?.addEventListener('input', renderTablaDetalle);
+            chkMostrarValSup?.addEventListener('change', renderTablaDetalle);
 
             document.querySelectorAll('.btn-ver-detalle-muestreo').forEach(btn => {
                 btn.addEventListener('click', async function () {

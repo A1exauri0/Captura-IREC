@@ -481,10 +481,15 @@ class MuestreoController extends Controller
         if ($restTurno['restringir'] && strcasecmp(self::normalizarTurno((string) $control->turno), $restTurno['turno']) !== 0) {
             abort(403, 'Este lote de muestreo pertenece a otro turno.');
         }
-        $archivos = ArchivoMuestreo::with([
-                'capturista:id,name,user',
-                'revisorCalidad:id,name,user',
-            ])
+        $relaciones = [
+            'capturista:id,name,user',
+            'revisorCalidad:id,name,user',
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('archivos_muestreos', 'error_valido_por')) {
+            $relaciones[] = 'validadorSuperior:id,name,user';
+        }
+
+        $archivos = ArchivoMuestreo::with($relaciones)
             ->where('control_muestreo_id', $control->id)
             ->orderBy('id')
             ->get()
@@ -520,12 +525,26 @@ class MuestreoController extends Controller
         }
 
         $data = $request->validate([
-            'error_valido' => 'nullable|boolean',
+            'error_valido'            => 'nullable|boolean',
+            'comentario_error_valido' => 'nullable|string|max:1000',
         ]);
 
         $item->error_valido = array_key_exists('error_valido', $data) && $data['error_valido'] !== null
             ? (bool) $data['error_valido']
             : null;
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('archivos_muestreos', 'comentario_error_valido')) {
+            if ($item->error_valido === null) {
+                $item->comentario_error_valido = null;
+            } elseif (array_key_exists('comentario_error_valido', $data)) {
+                $comRaw = trim((string) ($data['comentario_error_valido'] ?? ''));
+                $item->comentario_error_valido = $comRaw !== '' ? $comRaw : null;
+            }
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('archivos_muestreos', 'error_valido_por')) {
+            $item->error_valido_por = (int) $usuario->id;
+        }
+
         $item->save();
 
         // Recalcular errores_detectados y estado del ControlMuestreo al marcar error como válido o erróneo
@@ -556,11 +575,18 @@ class MuestreoController extends Controller
         }
 
         return response()->json([
-            'ok'                 => true,
-            'id'                 => $item->id,
-            'error_valido'       => $item->error_valido,
-            'errores_detectados' => $ctrl ? (int) $ctrl->errores_detectados : null,
-            'estado_control'     => $ctrl ? $ctrl->estado : null,
+            'ok'                      => true,
+            'id'                      => $item->id,
+            'error_valido'            => $item->error_valido,
+            'comentario_error_valido' => $item->comentario_error_valido ?? null,
+            'error_valido_por'        => $item->error_valido_por ?? null,
+            'validador_superior'      => [
+                'id'   => $usuario->id,
+                'name' => $usuario->name,
+                'user' => $usuario->user,
+            ],
+            'errores_detectados'      => $ctrl ? (int) $ctrl->errores_detectados : null,
+            'estado_control'          => $ctrl ? $ctrl->estado : null,
         ]);
     }
 

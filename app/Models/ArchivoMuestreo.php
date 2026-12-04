@@ -25,6 +25,8 @@ class ArchivoMuestreo extends Model
         'estado',
         'es_correcto',
         'error_valido',
+        'comentario_error_valido',
+        'error_valido_por',
         'detalles',
         'tomado_en',
         'completado_en',
@@ -56,6 +58,11 @@ class ArchivoMuestreo extends Model
     public function revisorCalidad()
     {
         return $this->belongsTo(User::class, 'calidad_user_id');
+    }
+
+    public function validadorSuperior()
+    {
+        return $this->belongsTo(User::class, 'error_valido_por');
     }
 
     public function delegacion()
