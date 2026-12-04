@@ -6,6 +6,7 @@ use App\Models\ArchivoSesion;
 use App\Services\PdfCacheService;
 use App\Services\StellumBridgeService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class PrefetchPdfsCommand extends Command
@@ -68,9 +69,31 @@ class PrefetchPdfsCommand extends Command
         return $esNocturno ? $nightConcurrency : $dayConcurrency;
     }
 
+    private function estaAsignadoOTrabajado(int $id): bool
+    {
+        if (!Schema::hasTable('indice_archivos_pdfs')) {
+            return false;
+        }
+
+        return DB::table('indice_archivos_pdfs')
+            ->where('id', $id)
+            ->where(function ($q) {
+                $q->whereNotNull('asignado_a')->orWhere('trabajado', 1);
+            })
+            ->exists();
+    }
+
+    private function limpiarTemporalesDeId(PdfCacheService $cache, int $id): void
+    {
+        $dir = $cache->directorio();
+        foreach (glob($dir . DIRECTORY_SEPARATOR . "{$id}.pdf.{tmp,part*,flag}", GLOB_BRACE) ?: [] as $f) {
+            @unlink($f);
+        }
+    }
+
     private function descargarUno(PdfCacheService $cache, int $id, ?string $hash): int
     {
-        if ($cache->existeEnCache($id)) {
+        if ($cache->existeEnCache($id) || $this->estaAsignadoOTrabajado($id)) {
             return self::SUCCESS;
         }
 
@@ -259,6 +282,8 @@ class PrefetchPdfsCommand extends Command
             ];
         };
 
+        $ticks = 0;
+
         while ((!empty($pendientes) && !$rateLimited && !$sinEspacio) || !empty($activos)) {
             while (!$rateLimited && !$sinEspacio && count($activos) < $concurrencia && !empty($pendientes)) {
                 if ($porEspacio) {
@@ -271,12 +296,42 @@ class PrefetchPdfsCommand extends Command
                     }
                 }
                 $next = array_shift($pendientes);
-                if ($cache->existeEnCache($next['id'])) {
+                if ($cache->existeEnCache($next['id']) || $this->estaAsignadoOTrabajado($next['id'])) {
                     continue;
                 }
                 $job = $lanzar($next);
                 if ($job !== null) {
                     $activos[] = $job;
+                }
+            }
+
+            // Cada ~1.5s verificar si algún PDF en descarga fue asignado a un capturista y cancelar esa descarga
+            $ticks++;
+            if ($ticks % 10 === 0 && !empty($activos) && Schema::hasTable('indice_archivos_pdfs')) {
+                $idsActivos = array_values(array_map(fn ($j) => $j['id'], $activos));
+                $yaAsignados = DB::table('indice_archivos_pdfs')
+                    ->whereIn('id', $idsActivos)
+                    ->where(function ($q) {
+                        $q->whereNotNull('asignado_a')->orWhere('trabajado', 1);
+                    })
+                    ->pluck('id')
+                    ->map(fn ($v) => (int) $v)
+                    ->flip()
+                    ->all();
+
+                if (!empty($yaAsignados)) {
+                    foreach ($activos as $idx => $job) {
+                        if (!isset($yaAsignados[$job['id']])) {
+                            continue;
+                        }
+                        @proc_terminate($job['proc']);
+                        @fclose($job['pipes'][1]);
+                        @fclose($job['pipes'][2]);
+                        @proc_close($job['proc']);
+                        $this->limpiarTemporalesDeId($cache, $job['id']);
+                        unset($activos[$idx]);
+                        $this->line("[prefetch] id={$job['id']} cancelado (asignado a capturista); pasando al siguiente pendiente.");
+                    }
                 }
             }
 
