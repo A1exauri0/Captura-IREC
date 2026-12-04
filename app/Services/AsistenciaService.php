@@ -51,6 +51,7 @@ class AsistenciaService
         $dispositivo = isset($meta['dispositivo']) ? mb_substr(trim((string) $meta['dispositivo']), 0, 100) : null;
         $confirmarSalidaTemprana = !empty($meta['confirmar_salida_temprana']);
         $soloEntrada = !empty($meta['solo_entrada']);
+        $soloSalidaEnHora = !empty($meta['solo_salida_en_hora']);
         $antiReboteMin = max(0, (int) config('services.biometrico.antirebote_minutos', 5));
 
         return DB::transaction(function () use (
@@ -64,6 +65,7 @@ class AsistenciaService
             $dispositivo,
             $confirmarSalidaTemprana,
             $soloEntrada,
+            $soloSalidaEnHora,
             $antiReboteMin
         ) {
             if ($huella) {
@@ -180,7 +182,7 @@ class AsistenciaService
                 // Respetar siempre el turno vigente del usuario en BD
                 $horaSalStr = trim((string) ($turno?->hora_salida ?? $asistencia->hora_salida_esperada ?? ''));
                 $horaEntStr = trim((string) ($turno?->hora_entrada ?? $asistencia->hora_entrada_esperada ?? ''));
-                if (!$confirmarSalidaTemprana && $horaSalStr !== '') {
+                if (($soloSalidaEnHora || !$confirmarSalidaTemprana) && $horaSalStr !== '') {
                     try {
                         $tzObj = $ahora->getTimezone();
                         $salidaEsperada = Carbon::parse($fechaLaboral . ' ' . substr($horaSalStr, 0, 8), $tzObj);
@@ -194,6 +196,21 @@ class AsistenciaService
 
                         if ($ahora->lt($salidaEsperada)) {
                             $minFaltantes = max(1, (int) ceil($ahora->diffInSeconds($salidaEsperada, false) / 60));
+
+                            if ($soloSalidaEnHora) {
+                                return [
+                                    'ok'                       => true,
+                                    'accion'                   => 'salida_no_permitida_aun',
+                                    'requiere_confirmacion'    => false,
+                                    'hora_salida_esperada'     => $salidaEsperada->format('H:i'),
+                                    'minutos_faltantes_salida' => $minFaltantes,
+                                    'estatus'                  => $asistencia->estatus,
+                                    'minutos_retardo'          => $asistencia->minutos_retardo,
+                                    'mensaje'                  => "Tu salida solo puede registrarse a partir de las {$salidaEsperada->format('H:i')} según tu turno (faltan {$minFaltantes} min).",
+                                    'hora_servidor'            => $ahora->format('Y-m-d H:i:s'),
+                                    'asistencia'               => $asistencia->load(['usuario.turnoRelacion', 'turno', 'huella']),
+                                ];
+                            }
 
                             return [
                                 'ok'                       => true,

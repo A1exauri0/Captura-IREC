@@ -6,7 +6,27 @@ use Illuminate\Database\Eloquent\Model;
 
 class ArchivoMuestreo extends Model
 {
+    public const USUARIOS_EXCLUIDOS_MUESTREO = [10];
+
     protected $table = 'archivos_muestreos';
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope('excluir_usuarios_muestreo', function ($query) {
+            $ids = self::USUARIOS_EXCLUIDOS_MUESTREO;
+            if (empty($ids)) {
+                return;
+            }
+            $table = $query->getModel()->getTable();
+            $query->where(function ($q) use ($table, $ids) {
+                $q->whereNull("{$table}.capturista_id")
+                  ->orWhereNotIn("{$table}.capturista_id", $ids);
+            })->where(function ($q) use ($table, $ids) {
+                $q->whereNull("{$table}.calidad_user_id")
+                  ->orWhereNotIn("{$table}.calidad_user_id", $ids);
+            });
+        });
+    }
 
     protected $fillable = [
         'control_muestreo_id',

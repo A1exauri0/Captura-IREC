@@ -174,13 +174,22 @@ class MuestreoController extends Controller
         }
         $muestreosGenerados = $queryGenerados->get();
 
-        // Sincronizar conteo real de revisados y errores desde archivos_muestreos (excluyendo error_valido = false)
+        // Sincronizar conteo real de revisados y errores desde archivos_muestreos (excluyendo error_valido = false y usuarios excluidos)
         if ($muestreosGenerados->isNotEmpty()) {
             $controlIds = $muestreosGenerados->pluck('id')->all();
+            $usuariosExcluidos = ArchivoMuestreo::USUARIOS_EXCLUIDOS_MUESTREO;
             $statsReales = DB::table('archivos_muestreos')
                 ->whereIn('control_muestreo_id', $controlIds)
+                ->when(!empty($usuariosExcluidos), function ($q) use ($usuariosExcluidos) {
+                    $q->where(function ($sub) use ($usuariosExcluidos) {
+                        $sub->whereNull('capturista_id')->orWhereNotIn('capturista_id', $usuariosExcluidos);
+                    })->where(function ($sub) use ($usuariosExcluidos) {
+                        $sub->whereNull('calidad_user_id')->orWhereNotIn('calidad_user_id', $usuariosExcluidos);
+                    });
+                })
                 ->selectRaw("
                     control_muestreo_id,
+                    COUNT(*) as total_real,
                     SUM(CASE WHEN estado = 'completado' THEN 1 ELSE 0 END) as revisados_real,
                     SUM(CASE WHEN estado = 'completado' AND es_correcto = 0 AND (error_valido IS NULL OR error_valido = 1) THEN 1 ELSE 0 END) as errores_real
                 ")
@@ -190,17 +199,30 @@ class MuestreoController extends Controller
 
             foreach ($muestreosGenerados as $mg) {
                 $st = $statsReales->get($mg->id);
+                $totalReal = $st ? (int) $st->total_real : 0;
+                $muestraReal = ($totalReal > 0 && $totalReal < (int) $mg->muestra) ? $totalReal : (int) $mg->muestra;
+                $erroresPermReal = ($muestraReal !== (int) $mg->muestra)
+                    ? (int) floor($muestraReal * 0.04)
+                    : (int) $mg->errores_permitidos;
                 $revReal = (int) ($st->revisados_real ?? 0);
                 $errReal = (int) ($st->errores_real ?? 0);
-                $alcanzoMax = ($mg->errores_permitidos > 0) ? ($errReal >= $mg->errores_permitidos) : ($errReal > 0);
+                $alcanzoMax = ($erroresPermReal > 0) ? ($errReal >= $erroresPermReal) : ($errReal > 0);
                 $estReal = 'en_proceso';
                 if ($alcanzoMax) {
                     $estReal = 'rechazado';
-                } elseif ($mg->muestra > 0 && $revReal >= $mg->muestra) {
+                } elseif ($muestraReal > 0 && $revReal >= $muestraReal) {
                     $estReal = 'aprobado';
                 }
 
-                if ((int) $mg->revisados !== $revReal || (int) $mg->errores_detectados !== $errReal || $mg->estado !== $estReal) {
+                if (
+                    (int) $mg->muestra !== $muestraReal
+                    || (int) $mg->errores_permitidos !== $erroresPermReal
+                    || (int) $mg->revisados !== $revReal
+                    || (int) $mg->errores_detectados !== $errReal
+                    || $mg->estado !== $estReal
+                ) {
+                    $mg->muestra = $muestraReal;
+                    $mg->errores_permitidos = $erroresPermReal;
                     $mg->revisados = $revReal;
                     $mg->errores_detectados = $errReal;
                     $mg->estado = $estReal;
@@ -219,6 +241,7 @@ class MuestreoController extends Controller
         // 2. Agrupar lo trabajado en auditoria_sellos por Fecha Laboral + Turno (omitiendo PDFs marcados para rotación)
         $marcadosRotar = $this->obtenerMarcadosParaRotar();
 
+        $usuariosExcluidos = ArchivoMuestreo::USUARIOS_EXCLUIDOS_MUESTREO;
         $registrosSellos = DB::table('auditoria_sellos as a')
             ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
             ->select(
@@ -233,6 +256,11 @@ class MuestreoController extends Controller
                 'a.detalles'
             )
             ->whereIn(DB::raw('LOWER(a.accion)'), ['validado', 'renombrado'])
+            ->when(!empty($usuariosExcluidos), function ($q) use ($usuariosExcluidos) {
+                $q->where(function ($sub) use ($usuariosExcluidos) {
+                    $sub->whereNull('a.user_id')->orWhereNotIn('a.user_id', $usuariosExcluidos);
+                });
+            })
             ->orderByDesc('a.fecha_hora')
             ->get();
 
@@ -286,7 +314,11 @@ class MuestreoController extends Controller
         // Usuarios con rol Calidad o Validador - IREC (para asignación opcional de carga 100% o 50%)
         $usuariosCalidad = User::whereHas('roles', function ($q) {
             $q->whereIn('name', ['Calidad', 'Validador - IREC']);
-        })->where('estatus', 1)->orderBy('name')->get();
+        })
+            ->where('estatus', 1)
+            ->when(!empty($usuariosExcluidos), fn ($q) => $q->whereNotIn('id', $usuariosExcluidos))
+            ->orderBy('name')
+            ->get();
 
         return view('monitoreo.gestion_muestreo', compact(
             'muestreosPorHacer',
@@ -329,6 +361,7 @@ class MuestreoController extends Controller
         $fechaMin = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($fechaObjetivo)));
         $fechaMax = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fechaObjetivo)));
 
+        $usuariosExcluidos = ArchivoMuestreo::USUARIOS_EXCLUIDOS_MUESTREO;
         $candidatos = DB::table('auditoria_sellos as a')
             ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
             ->select(
@@ -347,6 +380,11 @@ class MuestreoController extends Controller
                 'a.detalles'
             )
             ->whereIn(DB::raw('LOWER(a.accion)'), ['validado', 'renombrado'])
+            ->when(!empty($usuariosExcluidos), function ($q) use ($usuariosExcluidos) {
+                $q->where(function ($sub) use ($usuariosExcluidos) {
+                    $sub->whereNull('a.user_id')->orWhereNotIn('a.user_id', $usuariosExcluidos);
+                });
+            })
             ->where('a.fecha_hora', '>=', $fechaMin)
             ->where('a.fecha_hora', '<=', $fechaMax)
             ->orderBy('a.id', 'asc')
@@ -404,10 +442,14 @@ class MuestreoController extends Controller
         // }
 
         // Distribución entre usuarios de Calidad (100% y 50% carga) o libre (null) si no se seleccionaron
-        $usuariosNormales = array_values(array_filter(array_map('intval', $data['usuarios_normales'] ?? [])));
+        $usuariosNormales = array_values(array_diff(
+            array_filter(array_map('intval', $data['usuarios_normales'] ?? [])),
+            $usuariosExcluidos
+        ));
         $usuariosMedios = array_values(array_diff(
             array_values(array_filter(array_map('intval', $data['usuarios_medios'] ?? []))),
-            $usuariosNormales
+            $usuariosNormales,
+            $usuariosExcluidos
         ));
         $asignaciones = $this->distribuirMuestra($seleccionados, $usuariosNormales, $usuariosMedios);
 
@@ -1126,6 +1168,7 @@ class MuestreoController extends Controller
             $fechaMin = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($fechaObjetivo)));
             $fechaMax = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fechaObjetivo)));
 
+            $usuariosExcluidos = ArchivoMuestreo::USUARIOS_EXCLUIDOS_MUESTREO;
             $candidatos = DB::table('auditoria_sellos as a')
                 ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
                 ->select(
@@ -1144,6 +1187,11 @@ class MuestreoController extends Controller
                     'a.detalles'
                 )
                 ->whereIn(DB::raw('LOWER(a.accion)'), ['validado', 'renombrado'])
+                ->when(!empty($usuariosExcluidos), function ($q) use ($usuariosExcluidos) {
+                    $q->where(function ($sub) use ($usuariosExcluidos) {
+                        $sub->whereNull('a.user_id')->orWhereNotIn('a.user_id', $usuariosExcluidos);
+                    });
+                })
                 ->where('a.fecha_hora', '>=', $fechaMin)
                 ->where('a.fecha_hora', '<=', $fechaMax)
                 ->get()

@@ -282,7 +282,7 @@ class BiometricoWebTest extends TestCase
         $this->assertSame('Matutino Vigente', $sal['asistencia']->turno_nombre);
     }
 
-    public function test_kiosco_solo_entradas_es_publico_y_jamás_registra_salida_ni_doble_entrada(): void
+    public function test_kiosco_publico_permite_entrada_y_solo_salida_desde_hora_de_salida_del_turno(): void
     {
         $turno = Turno::create([
             'nombre'             => 'Matutino Kiosco',
@@ -293,7 +293,7 @@ class BiometricoWebTest extends TestCase
         ]);
 
         $empleado = User::create([
-            'name'     => 'Empleado Kiosco Solo Entrada',
+            'name'     => 'Empleado Kiosco Publico',
             'user'     => 'emp_kiosco_' . uniqid(),
             'email'    => 'emp_kiosco_' . uniqid() . '@example.com',
             'password' => Hash::make('secret123'),
@@ -323,27 +323,50 @@ class BiometricoWebTest extends TestCase
         $r1->assertOk()
             ->assertJsonPath('ok', true)
             ->assertJsonPath('accion', 'entrada')
-            ->assertJsonPath('usuario.name', 'Empleado Kiosco Solo Entrada');
+            ->assertJsonPath('usuario.name', 'Empleado Kiosco Publico');
 
         $this->assertSame(1, \App\Models\Asistencia::where('user_id', $empleado->id)->count());
         $asist1 = \App\Models\Asistencia::where('user_id', $empleado->id)->first();
         $this->assertNull($asist1->hora_salida);
 
-        // 4. Segundo escaneo 8 horas después (incluso intentando pasar solo_entrada=false / confirmar_salida_temprana=true)
-        //    -> JAMÁS registra salida ni crea segundo registro
-        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-03 14:10:00', 'America/Mexico_City'));
-        $r2 = $this->postJson('/checador-entradas/registrar', [
+        // 4. Intento de salida ANTES de las 14:00 (13:59:00), incluso enviando confirmar_salida_temprana=true
+        //    -> NO permite salida aún
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-03 13:59:00', 'America/Mexico_City'));
+        $rTemprana = $this->postJson('/checador-entradas/registrar', [
             'user_id'                   => $empleado->id,
-            'score'                     => 98,
-            'solo_entrada'              => false,
+            'score'                     => 97,
             'confirmar_salida_temprana' => true,
         ]);
-        $r2->assertOk()
+        $rTemprana->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonPath('accion', 'entrada_ya_registrada');
-
-        $this->assertSame(1, \App\Models\Asistencia::where('user_id', $empleado->id)->count());
+            ->assertJsonPath('accion', 'salida_no_permitida_aun')
+            ->assertJsonPath('hora_salida_esperada', '14:00');
         $this->assertNull($asist1->fresh()->hora_salida);
+
+        // 5. Escaneo a las 14:00:00 (o en adelante) -> SÍ registra SALIDA
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-03 14:00:00', 'America/Mexico_City'));
+        $rSalida = $this->postJson('/checador-entradas/registrar', [
+            'user_id' => $empleado->id,
+            'score'   => 98,
+        ]);
+        $rSalida->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('accion', 'salida')
+            ->assertJsonPath('asistencia.hora_salida', '14:00:00');
+        $this->assertNotNull($asist1->fresh()->hora_salida);
+        $this->assertSame(475, (int) $asist1->fresh()->minutos_trabajados);
+
+        // 6. Escaneo posterior -> jornada_completa (no duplica ni sobrescribe)
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-03 14:15:00', 'America/Mexico_City'));
+        $rDup = $this->postJson('/checador-entradas/registrar', [
+            'user_id' => $empleado->id,
+            'score'   => 99,
+        ]);
+        $rDup->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('accion', 'jornada_completa');
+        $this->assertSame(1, \App\Models\Asistencia::where('user_id', $empleado->id)->count());
+        $this->assertSame('14:00:00', $asist1->fresh()->hora_salida->format('H:i:s'));
         \Carbon\Carbon::setTestNow();
     }
 }

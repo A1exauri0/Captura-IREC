@@ -141,8 +141,9 @@ class BiometricoWebController extends Controller
     }
 
     /**
-     * Endpoint restringido del kiosco: ÚNICAMENTE registra entrada (1 por jornada).
-     * Jamás registra salidas ni permite otras operaciones.
+     * Endpoint restringido del kiosco público: registra entrada y, una vez llegada
+     * la hora de salida del turno del usuario en adelante, permite registrar la salida.
+     * Jamás permite salidas anticipadas.
      */
     public function kioscoRegistrarEntrada(Request $request, AsistenciaService $asistenciaService): JsonResponse
     {
@@ -170,37 +171,42 @@ class BiometricoWebController extends Controller
             }
         }
 
-        // Forzar siempre solo_entrada = true en backend (imposible registrar salida o duplicar entrada)
+        // Forzar siempre solo_salida_en_hora = true y confirmar_salida_temprana = false en backend
         $resultado = $asistenciaService->registrarChequeo($usuario, $huella, [
-            'score'        => $data['score'] ?? null,
-            'dispositivo'  => $data['dispositivo'] ?? 'Kiosco Solo Entradas',
-            'solo_entrada' => true,
+            'score'                     => $data['score'] ?? null,
+            'dispositivo'               => $data['dispositivo'] ?? 'Kiosco Público',
+            'solo_salida_en_hora'       => true,
+            'confirmar_salida_temprana' => false,
         ]);
 
         if (!$resultado['ok']) {
             return response()->json([
                 'ok'      => false,
                 'accion'  => $resultado['accion'] ?? 'error',
-                'mensaje' => $resultado['mensaje'] ?? 'No se pudo registrar la entrada.',
+                'mensaje' => $resultado['mensaje'] ?? 'No se pudo registrar el chequeo.',
             ], 422);
         }
 
         $asistencia = $resultado['asistencia'];
 
         return response()->json([
-            'ok'              => true,
-            'accion'          => $resultado['accion'],
-            'estatus'         => $resultado['estatus'],
-            'minutos_retardo' => $resultado['minutos_retardo'] ?? 0,
-            'mensaje'         => $resultado['mensaje'],
-            'hora_servidor'   => $resultado['hora_servidor'],
-            'usuario'         => [
+            'ok'                       => true,
+            'accion'                   => $resultado['accion'],
+            'estatus'                  => $resultado['estatus'],
+            'minutos_retardo'          => $resultado['minutos_retardo'] ?? 0,
+            'hora_salida_esperada'     => $resultado['hora_salida_esperada'] ?? null,
+            'minutos_faltantes_salida' => $resultado['minutos_faltantes_salida'] ?? null,
+            'mensaje'                  => $resultado['mensaje'],
+            'hora_servidor'            => $resultado['hora_servidor'],
+            'usuario'                  => [
                 'name'  => $usuario->name,
                 'turno' => $usuario->turnoRelacion?->nombre ?? $usuario->turno ?? 'Sin turno',
             ],
-            'asistencia'      => $asistencia ? [
-                'hora_entrada'     => $asistencia->hora_entrada?->format('H:i:s'),
-                'estatus_etiqueta' => $asistencia->estatus_etiqueta,
+            'asistencia'               => $asistencia ? [
+                'hora_entrada'           => $asistencia->hora_entrada?->format('H:i:s'),
+                'hora_salida'            => $asistencia->hora_salida?->format('H:i:s'),
+                'horas_trabajadas_texto' => $asistencia->horas_trabajadas_texto,
+                'estatus_etiqueta'       => $asistencia->estatus_etiqueta,
             ] : null,
         ]);
     }

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Checador de Entradas · Captura-IREC</title>
+    <title>Checador de Asistencia · Captura-IREC</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <style>
@@ -45,7 +45,7 @@
         <div class="card-body py-3 px-4 d-flex flex-wrap align-items-center justify-content-between" style="gap: 1rem;">
             <div>
                 <div class="text-uppercase font-weight-bold" style="font-size: 11px; letter-spacing: .06em; color: #034d6d;">
-                    <i class="fa-solid fa-fingerprint mr-1"></i> Registro Exclusivo de Entradas
+                    <i class="fa-solid fa-fingerprint mr-1"></i> Registro de Entradas y Salidas
                 </div>
                 <div id="lblRelojHora" class="font-weight-bold mt-1" style="font-size: 2.15rem; line-height: 1.05; color: #034d6d; font-variant-numeric: tabular-nums;">--:--:--</div>
                 <div id="lblRelojFecha" class="text-muted small text-capitalize mt-1">Sincronizando reloj del servidor...</div>
@@ -69,7 +69,7 @@
                     <i id="iconoHuella" class="fa-solid fa-fingerprint" style="font-size: 4.25rem;"></i>
                 </div>
 
-                <h3 id="lblTituloAccion" class="font-weight-bold text-dark mt-3 mb-1">Registro de Entrada</h3>
+                <h3 id="lblTituloAccion" class="font-weight-bold text-dark mt-3 mb-1">Registro de Entrada y Salida</h3>
                 <p id="lblSubtituloAccion" class="text-muted mb-4">Presiona "Iniciar Checador" y coloca tu dedo sobre el lector.</p>
 
                 <div class="d-flex justify-content-center flex-wrap mb-4" style="gap: 0.6rem;">
@@ -357,7 +357,7 @@
         while (escuchando) {
             abortCtrl = new AbortController();
             ocultarOverlayKiosko();
-            setVisualEstado('escuchando', 'Coloca tu dedo en el lector', 'Esperando lectura para registrar tu entrada...');
+            setVisualEstado('escuchando', 'Coloca tu dedo en el lector', 'Esperando lectura para registrar entrada o salida...');
 
             try {
                 const sample = await driver.captureSample({
@@ -401,7 +401,7 @@
                     );
                 } else {
                     document.getElementById('overlayKioskoTitulo').textContent = match.user_name;
-                    document.getElementById('overlayKioskoExtra').textContent = 'Registrando entrada...';
+                    document.getElementById('overlayKioskoExtra').textContent = 'Registrando chequeo...';
 
                     let resp = null;
                     let resData = {};
@@ -472,40 +472,97 @@
 
                     if (resp.ok && resData.ok) {
                         const accion = resData.accion || 'entrada';
-                        const horaTxt = resData.asistencia?.hora_entrada
-                            || (resData.hora_servidor ? String(resData.hora_servidor).slice(11, 19) : '');
+                        const horaServTxt = resData.hora_servidor ? String(resData.hora_servidor).slice(11, 19) : '';
+                        const horaEntTxt = resData.asistencia?.hora_entrada || horaServTxt;
+                        const horaSalTxt = resData.asistencia?.hora_salida || horaServTxt;
                         const nombre = resData.usuario?.name || match.user_name;
                         const turno = resData.usuario?.turno || '';
 
-                        if (accion === 'entrada_ya_registrada') {
+                        if (accion === 'salida') {
+                            reproducirTono('ok');
+                            const tiempoLab = resData.asistencia?.horas_trabajadas_texto || '';
+                            setVisualEstado('ok', 'SALIDA REGISTRADA', `${nombre} · ${horaSalTxt}`);
+                            mostrarTarjetaResultado('ok', {
+                                accion: 'SALIDA REGISTRADA',
+                                usuario: nombre,
+                                turno: `Turno: ${turno}`,
+                                hora: horaSalTxt,
+                                estatus: tiempoLab ? `Laborado: ${tiempoLab}` : (resData.asistencia?.estatus_etiqueta || ''),
+                                mensaje: resData.mensaje || 'Salida registrada correctamente.',
+                            });
+                            mostrarOverlayKiosko(
+                                'ok',
+                                'SALIDA REGISTRADA',
+                                nombre,
+                                resData.mensaje || 'Salida registrada correctamente.',
+                                `Turno: ${turno} · Salida: ${horaSalTxt}${tiempoLab ? ' · ' + tiempoLab : ''}`
+                            );
+                        } else if (accion === 'salida_no_permitida_aun') {
+                            reproducirTono('warn');
+                            const salEsp = resData.hora_salida_esperada || '';
+                            setVisualEstado('warn', 'Salida aún no permitida', resData.mensaje || 'Aún no es tu hora de salida.');
+                            mostrarTarjetaResultado('warn', {
+                                accion: 'SALIDA AÚN NO PERMITIDA',
+                                usuario: nombre,
+                                turno: `Turno: ${turno}`,
+                                hora: horaServTxt || horaEntTxt,
+                                estatus: salEsp ? `Salida desde: ${salEsp}` : '',
+                                mensaje: resData.mensaje || 'Solo puedes registrar salida a partir de tu hora de salida.',
+                            });
+                            mostrarOverlayKiosko(
+                                'warn',
+                                'SALIDA AÚN NO PERMITIDA',
+                                nombre,
+                                resData.mensaje || 'Solo puedes registrar salida a partir de la hora de salida de tu turno.',
+                                salEsp ? `Turno: ${turno} · Salida a partir de ${salEsp}` : `Turno: ${turno}`
+                            );
+                        } else if (accion === 'jornada_completa') {
+                            reproducirTono('warn');
+                            setVisualEstado('warn', 'Jornada completa', resData.mensaje || 'Tu entrada y salida de hoy ya fueron registradas.');
+                            mostrarTarjetaResultado('warn', {
+                                accion: 'JORNADA COMPLETA',
+                                usuario: nombre,
+                                turno: `Turno: ${turno}`,
+                                hora: horaSalTxt,
+                                estatus: resData.asistencia?.horas_trabajadas_texto ? `Laborado: ${resData.asistencia.horas_trabajadas_texto}` : '',
+                                mensaje: resData.mensaje || 'Ya completaste tu entrada y salida de hoy.',
+                            });
+                            mostrarOverlayKiosko(
+                                'warn',
+                                'JORNADA COMPLETA',
+                                nombre,
+                                resData.mensaje || 'Tu jornada de hoy ya está completa.',
+                                `Entrada: ${horaEntTxt} · Salida: ${horaSalTxt}`
+                            );
+                        } else if (accion === 'entrada_ya_registrada' || accion === 'antirebote') {
                             reproducirTono('warn');
                             setVisualEstado('warn', 'Entrada ya registrada', resData.mensaje || 'Tu entrada de hoy ya quedó registrada.');
                             mostrarTarjetaResultado('warn', {
                                 accion: 'ENTRADA YA REGISTRADA',
                                 usuario: nombre,
                                 turno: `Turno: ${turno}`,
-                                hora: horaTxt,
+                                hora: horaEntTxt,
                                 estatus: resData.asistencia?.estatus_etiqueta || '',
-                                mensaje: resData.mensaje || 'Solo se permite un registro de entrada por jornada.',
+                                mensaje: resData.mensaje || 'Tu entrada de hoy ya fue registrada.',
                             });
                             mostrarOverlayKiosko(
                                 'warn',
                                 'ENTRADA YA REGISTRADA',
                                 nombre,
                                 resData.mensaje || 'Tu entrada de hoy ya fue registrada anteriormente.',
-                                `Entrada registrada: ${horaTxt}`
+                                `Entrada registrada: ${horaEntTxt}`
                             );
                         } else {
                             const esRetardo = resData.estatus === 'retardo';
                             reproducirTono(esRetardo ? 'warn' : 'ok');
                             const tipoUi = esRetardo ? 'warn' : 'ok';
                             const badgeTxt = esRetardo ? 'ENTRADA CON RETARDO' : 'ENTRADA REGISTRADA';
-                            setVisualEstado(tipoUi, badgeTxt, `${nombre} · ${horaTxt}`);
+                            setVisualEstado(tipoUi, badgeTxt, `${nombre} · ${horaEntTxt}`);
                             mostrarTarjetaResultado(tipoUi, {
                                 accion: badgeTxt,
                                 usuario: nombre,
                                 turno: `Turno: ${turno}`,
-                                hora: horaTxt,
+                                hora: horaEntTxt,
                                 estatus: resData.asistencia?.estatus_etiqueta || '',
                                 mensaje: resData.mensaje || 'Entrada registrada correctamente.',
                             });
@@ -514,12 +571,12 @@
                                 badgeTxt,
                                 nombre,
                                 resData.mensaje || 'Entrada registrada correctamente.',
-                                `Turno: ${turno} · ${horaTxt}`
+                                `Turno: ${turno} · ${horaEntTxt}`
                             );
                         }
                     } else {
                         reproducirTono('error');
-                        const errMsg = resData.mensaje || resData.error || 'No se pudo registrar la entrada.';
+                        const errMsg = resData.mensaje || resData.error || 'No se pudo registrar el chequeo.';
                         setVisualEstado('error', 'No se pudo registrar', errMsg);
                         mostrarOverlayKiosko('error', 'ERROR', match.user_name, errMsg, '');
                     }
@@ -551,7 +608,7 @@
         driver.cancelCapture();
         document.getElementById('btnIniciarEscucha').classList.remove('d-none');
         document.getElementById('btnDetenerEscucha').classList.add('d-none');
-        setVisualEstado('idle', 'Registro de Entrada', 'Presiona "Iniciar Checador" y coloca tu dedo sobre el lector.');
+        setVisualEstado('idle', 'Registro de Entrada y Salida', 'Presiona "Iniciar Checador" y coloca tu dedo sobre el lector.');
     }
 
     document.getElementById('btnIniciarEscucha').addEventListener('click', () => {
