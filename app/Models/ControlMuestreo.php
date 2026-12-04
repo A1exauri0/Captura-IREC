@@ -61,7 +61,23 @@ class ControlMuestreo extends Model
             $numeroDia = ($pos !== false) ? ($pos + 1) : (count($fechasDistintas) + 1);
         }
 
-        return sprintf('IREC-%s-%03d', $letra, $numeroDia);
+        $baseFolio = sprintf('IREC-%s-%03d', $letra, $numeroDia);
+
+        // Si existen múltiples muestreos para la misma fecha y turno, agregar sufijo consecutivo (-2, -3, ...)
+        if ($fecha !== '' && $this->id) {
+            $mismosIds = self::query()
+                ->where('fecha_laboral', $fecha)
+                ->whereRaw('LOWER(turno) = ?', [$turnoLower])
+                ->orderBy('id', 'asc')
+                ->pluck('id')
+                ->all();
+            $idxEnTurno = array_search((int) $this->id, array_map('intval', $mismosIds), true);
+            if ($idxEnTurno !== false && $idxEnTurno > 0) {
+                return $baseFolio . '-' . ($idxEnTurno + 1);
+            }
+        }
+
+        return $baseFolio;
     }
 
     public function archivos()

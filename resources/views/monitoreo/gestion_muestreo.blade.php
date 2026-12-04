@@ -51,6 +51,13 @@
                             </td>
                             <td>
                                 <span class="badge badge-info px-2 py-1">{{ $item['turno'] }}</span>
+                                @if(!empty($item['muestreos_generados']))
+                                    <div class="mt-1">
+                                        <span class="badge badge-light border text-xs text-slate-600">
+                                            {{ $item['muestreos_generados'] }} generado(s)
+                                        </span>
+                                    </div>
+                                @endif
                             </td>
                             <td class="text-center">
                                 <span class="font-weight-bold text-slate-800">{{ number_format($item['universo']) }}</span> PDFs
@@ -84,8 +91,9 @@
                                     </button>
                                 @else
                                     <button type="submit" form="formGenerarMuestreo_{{ $idx }}"
-                                        class="btn btn-sm btn-success font-weight-bold shadow-sm">
-                                        <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Generar Muestreo
+                                        class="btn btn-sm {{ !empty($item['muestreos_generados']) ? 'btn-primary' : 'btn-success' }} font-weight-bold shadow-sm">
+                                        <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>
+                                        {{ !empty($item['muestreos_generados']) ? 'Generar Otro Muestreo' : 'Generar Muestreo' }}
                                     </button>
                                 @endif
                             </td>

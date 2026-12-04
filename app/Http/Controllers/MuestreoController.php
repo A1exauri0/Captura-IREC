@@ -175,10 +175,11 @@ class MuestreoController extends Controller
         }
         $muestreosGenerados = $queryGenerados->get();
 
-        // Llaves de TODOS los generados (para no mostrar como "Por Hacer" ninguno ya creado)
-        $llavesGeneradas = [];
+        // Conteo de muestreos ya generados por (fecha_laboral, turno) — se permite generar más de uno por lote de turno
+        $conteoGeneradosPorLlave = [];
         foreach (ControlMuestreo::select('fecha_laboral', 'turno')->get() as $mg) {
-            $llavesGeneradas[$mg->fecha_laboral . '|' . strtolower($mg->turno)] = true;
+            $kGen = $mg->fecha_laboral . '|' . strtolower(self::normalizarTurno((string) $mg->turno));
+            $conteoGeneradosPorLlave[$kGen] = ($conteoGeneradosPorLlave[$kGen] ?? 0) + 1;
         }
 
         // 2. Agrupar lo trabajado en auditoria_sellos por Fecha Laboral + Turno (omitiendo PDFs marcados para rotación)
@@ -213,19 +214,15 @@ class MuestreoController extends Controller
             $fechaLab = self::obtenerFechaLaboral($r->fecha_hora, $turnoNorm);
             $key = $fechaLab . '|' . strtolower($turnoNorm);
 
-            // Si ya fue generado el muestreo para esta Fecha + Turno, no aparece en "Por Hacer"
-            if (isset($llavesGeneradas[$key])) {
-                continue;
-            }
-
             if (!isset($gruposPorFechaTurno[$key])) {
                 $gruposPorFechaTurno[$key] = [
-                    'fecha_laboral' => $fechaLab,
-                    'turno'         => $turnoNorm,
-                    'universo'      => 0,
-                    'validados'     => 0,
-                    'renombrados'   => 0,
-                    'capturistas'   => [],
+                    'fecha_laboral'       => $fechaLab,
+                    'turno'               => $turnoNorm,
+                    'universo'            => 0,
+                    'validados'           => 0,
+                    'renombrados'         => 0,
+                    'capturistas'         => [],
+                    'muestreos_generados' => (int) ($conteoGeneradosPorLlave[$key] ?? 0),
                 ];
             }
 
@@ -290,14 +287,6 @@ class MuestreoController extends Controller
         // Bloquear generación de muestreos del día en curso o fechas futuras: solo días anteriores
         if ($fechaObjetivo >= date('Y-m-d')) {
             return back()->with('error', "No se puede generar el muestreo del día en curso ({$fechaObjetivo}). Solo se permiten lotes de días anteriores.");
-        }
-
-        $existente = ControlMuestreo::where('fecha_laboral', $fechaObjetivo)
-            ->whereRaw('LOWER(turno) = ?', [strtolower($turnoObjetivo)])
-            ->first();
-
-        if ($existente) {
-            return back()->with('error', "Ya existe un muestreo generado para {$fechaObjetivo} ({$turnoObjetivo}).");
         }
 
         // Obtener los registros de auditoria_sellos correspondientes a esa Fecha Laboral y Turno
