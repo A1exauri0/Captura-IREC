@@ -142,17 +142,43 @@ class MuestreoController extends Controller
     /**
      * Vista principal de Gestión de Muestreos (Por Hacer y Generados/Hechos).
      */
+    /**
+     * Determina si el usuario en sesión debe ver únicamente los lotes de su turno asignado.
+     * Solo superadmin, administrador y Estadísticas pueden ver todos los turnos.
+     */
+    private function obtenerRestriccionTurnoUsuario(): array
+    {
+        $usuario = Auth::user();
+        $verTodos = $usuario && $usuario->hasAnyRole(['superadmin', 'administrador', 'Estadísticas']);
+        $turnoUsuario = $usuario
+            ? self::normalizarTurno($usuario->turnoRelacion?->nombre ?? $usuario->turno ?? 'Matutino')
+            : 'Matutino';
+
+        return [
+            'restringir' => !$verTodos,
+            'turno'      => $turnoUsuario,
+        ];
+    }
+
     public function index(Request $request)
     {
-        // 1. Obtener muestreos ya generados
-        $muestreosGenerados = ControlMuestreo::with('creador')
-            ->orderByDesc('fecha_laboral')
-            ->orderByDesc('id')
-            ->get();
+        $restTurno = $this->obtenerRestriccionTurnoUsuario();
+        $restringirPorTurno = $restTurno['restringir'];
+        $turnoUsuario = $restTurno['turno'];
 
+        // 1. Obtener muestreos ya generados (filtrados por turno del usuario salvo Admin/Estadísticas)
+        $queryGenerados = ControlMuestreo::with('creador')
+            ->orderByDesc('fecha_laboral')
+            ->orderByDesc('id');
+        if ($restringirPorTurno) {
+            $queryGenerados->whereRaw('LOWER(turno) = ?', [strtolower($turnoUsuario)]);
+        }
+        $muestreosGenerados = $queryGenerados->get();
+
+        // Llaves de TODOS los generados (para no mostrar como "Por Hacer" ninguno ya creado)
         $llavesGeneradas = [];
-        foreach ($muestreosGenerados as $mg) {
-            $llavesGeneradas[$mg->fecha_laboral . '|' . strtolower($mg->turno)] = $mg;
+        foreach (ControlMuestreo::select('fecha_laboral', 'turno')->get() as $mg) {
+            $llavesGeneradas[$mg->fecha_laboral . '|' . strtolower($mg->turno)] = true;
         }
 
         // 2. Agrupar lo trabajado en auditoria_sellos por Fecha Laboral + Turno (omitiendo PDFs marcados para rotación)
@@ -181,6 +207,9 @@ class MuestreoController extends Controller
                 continue;
             }
             $turnoNorm = self::normalizarTurno($r->turno_raw);
+            if ($restringirPorTurno && strcasecmp($turnoNorm, $turnoUsuario) !== 0) {
+                continue;
+            }
             $fechaLab = self::obtenerFechaLaboral($r->fecha_hora, $turnoNorm);
             $key = $fechaLab . '|' . strtolower($turnoNorm);
 
@@ -252,6 +281,11 @@ class MuestreoController extends Controller
         $fechaObjetivo = $data['fecha_laboral'];
         $turnoObjetivo = self::normalizarTurno($data['turno']);
         $regla = $data['regla'] ?? 'confianza_95_e4';
+
+        $restTurno = $this->obtenerRestriccionTurnoUsuario();
+        if ($restTurno['restringir'] && strcasecmp($turnoObjetivo, $restTurno['turno']) !== 0) {
+            return back()->with('error', "Solo puedes generar muestreos de tu turno asignado ({$restTurno['turno']}).");
+        }
 
         // Bloquear generación de muestreos del día en curso o fechas futuras: solo días anteriores
         if ($fechaObjetivo >= date('Y-m-d')) {
@@ -420,6 +454,10 @@ class MuestreoController extends Controller
     public function detalle(int $id)
     {
         $control = ControlMuestreo::findOrFail($id);
+        $restTurno = $this->obtenerRestriccionTurnoUsuario();
+        if ($restTurno['restringir'] && strcasecmp(self::normalizarTurno((string) $control->turno), $restTurno['turno']) !== 0) {
+            abort(403, 'Este lote de muestreo pertenece a otro turno.');
+        }
         $archivos = ArchivoMuestreo::with([
                 'capturista:id,name,user',
                 'revisorCalidad:id,name,user',
@@ -445,6 +483,10 @@ class MuestreoController extends Controller
     public function destroy(int $id)
     {
         $control = ControlMuestreo::findOrFail($id);
+        $restTurno = $this->obtenerRestriccionTurnoUsuario();
+        if ($restTurno['restringir'] && strcasecmp(self::normalizarTurno((string) $control->turno), $restTurno['turno']) !== 0) {
+            abort(403, 'Este lote de muestreo pertenece a otro turno.');
+        }
         $info = "{$control->fecha_laboral} ({$control->turno})";
         $control->delete();
 
@@ -1294,6 +1336,10 @@ class MuestreoController extends Controller
     public function exportarExcelLote(int $id)
     {
         $control = ControlMuestreo::findOrFail($id);
+        $restTurno = $this->obtenerRestriccionTurnoUsuario();
+        if ($restTurno['restringir'] && strcasecmp(self::normalizarTurno((string) $control->turno), $restTurno['turno']) !== 0) {
+            abort(403, 'Este lote de muestreo pertenece a otro turno.');
+        }
         $nombreHoja = $this->obtenerNombreHojaMuestreo($control);
         return $this->generarRespuestaExcelMuestreos(collect([$control]), "Validacion_{$nombreHoja}.xlsx");
     }
@@ -1303,9 +1349,13 @@ class MuestreoController extends Controller
      */
     public function exportarExcelTodos()
     {
-        $controles = ControlMuestreo::orderBy('fecha_laboral', 'asc')
-            ->orderBy('id', 'asc')
-            ->get();
+        $restTurno = $this->obtenerRestriccionTurnoUsuario();
+        $query = ControlMuestreo::orderBy('fecha_laboral', 'asc')
+            ->orderBy('id', 'asc');
+        if ($restTurno['restringir']) {
+            $query->whereRaw('LOWER(turno) = ?', [strtolower($restTurno['turno'])]);
+        }
+        $controles = $query->get();
 
         if ($controles->isEmpty()) {
             return back()->with('error', 'No hay lotes de muestreo generados para exportar.');
