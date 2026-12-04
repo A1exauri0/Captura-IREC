@@ -86,6 +86,10 @@ const CapturaProcesos = (() => {
             lblCaptura.className = "px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-300 text-xs font-bold";
         }
 
+        if (typeof window !== 'undefined' && typeof window.establecerModoInconsistenciaImagen === 'function') {
+            window.establecerModoInconsistenciaImagen(false, true);
+        }
+
         const btnRen = document.getElementById("btnRenombrar");
         if (btnRen) {
             btnRen.disabled = true;
@@ -1193,7 +1197,11 @@ const CapturaProcesos = (() => {
 
             const btnRenOk = document.getElementById("btnRenombrar");
             const btnDupOk = document.getElementById("btnDuplicar");
-            if (ctx.accionEnEspera === "Renombrar") {
+            const bloqPorIncImg = (typeof window !== 'undefined' && !!window.INCONSISTENCIA_IMAGEN_EN_CAPTURA);
+            if (bloqPorIncImg) {
+                if (btnRenOk) btnRenOk.disabled = true;
+                if (btnDupOk) btnDupOk.disabled = true;
+            } else if (ctx.accionEnEspera === "Renombrar") {
                 if (btnRenOk) btnRenOk.disabled = false;
                 if (btnDupOk) btnDupOk.disabled = true;
             } else if (ctx.accionEnEspera === "Duplicar") {
@@ -1328,6 +1336,7 @@ const CapturaProcesos = (() => {
      */
     async function procesarRenombrar(ctx) {
         if (ctx.guardandoCaptura) return;
+        if (typeof window !== 'undefined' && window.INCONSISTENCIA_IMAGEN_EN_CAPTURA) return;
         if (ctx.accionEnEspera === "Duplicar") return;
         if (ctx.listaPdfs.length === 0 || ctx.indiceActual < 0) return;
         const pdf = ctx.listaPdfs[ctx.indiceActual];

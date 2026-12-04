@@ -351,6 +351,13 @@
                         class="px-3 py-2 text-xs font-semibold bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg border border-gray-300 dark:border-gray-600 transition-colors flex items-center justify-center gap-1.5">
                         <i class="fa-solid fa-eraser"></i> Limpiar
                     </button>
+                    @if(($modoOperacion ?? 'captura') !== 'muestreo')
+                        <button id="btnCancelarInconsistenciaImagen" type="button"
+                            class="hidden col-span-2 px-3 py-1.5 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg shadow transition-colors flex items-center justify-center gap-1.5"
+                            title="Cancelar envío a inconsistencia de imagen y desbloquear Renombrar">
+                            <i class="fa-solid fa-xmark"></i> Cancelar Inconsistencia
+                        </button>
+                    @endif
                 </div>
             </div>
         </div>
@@ -2008,12 +2015,20 @@
                             campos[idx + 1].focus();
                             campos[idx + 1].select();
                         } else {
-                            const btnRen = document.getElementById('btnRenombrar');
-                            if (btnRen && !btnRen.disabled) {
-                                if (e.key === 'Enter') btnRen.click();
-                                else btnRen.focus();
+                            if (window.INCONSISTENCIA_IMAGEN_EN_CAPTURA) {
+                                const btnIncAct = document.getElementById('btnInconsistencia');
+                                if (btnIncAct) {
+                                    if (e.key === 'Enter') btnIncAct.click();
+                                    else btnIncAct.focus();
+                                }
                             } else {
-                                campos[0].focus();
+                                const btnRen = document.getElementById('btnRenombrar');
+                                if (btnRen && !btnRen.disabled) {
+                                    if (e.key === 'Enter') btnRen.click();
+                                    else btnRen.focus();
+                                } else {
+                                    campos[0].focus();
+                                }
                             }
                         }
                     } else if (retrocede && idx > 0) {
@@ -2905,6 +2920,46 @@
 
             renderizarChecksCatalogoInc([]);
 
+            const btnCancelarIncImg = document.getElementById('btnCancelarInconsistenciaImagen');
+            window.INCONSISTENCIA_IMAGEN_EN_CAPTURA = false;
+
+            window.establecerModoInconsistenciaImagen = (activo, limpiarChecks = false) => {
+                window.INCONSISTENCIA_IMAGEN_EN_CAPTURA = !!activo;
+                const btnRen = document.getElementById('btnRenombrar');
+                const btnIncActual = document.getElementById('btnInconsistencia');
+
+                if (window.INCONSISTENCIA_IMAGEN_EN_CAPTURA) {
+                    if (btnRen) {
+                        btnRen.disabled = true;
+                        btnRen.title = 'Bloqueado: captura los 9 bloques y presiona Inconsistencia (o Cancelar Inconsistencia).';
+                    }
+                    if (btnIncActual) {
+                        btnIncActual.classList.add('ring-2', 'ring-amber-600', 'ring-offset-1');
+                    }
+                    btnCancelarIncImg?.classList.remove('hidden');
+                } else {
+                    if (btnRen) {
+                        btnRen.title = '';
+                    }
+                    if (btnIncActual) {
+                        btnIncActual.classList.remove('ring-2', 'ring-amber-600', 'ring-offset-1');
+                    }
+                    btnCancelarIncImg?.classList.add('hidden');
+                    if (limpiarChecks) {
+                        ultimoPdfIdModalInc = null;
+                        if (txtComentarioInc) txtComentarioInc.value = '';
+                        renderizarChecksCatalogoInc([]);
+                    }
+                    if (typeof validarInput === 'function') {
+                        validarInput();
+                    }
+                }
+            };
+
+            btnCancelarIncImg?.addEventListener('click', () => {
+                window.establecerModoInconsistenciaImagen(false, true);
+            });
+
             // Interceptar botón Inconsistencia para usar el catálogo con selección múltiple
             const btnInc = document.getElementById('btnInconsistencia');
             const modalInc = document.getElementById('modalInconsistenciaCatalogo');
@@ -2996,10 +3051,11 @@
                 const estadoBloques = verificarBloquesSelloCompletos();
                 if (requiereCapturaBloquesParaInc()) {
                     if (!estadoBloques.completo) {
+                        window.establecerModoInconsistenciaImagen(true);
                         modalInc?.classList.add('hidden');
                         await ctx?.solicitarConfirmacion?.(
                             'Captura requerida (Inconsistencia de Imagen)',
-                            'Para inconsistencias de tipo Imagen debes llenar los 9 bloques del sello antes de enviarla. Tus selecciones se conservarán al volver a presionar Inconsistencia.',
+                            'Para inconsistencias de tipo Imagen debes llenar los 9 bloques del sello antes de enviarla. El botón Renombrar quedará bloqueado; al terminar vuelve a presionar Inconsistencia (o usa "Cancelar Inconsistencia" para abortar).',
                             'fa-pen-to-square',
                             'text-amber-500',
                             false
@@ -3065,6 +3121,7 @@
                     if (autorizoEl) autorizoEl.value = '';
                     ultimoPdfIdModalInc = null;
                     renderizarChecksCatalogoInc([]);
+                    window.establecerModoInconsistenciaImagen(false);
                     if (data.ok && typeof CapturaProcesos !== 'undefined' && typeof ctx !== 'undefined') {
                         if (data.fuera_horario_despues_de_guardar) {
                             await ctx.solicitarConfirmacion(
