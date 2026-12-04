@@ -902,6 +902,7 @@ class PdfCacheService
         $dir = $this->directorio();
         $maxBytes = max(256, (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480)) * 1024 * 1024;
         $ttlSec = max(1, (int) config('services.stellum_bridge.pdf_cache_ttl_h', 12)) * 3600;
+        $completedTtlSec = max(60, (int) config('services.stellum_bridge.pdf_cache_completed_ttl_min', 10) * 60);
         $ahora = time();
 
         $deleted = 0;
@@ -996,8 +997,8 @@ class PdfCacheService
                 continue;
             }
 
-            // Borrar descartados (para_trabajar=0), completados con más de 1 hora o expirados por TTL
-            if (isset($descartadosIds[$id]) || (isset($completadosIds[$id]) && $edad > 3600) || $edad > $ttlSec) {
+            // Borrar descartados (para_trabajar=0), completados tras PDF_CACHE_COMPLETED_TTL_MIN (default 10 min) o expirados por TTL
+            if (isset($descartadosIds[$id]) || (isset($completadosIds[$id]) && $edad > $completedTtlSec) || $edad > $ttlSec) {
                 if (@unlink($file)) {
                     $deleted++;
                     $freedBytes += $size;
