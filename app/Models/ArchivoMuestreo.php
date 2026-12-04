@@ -24,6 +24,7 @@ class ArchivoMuestreo extends Model
         'calidad_user_id',
         'estado',
         'es_correcto',
+        'error_valido',
         'detalles',
         'tomado_en',
         'completado_en',
@@ -32,6 +33,7 @@ class ArchivoMuestreo extends Model
     protected $casts = [
         'paginas'       => 'integer',
         'es_correcto'   => 'boolean',
+        'error_valido'  => 'boolean',
         'tomado_en'     => 'datetime',
         'completado_en' => 'datetime',
     ];

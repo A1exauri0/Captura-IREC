@@ -279,6 +279,7 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/{id}/excel', [MuestreoController::class, 'exportarExcelLote'])->name('excel');
             Route::get('/{id}/detalle', [MuestreoController::class, 'detalle'])->name('detalle');
             Route::get('/archivo/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
+            Route::post('/archivo/{id}/validar-error', [MuestreoController::class, 'marcarErrorValido'])->name('validar_error');
             Route::delete('/{id}', [MuestreoController::class, 'destroy'])->name('destroy');
         });
 

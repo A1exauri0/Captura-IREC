@@ -467,6 +467,41 @@ class MuestreoController extends Controller
     }
 
     /**
+     * Marca si un error detectado en un registro de muestreo es válido (true), erróneo (false) o sin revisar (null).
+     */
+    public function marcarErrorValido(Request $request, int $id)
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403
+        );
+
+        $item = ArchivoMuestreo::with('controlMuestreo')->findOrFail($id);
+        if ($item->controlMuestreo) {
+            $restTurno = $this->obtenerRestriccionTurnoUsuario();
+            if ($restTurno['restringir'] && strcasecmp(self::normalizarTurno((string) $item->controlMuestreo->turno), $restTurno['turno']) !== 0) {
+                abort(403, 'Este lote de muestreo pertenece a otro turno.');
+            }
+        }
+
+        $data = $request->validate([
+            'error_valido' => 'nullable|boolean',
+        ]);
+
+        $item->error_valido = array_key_exists('error_valido', $data) && $data['error_valido'] !== null
+            ? (bool) $data['error_valido']
+            : null;
+        $item->save();
+
+        return response()->json([
+            'ok'           => true,
+            'id'           => $item->id,
+            'error_valido' => $item->error_valido,
+        ]);
+    }
+
+    /**
      * Elimina un muestreo para poder regenerarlo con otra regla si aún se requiere.
      */
     public function destroy(int $id)

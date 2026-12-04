@@ -256,6 +256,7 @@
                                     <th>Capturista</th>
                                     <th>Validador / Calidad</th>
                                     <th>Estado</th>
+                                    <th class="text-center text-nowrap">Validación Error</th>
                                 </tr>
                             </thead>
                             <tbody id="tbodyDetalleMuestreo"></tbody>
@@ -353,7 +354,7 @@
                 }
 
                 if (filtrados.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-3 text-muted">Sin resultados para el filtro seleccionado.</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="9" class="text-center py-3 text-muted">Sin resultados para el filtro seleccionado.</td></tr>';
                     return;
                 }
 
@@ -392,6 +393,30 @@
                            </div>`
                         : (btnOmitirHtml || '<span class="text-muted">—</span>');
 
+                    const esErrorRow = (a.es_correcto === false || a.accion_muestreo === 'rechazado' || a.accion_muestreo === 'renombrado');
+                    let validacionErrorCelda = '<span class="text-muted">—</span>';
+                    if (esErrorRow) {
+                        const esValido = a.error_valido === true || a.error_valido === 1;
+                        const esErroneo = a.error_valido === false || a.error_valido === 0;
+                        if (PUEDE_OMITIR_MUESTREO) {
+                            validacionErrorCelda = `
+                                <div class="d-inline-flex align-items-center justify-content-center text-nowrap" style="gap: 8px;">
+                                    <label class="mb-0 d-inline-flex align-items-center px-1.5 py-0.5 rounded border ${esValido ? 'bg-emerald-50 border-emerald-400 text-success font-weight-bold' : 'bg-white border-slate-200 text-slate-600'}" style="cursor: pointer; gap: 4px;" title="Error válido (true)">
+                                        <input type="checkbox" class="chk-validar-error-muestreo" data-archivo-id="${a.id}" data-valor="1" ${esValido ? 'checked' : ''} style="cursor: pointer;">
+                                        <span>Válido</span>
+                                    </label>
+                                    <label class="mb-0 d-inline-flex align-items-center px-1.5 py-0.5 rounded border ${esErroneo ? 'bg-red-50 border-red-400 text-danger font-weight-bold' : 'bg-white border-slate-200 text-slate-600'}" style="cursor: pointer; gap: 4px;" title="Error erróneo (false)">
+                                        <input type="checkbox" class="chk-validar-error-muestreo" data-archivo-id="${a.id}" data-valor="0" ${esErroneo ? 'checked' : ''} style="cursor: pointer;">
+                                        <span>Erróneo</span>
+                                    </label>
+                                </div>`;
+                        } else {
+                            validacionErrorCelda = esValido
+                                ? '<span class="badge badge-success">Válido</span>'
+                                : (esErroneo ? '<span class="badge badge-danger">Erróneo</span>' : '<span class="badge badge-light border text-muted">Sin revisar</span>');
+                        }
+                    }
+
                     return `<tr>
                                     <td class="px-3">${i + 1}</td>
                                     <td class="font-mono font-weight-bold">${escaparHtml(a.archivo_capturado || '-')}</td>
@@ -401,6 +426,7 @@
                                     <td>${escaparHtml(a.capturista ? a.capturista.name : '-')}</td>
                                     <td>${escaparHtml(a.revisor_calidad ? a.revisor_calidad.name : 'Libre')}</td>
                                     <td>${escaparHtml(a.estado)}</td>
+                                    <td class="text-center">${validacionErrorCelda}</td>
                                 </tr>`;
                 }).join('');
             }
@@ -546,6 +572,49 @@
                 }
             });
 
+            tbody?.addEventListener('change', async function (e) {
+                const chk = e.target.closest('.chk-validar-error-muestreo');
+                if (!chk) return;
+
+                const id = Number(chk.dataset.archivoId || 0);
+                if (!id) return;
+
+                const nuevoValor = chk.checked ? (chk.dataset.valor === '1') : null;
+                const td = chk.closest('td');
+                const checks = td ? Array.from(td.querySelectorAll('.chk-validar-error-muestreo')) : [chk];
+                checks.forEach(c => { c.disabled = true; });
+
+                try {
+                    const resp = await fetch(`{{ url('/admin/muestreo/archivo') }}/${id}/validar-error`, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': CSRF_TOKEN,
+                        },
+                        body: JSON.stringify({ error_valido: nuevoValor }),
+                    });
+                    const data = await resp.json();
+                    if (!resp.ok || !data.ok) {
+                        throw new Error(data.mensaje || 'No se pudo guardar la validación.');
+                    }
+                    const item = archivosDetalleActual.find(x => Number(x.id) === id);
+                    if (item) {
+                        item.error_valido = data.error_valido;
+                    }
+                    renderTablaDetalle();
+                } catch (err) {
+                    checks.forEach(c => { c.disabled = false; });
+                    chk.checked = !chk.checked;
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo guardar.' });
+                    } else {
+                        alert(err.message || 'No se pudo guardar.');
+                    }
+                }
+            });
+
             filtroCapturista?.addEventListener('change', renderTablaDetalle);
             filtroAccion?.addEventListener('change', renderTablaDetalle);
             inputBuscar?.addEventListener('input', renderTablaDetalle);
@@ -558,7 +627,7 @@
                     if (filtroAccion) filtroAccion.value = '';
                     if (inputBuscar) inputBuscar.value = '';
                     if (lblConteo) lblConteo.textContent = '';
-                    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-3">Cargando...</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="9" class="text-center py-3">Cargando...</td></tr>';
                     $('#modalDetalleMuestreo').modal('show');
                     try {
                         const res = await fetch(this.dataset.url);
@@ -569,7 +638,7 @@
                         poblarFiltroCapturistas();
                         renderTablaDetalle();
                     } catch (e) {
-                        tbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-3">${escaparHtml(e.message)}</td></tr>`;
+                        tbody.innerHTML = `<tr><td colspan="9" class="text-center text-danger py-3">${escaparHtml(e.message)}</td></tr>`;
                     }
                 });
             });
