@@ -1137,8 +1137,9 @@ class PdfCacheService
     }
 
     /**
-     * Obtiene directamente los siguientes $lote PDFs pendientes que aún NO están en caché SSD (cacheado = 0),
-     * priorizando primero cualquier archivo en_captura que falte en disco.
+     * Obtiene directamente los siguientes $lote PDFs pendientes futuros (sin asignar, cacheado = 0)
+     * para precarga en caché SSD. Omite los PDFs actualmente en_captura para no duplicar descargas
+     * cuando el capturista los está leyendo directamente por VPN (y si no usa VPN, verPdf() los descarga al vuelo).
      *
      * @return array{ok:bool,error:?string,items:array<int,array<string,mixed>>}
      */
@@ -1146,52 +1147,14 @@ class PdfCacheService
     {
         $lote = max(1, min($lote, 500));
         $candidatos = [];
-        $hashesVistos = [];
 
-        // 1. Priorizar activos en_captura que aún falten en disco
-        if (Schema::hasTable('archivos_sesiones')) {
-            $sesionesActivas = ArchivoSesion::where('estado', 'en_captura')
-                ->whereNotNull('indice_pdf_id')
-                ->orderBy('id')
-                ->get(['indice_pdf_id', 'archivo_nombre', 'hash_pdf', 'paginas']);
-
-            foreach ($sesionesActivas as $s) {
-                $sid = (int) $s->indice_pdf_id;
-                if ($sid <= 0 || isset($candidatos[$sid]) || $this->existeEnCache($sid) || $this->esExcluidoDeCache($sid)) {
-                    continue;
-                }
-                $h = strtolower(trim((string) ($s->hash_pdf ?? '')));
-                if ($h !== '' && isset($hashesVistos[$h])) {
-                    continue;
-                }
-                if ($h !== '') {
-                    $hashesVistos[$h] = true;
-                }
-                $candidatos[$sid] = [
-                    'id'         => $sid,
-                    'nombre'     => (string) ($s->archivo_nombre ?? ('PDF #' . $sid)),
-                    'delegacion' => null,
-                    'paginas'    => (int) ($s->paginas ?? 0),
-                    'hash'       => $s->hash_pdf,
-                    'en_captura' => true,
-                ];
-                if (count($candidatos) >= $lote) {
-                    break;
-                }
-            }
-        }
-
-        // 2. Siguientes pendientes con cacheado = 0 en índice local
+        // Siguientes pendientes futuros (asignado_a IS NULL, trabajado = 0, cacheado = 0) en índice local
         $indiceLocal = app(IndicePdfLocalService::class);
         if ($indiceLocal->estaActivo()) {
-            $faltan = max(0, $lote - count($candidatos));
-            if ($faltan > 0) {
-                $idsYaMap = array_fill_keys(array_keys($candidatos), true);
-                $siguientes = $indiceLocal->proximosEnCola($tipo, $faltan, $hashesVistos, $idsYaMap, true);
-                foreach ($siguientes as $lid => $lmeta) {
-                    if (!$this->existeEnCache((int) $lid)) {
-                        $candidatos[$lid] = $lmeta;
-                    }
+            $siguientes = $indiceLocal->proximosEnCola($tipo, $lote, [], [], true);
+            foreach ($siguientes as $lid => $lmeta) {
+                if (!$this->existeEnCache((int) $lid)) {
+                    $candidatos[$lid] = $lmeta;
                 }
             }
 
