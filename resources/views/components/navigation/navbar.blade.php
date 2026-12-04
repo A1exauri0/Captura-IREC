@@ -85,9 +85,16 @@
                     <span class="font-weight-bold text-xs uppercase text-slate-700">
                         <i class="fa-solid fa-bell text-sky-700 mr-1.5"></i> Recientes (24h)
                     </span>
-                    <span id="navbarNotifBadgeText" class="badge badge-info">
-                        {{ $pendientesAuthCount }} pendientes
-                    </span>
+                    <div class="d-flex align-items-center" style="gap: 6px;">
+                        <button type="button" onclick="event.stopPropagation(); window.reproducirSonidoAutorizacion?.(true);"
+                                class="btn btn-xs btn-light border px-1.5 py-0 text-slate-600"
+                                title="Probar / activar sonido de alertas">
+                            <i class="fa-solid fa-volume-high" style="font-size: 0.7rem;"></i>
+                        </button>
+                        <span id="navbarNotifBadgeText" class="badge badge-info">
+                            {{ $pendientesAuthCount }} pendientes
+                        </span>
+                    </div>
                 </div>
 
                 <div id="navbarNotifList" class="custom-scroll" style="max-height: 310px; overflow-y: auto;">
@@ -471,6 +478,85 @@
     })();
 
     document.addEventListener('DOMContentLoaded', function () {
+        // Audio de notificación: usa public/audio/autorizacion.wav con respaldo Web Audio API
+        const URL_AUDIO_NOTIF = "{{ asset('audio/autorizacion.wav') }}";
+        let audioNotifEl = null;
+        let authAudioCtx = null;
+        let ultimoSonidoAuthTs = 0;
+
+        function obtenerAudioEl() {
+            if (!audioNotifEl) {
+                audioNotifEl = new Audio(URL_AUDIO_NOTIF);
+                audioNotifEl.preload = 'auto';
+                audioNotifEl.volume = 1.0;
+            }
+            return audioNotifEl;
+        }
+
+        function asegurarAudioCtx() {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return null;
+            if (!authAudioCtx) {
+                try { authAudioCtx = new Ctx(); } catch (_) { return null; }
+            }
+            if (authAudioCtx && authAudioCtx.state === 'suspended') {
+                authAudioCtx.resume().catch(() => {});
+            }
+            return authAudioCtx;
+        }
+
+        // Desbloquear reproducción en la primera interacción del usuario
+        ['pointerdown', 'click', 'keydown', 'touchstart'].forEach(ev => {
+            document.addEventListener(ev, () => {
+                obtenerAudioEl().load();
+                asegurarAudioCtx();
+            }, { once: true, passive: true });
+        });
+
+        window.reproducirSonidoAutorizacion = async function (forzarPrueba = false) {
+            const ahora = Date.now();
+            if (!forzarPrueba && (ahora - ultimoSonidoAuthTs < 1500)) return; // Evitar doble sonido
+            ultimoSonidoAuthTs = ahora;
+
+            // 1. Intentar reproducir public/audio/autorizacion.wav
+            try {
+                const el = obtenerAudioEl();
+                el.pause();
+                el.currentTime = 0;
+                await el.play();
+                return;
+            } catch (_) {
+                // Fallback a timbre Web Audio API si falla el archivo o autoplay
+            }
+
+            const ctx = asegurarAudioCtx();
+            if (!ctx) return;
+            try {
+                if (ctx.state === 'suspended') {
+                    await ctx.resume();
+                }
+                const now = ctx.currentTime + 0.02;
+                const notas = [
+                    { freq: 880.0,   start: 0.00, dur: 0.18, vol: 0.55 },
+                    { freq: 1174.66, start: 0.18, dur: 0.24, vol: 0.60 },
+                    { freq: 1318.51, start: 0.44, dur: 0.32, vol: 0.55 },
+                ];
+                notas.forEach(n => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(n.freq, now + n.start);
+                    gain.gain.setValueAtTime(0.001, now + n.start);
+                    gain.gain.linearRampToValueAtTime(n.vol, now + n.start + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + n.start);
+                    osc.stop(now + n.start + n.dur + 0.03);
+                });
+            } catch (_) {}
+        };
+
         function agregarNotificacionNavbar(peticion) {
             const badge = document.getElementById('navbarAuthPendientesCount');
             const badgeText = document.getElementById('navbarNotifBadgeText');
@@ -515,6 +601,9 @@
                 window.Echo.channel('autorizaciones-captura')
                     .listen('.peticion.actualizada', function (e) {
                         if (e.evento === 'nueva_peticion') {
+                            if (typeof window.reproducirSonidoAutorizacion === 'function') {
+                                window.reproducirSonidoAutorizacion();
+                            }
                             agregarNotificacionNavbar(e.peticion || {});
                             if (typeof Swal !== 'undefined') {
                                 Swal.fire({
@@ -535,6 +624,9 @@
                     })
                     .listen('.inconsistencia.reportada', function (e) {
                         const inc = e.inconsistencia || {};
+                        if (typeof window.reproducirSonidoAutorizacion === 'function') {
+                            window.reproducirSonidoAutorizacion();
+                        }
                         agregarNotificacionNavbar({
                             capturista: inc.capturista || 'Capturista',
                             tipo_peticion: 'Inconsistencia ' + (inc.inconsistencia_codigo || ''),

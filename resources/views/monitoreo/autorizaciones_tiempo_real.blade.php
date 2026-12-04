@@ -43,6 +43,12 @@
                     </p>
                 </div>
                 <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                    <button type="button"
+                            onclick="window.reproducirSonidoAutorizacion?.(true);"
+                            class="btn btn-sm btn-outline-primary font-weight-bold"
+                            title="Haz clic para activar y probar el sonido de alertas en esta pestaña">
+                        <i class="fa-solid fa-volume-high mr-1"></i> Probar Sonido
+                    </button>
                     <a href="{{ route('admin.autorizaciones.historial') }}"
                        class="btn btn-sm btn-outline-secondary font-weight-bold">
                         <i class="fa-solid fa-clock-rotate-left mr-1"></i> Ver Historial Realizadas
@@ -124,6 +130,7 @@
 <script>
 $(document).ready(function() {
     let peticionesActualesMap = {};
+    let idsPendientesVistos = null;
 
     function cargarPeticiones() {
         const estado = $('#filtroEstadoPeticion').val();
@@ -140,6 +147,23 @@ $(document).ready(function() {
             success: function(res) {
                 const lista = res.peticiones || [];
                 const kpis = res.kpis || { pendientes: 0, autorizadas: 0, rechazadas: 0, total: 0 };
+
+                // Detectar nuevas peticiones pendientes (respaldo por polling si WebSocket no llegó)
+                const pendientesIds = lista.filter(item => item.estado === 'pendiente').map(item => Number(item.id));
+                if (idsPendientesVistos === null) {
+                    idsPendientesVistos = new Set(pendientesIds);
+                } else {
+                    let hayNueva = false;
+                    pendientesIds.forEach(pid => {
+                        if (!idsPendientesVistos.has(pid)) {
+                            hayNueva = true;
+                            idsPendientesVistos.add(pid);
+                        }
+                    });
+                    if (hayNueva && typeof window.reproducirSonidoAutorizacion === 'function') {
+                        window.reproducirSonidoAutorizacion();
+                    }
+                }
 
                 $('#badgeTotalPeticiones').text(`${lista.length} solicitudes mostradas`);
 
@@ -279,99 +303,47 @@ $(document).ready(function() {
         });
     });
 
-    const PERSONAL_IREC_AUTORIZACION = [
-        'Jonatan Christopher Soriano Arévalo',
-        'Isaac Eduardo Jiménez Gómez',
-        'Rosa Ileana Constantino Durán',
-        'Pedro Barragán Gordillo',
-    ];
-
     $(document).on('click', '.btn-resolver-peticion', function() {
-        const id = $(this).data('id');
-        const decision = $(this).data('decision');
-        const capturista = $(this).data('capturista');
+        const $btn = $(this);
+        if ($btn.prop('disabled')) return;
 
-        const esAutorizar = decision === 'autorizada';
-        const opcionesHtml = PERSONAL_IREC_AUTORIZACION
-            .map(nombre => `<option value="${nombre}">${nombre} (Editor)</option>`)
-            .join('');
+        const id = $btn.data('id');
+        const decision = $btn.data('decision');
+        const $filaBtns = $btn.closest('td').find('.btn-resolver-peticion');
+        $filaBtns.prop('disabled', true);
+        $btn.html('<i class="fa-solid fa-spinner fa-spin"></i>');
 
-        const swalConfig = esAutorizar
-            ? {
-                title: `¿Autorizar petición #${id}?`,
-                html: `
-                    <p class="text-sm text-muted mb-3">Capturista: <strong>${capturista}</strong></p>
-                    <div class="text-left mb-3">
-                        <label for="swalAutorizoIrec" class="small font-weight-bold d-block mb-1">Personal del IREC que autorizó (opcional):</label>
-                        <select id="swalAutorizoIrec" class="form-control form-control-sm">
-                            <option value="">-- Ninguno / Dejar vacío --</option>
-                            ${opcionesHtml}
-                        </select>
-                    </div>
-                    <div class="text-left">
-                        <label for="swalComentarioAuth" class="small font-weight-bold d-block mb-1">Observación adicional (opcional):</label>
-                        <input type="text" id="swalComentarioAuth" class="form-control form-control-sm" placeholder="Comentario u observación opcional...">
-                    </div>
-                `,
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonColor: '#10b981',
-                confirmButtonText: 'Sí, Autorizar Ahora',
-                cancelButtonText: 'Cancelar',
-                preConfirm: () => {
-                    const autorizo = (document.getElementById('swalAutorizoIrec')?.value || '').trim();
-                    const nota = (document.getElementById('swalComentarioAuth')?.value || '').trim();
-                    if (autorizo) {
-                        return nota ? `Autorizó: ${autorizo} | ${nota}` : `Autorizó: ${autorizo}`;
-                    }
-                    return nota;
-                }
-            }
-            : {
-                title: `¿Rechazar petición #${id}?`,
-                text: `Capturista: ${capturista}`,
-                input: 'text',
-                inputPlaceholder: 'Comentario u observación opcional...',
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonColor: '#ef4444',
-                confirmButtonText: 'Sí, Rechazar',
-                cancelButtonText: 'Cancelar'
-            };
-
-        Swal.fire(swalConfig).then((result) => {
-            if (result.isConfirmed) {
-                const baseResolverUrl = "{{ url('/admin/autorizaciones') }}";
-                $.ajax({
-                    url: `${baseResolverUrl}/${id}/resolver`,
-                    type: 'POST',
-                    data: {
-                        _token: "{{ csrf_token() }}",
-                        decision: decision,
-                        comentario: result.value || ''
-                    },
-                    success: function(res) {
-                        cargarPeticiones();
-                        Swal.fire({
-                            toast: true,
-                            position: 'top-end',
-                            icon: 'success',
-                            title: res.mensaje,
-                            showConfirmButton: false,
-                            timer: 2500
-                        });
-                    },
-                    error: function(xhr) {
-                        const msg = (xhr.responseJSON && xhr.responseJSON.mensaje) || 'No se pudo resolver la petición.';
-                        Swal.fire({
-                            toast: true,
-                            position: 'top-end',
-                            icon: 'error',
-                            title: msg,
-                            showConfirmButton: false,
-                            timer: 3000
-                        });
-                    }
+        const baseResolverUrl = "{{ url('/admin/autorizaciones') }}";
+        $.ajax({
+            url: `${baseResolverUrl}/${id}/resolver`,
+            type: 'POST',
+            data: {
+                _token: "{{ csrf_token() }}",
+                decision: decision,
+                comentario: ''
+            },
+            success: function(res) {
+                cargarPeticiones();
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: 'success',
+                    title: res.mensaje,
+                    showConfirmButton: false,
+                    timer: 2500
+                });
+            },
+            error: function(xhr) {
+                $filaBtns.prop('disabled', false);
+                cargarPeticiones();
+                const msg = (xhr.responseJSON && xhr.responseJSON.mensaje) || 'No se pudo resolver la petición.';
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: 'error',
+                    title: msg,
+                    showConfirmButton: false,
+                    timer: 3000
                 });
             }
         });
@@ -386,6 +358,9 @@ $(document).ready(function() {
             window.Echo.channel('autorizaciones-captura')
                 .listen('.peticion.actualizada', function(e) {
                     console.log('⚡ Evento WebSocket de autorización recibido:', e);
+                    if (e && e.evento === 'nueva_peticion' && typeof window.reproducirSonidoAutorizacion === 'function') {
+                        window.reproducirSonidoAutorizacion();
+                    }
                     cargarPeticiones();
                 });
         } catch (err) {

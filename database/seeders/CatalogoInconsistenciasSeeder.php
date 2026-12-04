@@ -26,7 +26,7 @@ class CatalogoInconsistenciasSeeder extends Seeder
             ['codigo' => 'OI', 'tipo' => 'imagenes', 'motivo_rechazo' => 'ORDEN INCORRECTO', 'accion_correctiva' => 'Reordenar páginas de PDF'],
             ['codigo' => 'HR', 'tipo' => 'imagenes', 'motivo_rechazo' => 'Hojas repetidas', 'accion_correctiva' => 'Revisar'],
             ['codigo' => 'EH', 'tipo' => 'imagenes', 'motivo_rechazo' => 'EXCESO DE HOJAS', 'accion_correctiva' => 'Remover hojas en exceso'],
-            ['codigo' => 'SPCS', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SELLO DE PRIMERA Y CUARTA SECCIÓN', 'accion_correctiva' => 'Revisar'],
+            ['codigo' => 'SPCS', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SELLO DE PRIMERA Y CUARTA SECCIÓN (1ERA Y 4TA)', 'accion_correctiva' => 'Revisar'],
             ['codigo' => 'ELH', 'tipo' => 'imagenes', 'motivo_rechazo' => 'ELIMINACION DE HOJAS', 'accion_correctiva' => 'Eliminar hojas del documento'],
 
             // Tipo: indexacion
@@ -36,6 +36,7 @@ class CatalogoInconsistenciasSeeder extends Seeder
             ['codigo' => 'NC', 'tipo' => 'indexacion', 'motivo_rechazo' => 'NO COINCIDEN ANEXO CON REGISTRO', 'accion_correctiva' => 'Cotejar anexo contra registro original'],
             ['codigo' => 'RS', 'tipo' => 'indexacion', 'motivo_rechazo' => 'REQUIERE SEPARADO', 'accion_correctiva' => 'Separar documentos en archivos individuales'],
             ['codigo' => 'SS', 'tipo' => 'indexacion', 'motivo_rechazo' => 'SIN SELLO', 'accion_correctiva' => 'Verificar sello en libro físico'],
+            ['codigo' => 'DS', 'tipo' => 'indexacion', 'motivo_rechazo' => 'DOBLE SELLO', 'accion_correctiva' => 'Revisar sellos del documento'],
         ];
 
         foreach ($items as $item) {

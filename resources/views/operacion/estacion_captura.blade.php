@@ -2715,7 +2715,7 @@
             const alertaCapturaImgInc = document.getElementById('alertaCapturaImagenInc');
             const contComentarioInc = document.getElementById('contenedorComentarioInc');
             const txtComentarioInc = document.getElementById('txtComentarioInconsistencia');
-            const CODIGOS_IMG_SIN_CAPTURA = ['NL', 'AD'];
+            const CODIGOS_IMG_SIN_CAPTURA = ['NL', 'AD', 'R10', 'SPCS'];
             let ultimoPdfIdModalInc = null;
 
             const obtenerCodigosIncSeleccionados = () => {
@@ -2740,7 +2740,16 @@
                 if (!items.length) return false;
                 const tieneIndexacion = items.some(it => String(it.tipo || 'imagenes').toLowerCase() === 'indexacion');
                 if (tieneIndexacion) return false;
-                const tieneSinCaptura = items.some(it => CODIGOS_IMG_SIN_CAPTURA.includes(String(it.codigo || '').toUpperCase()));
+                const tieneSinCaptura = items.some(it => {
+                    const cod = String(it.codigo || '').toUpperCase();
+                    const mot = String(it.motivo_rechazo || '').toLowerCase();
+                    return Number(it.id || 0) === 26
+                        || CODIGOS_IMG_SIN_CAPTURA.includes(cod)
+                        || cod.includes('1ERA')
+                        || mot.includes('1era y 4ta')
+                        || mot.includes('1ra y 4ta')
+                        || mot.includes('primera y cuarta');
+                });
                 return !tieneSinCaptura;
             };
 
@@ -2830,7 +2839,7 @@
                 };
 
                 contChecksInc.innerHTML =
-                    renderGrupo('Imágenes (requiere capturar sello, excepto NL/AD)', 'fa-solid fa-image', 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', imgs)
+                    renderGrupo('Imágenes (requiere capturar sello, excepto NL, AD, R10, SPCS / 1era y 4ta)', 'fa-solid fa-image', 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', imgs)
                     + renderGrupo('Criterios / Indexación', 'fa-solid fa-list-check', 'bg-orange-100 text-orange-900 dark:bg-orange-900/50 dark:text-orange-200', crits);
 
                 contChecksInc.querySelectorAll('input[type="checkbox"]').forEach((chk) => {

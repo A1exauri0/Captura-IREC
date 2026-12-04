@@ -268,8 +268,14 @@
 @endsection
 
 @section('pos-script')
+    @php
+        $puedeOmitirMuestreo = auth()->user() && auth()->user()->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']);
+    @endphp
     <script>
         (function () {
+            const PUEDE_OMITIR_MUESTREO = @json((bool) $puedeOmitirMuestreo);
+            const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}';
+            let urlDetalleActual = null;
             let archivosDetalleActual = [];
             const tbody = document.getElementById('tbodyDetalleMuestreo');
             const titulo = document.getElementById('lblTituloDetalleMuestreo');
@@ -363,14 +369,26 @@
 
                     const detalleTxt = escaparHtml(a.detalles || a.archivo_muestreo || '—');
                     const urlPdf = a.url_pdf || '';
-                    const pdfCelda = urlPdf
+                    const btnOmitirHtml = (PUEDE_OMITIR_MUESTREO && a.estado !== 'completado')
                         ? `<button type="button"
+                                       class="btn btn-xs btn-outline-warning text-dark font-weight-bold text-nowrap btn-omitir-archivo-muestreo"
+                                       data-archivo-id="${a.id}"
+                                       data-nombre="${escaparHtml(a.archivo_capturado || a.archivo_original || ('#' + a.id))}"
+                                       title="Omitir este PDF del muestreo y reemplazarlo por otro">
+                                       <i class="fa-solid fa-forward-step mr-1"></i>Omitir
+                                   </button>`
+                        : '';
+                    const pdfCelda = urlPdf
+                        ? `<div class="d-inline-flex align-items-center" style="gap: 4px;">
+                               <button type="button"
                                        class="btn btn-xs btn-outline-danger text-nowrap btn-abrir-pdf-muestreo"
                                        data-archivo-id="${a.id}"
                                        title="Ver PDF con nombre y detalle del dictamen">
                                        <i class="fa-solid fa-file-pdf mr-1"></i>Ver PDF
-                                   </button>`
-                        : '<span class="text-muted">—</span>';
+                               </button>
+                               ${btnOmitirHtml}
+                           </div>`
+                        : (btnOmitirHtml || '<span class="text-muted">—</span>');
 
                     return `<tr>
                                     <td class="px-3">${i + 1}</td>
@@ -438,13 +456,91 @@
                 });
             }
 
-            tbody?.addEventListener('click', function (e) {
-                const btn = e.target.closest('.btn-abrir-pdf-muestreo');
-                if (!btn) return;
-                const id = Number(btn.dataset.archivoId || 0);
-                const archivo = archivosDetalleActual.find(item => Number(item.id) === id);
-                if (archivo) {
-                    abrirModalPdfMuestreo(archivo);
+            async function recargarDetalleActual() {
+                if (!urlDetalleActual) return;
+                try {
+                    const res = await fetch(urlDetalleActual, { credentials: 'same-origin' });
+                    const data = await res.json();
+                    if (!data.ok) return;
+                    titulo.textContent = `Detalle Muestreo ${data.control.folio || ('#' + data.control.id)} — ${data.control.fecha_laboral} (${data.control.turno})`;
+                    archivosDetalleActual = data.archivos || [];
+                    poblarFiltroCapturistas();
+                    renderTablaDetalle();
+                } catch (_) {}
+            }
+
+            tbody?.addEventListener('click', async function (e) {
+                const btnPdf = e.target.closest('.btn-abrir-pdf-muestreo');
+                if (btnPdf) {
+                    const id = Number(btnPdf.dataset.archivoId || 0);
+                    const archivo = archivosDetalleActual.find(item => Number(item.id) === id);
+                    if (archivo) {
+                        abrirModalPdfMuestreo(archivo);
+                    }
+                    return;
+                }
+
+                const btnOmitir = e.target.closest('.btn-omitir-archivo-muestreo');
+                if (btnOmitir) {
+                    const id = Number(btnOmitir.dataset.archivoId || 0);
+                    const nombre = btnOmitir.dataset.nombre || ('#' + id);
+                    if (!id) return;
+
+                    let confirmado = false;
+                    if (typeof Swal !== 'undefined') {
+                        const r = await Swal.fire({
+                            icon: 'question',
+                            title: '¿Omitir este PDF del muestreo?',
+                            html: `<p class="text-sm mb-1">Expediente: <strong>${escaparHtml(nombre)}</strong></p>
+                                   <p class="text-xs text-muted mb-0">Se descartará del muestreo y se reemplazará automáticamente por otro PDF que no haya estado en el muestreo.</p>`,
+                            showCancelButton: true,
+                            confirmButtonColor: '#f59e0b',
+                            confirmButtonText: 'Sí, omitir y reemplazar',
+                            cancelButtonText: 'Cancelar',
+                        });
+                        confirmado = r.isConfirmed;
+                    } else {
+                        confirmado = confirm(`¿Omitir "${nombre}" del muestreo y reemplazarlo por otro PDF?`);
+                    }
+                    if (!confirmado) return;
+
+                    btnOmitir.disabled = true;
+                    btnOmitir.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+                    try {
+                        const resp = await fetch(`{{ url('/validador-muestreo') }}/${id}/omitir`, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': CSRF_TOKEN,
+                            },
+                            body: JSON.stringify({}),
+                        });
+                        const data = await resp.json();
+                        if (!resp.ok || !data.ok) {
+                            throw new Error(data.mensaje || 'No se pudo omitir el archivo.');
+                        }
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({
+                                toast: true,
+                                position: 'top-end',
+                                icon: 'success',
+                                title: data.mensaje || 'PDF omitido y reemplazado.',
+                                showConfirmButton: false,
+                                timer: 2600,
+                            });
+                        }
+                        await recargarDetalleActual();
+                    } catch (err) {
+                        btnOmitir.disabled = false;
+                        btnOmitir.innerHTML = '<i class="fa-solid fa-forward-step mr-1"></i>Omitir';
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo omitir el PDF.' });
+                        } else {
+                            alert('Error: ' + (err.message || err));
+                        }
+                    }
                 }
             });
 
@@ -454,6 +550,7 @@
 
             document.querySelectorAll('.btn-ver-detalle-muestreo').forEach(btn => {
                 btn.addEventListener('click', async function () {
+                    urlDetalleActual = this.dataset.url;
                     archivosDetalleActual = [];
                     if (filtroCapturista) filtroCapturista.innerHTML = '<option value="">Todos los capturistas</option>';
                     if (filtroAccion) filtroAccion.value = '';
