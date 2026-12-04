@@ -230,11 +230,11 @@
                             <option value="">Todos los capturistas</option>
                         </select>
                         <select id="filtroAccionDetalleMuestreo" class="form-control form-control-sm" style="width: auto;">
-                            <option value="">Todos los estatus</option>
-                            <option value="rechazado">Rechazados (Error)</option>
-                            <option value="validado">Validados</option>
+                            <option value="">Todas las acciones</option>
+                            <option value="error">Solo Errores</option>
+                            <option value="observacion">Solo Observaciones</option>
+                            <option value="validado">Solo Validados</option>
                             <option value="pendiente">Pendientes</option>
-                            <option value="observacion">Observaciones</option>
                         </select>
                         <input type="text" id="buscarDetalleMuestreo" class="form-control form-control-sm"
                             style="min-width: 220px;" placeholder="Buscar archivo, ruta o persona...">
