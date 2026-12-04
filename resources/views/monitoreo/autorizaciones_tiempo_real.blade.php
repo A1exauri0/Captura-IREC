@@ -101,21 +101,16 @@
                 <table class="table table-hover table-auth mb-0">
                     <thead>
                         <tr>
-                            <th class="text-center" style="width: 55px;">#ID</th>
                             <th>Capturista / Turno</th>
                             <th>Tipo de Petición</th>
-                            <th>Archivo / Lote / Ruta</th>
                             <th class="text-center">PDF</th>
                             <th>Motivo / Observación</th>
-                            <th class="text-center">Integridad PDF</th>
-                            <th class="text-center">Estado</th>
-                            <th class="text-center">Solicitado</th>
                             <th class="text-center" style="width: 210px;">Resolución en Tiempo Real</th>
                         </tr>
                     </thead>
                     <tbody id="tbodyPeticiones">
                         <tr>
-                            <td colspan="10" class="text-center py-4 text-muted">
+                            <td colspan="5" class="text-center py-4 text-muted">
                                 <i class="fa-solid fa-spinner fa-spin mr-2"></i> Cargando bandeja de autorizaciones...
                             </td>
                         </tr>
@@ -180,7 +175,7 @@ $(document).ready(function() {
                 if (lista.length === 0) {
                     $('#tbodyPeticiones').html(`
                         <tr>
-                            <td colspan="10" class="text-center py-5 text-muted">
+                            <td colspan="5" class="text-center py-5 text-muted">
                                 <i class="fa-solid fa-circle-check text-emerald-500 text-2xl d-block mb-2"></i>
                                 No hay peticiones ${estado ? 'con estado "' + estado + '"' : ''} en este momento.
                             </td>
@@ -192,16 +187,6 @@ $(document).ready(function() {
                 let html = '';
                 lista.forEach(p => {
                     const esPendiente = p.estado === 'pendiente';
-                    let badgeEstado = `<span class="badge badge-pendiente px-2.5 py-1 rounded"><i class="fa-solid fa-clock mr-1"></i>PENDIENTE</span>`;
-                    if (p.estado === 'autorizada') {
-                        badgeEstado = `<span class="badge badge-autorizada px-2.5 py-1 rounded"><i class="fa-solid fa-check-circle mr-1"></i>AUTORIZADA</span>`;
-                    } else if (p.estado === 'rechazada') {
-                        badgeEstado = `<span class="badge badge-rechazada px-2.5 py-1 rounded"><i class="fa-solid fa-times-circle mr-1"></i>RECHAZADA</span>`;
-                    }
-
-                    const badgeDanado = p.archivo_danado
-                        ? `<span class="badge bg-red-100 text-red-800 border border-red-300">DAÑADO</span>`
-                        : `<span class="badge bg-emerald-50 text-emerald-700 border border-emerald-200">OK (${p.paginas || 0} págs)</span>`;
 
                     let botonesAccion = '';
                     if (esPendiente) {
@@ -229,7 +214,6 @@ $(document).ready(function() {
 
                     html += `
                         <tr class="${esPendiente ? 'fila-pendiente' : ''}">
-                            <td class="text-center font-weight-bold text-slate-700">#${p.id}</td>
                             <td>
                                 <div class="font-weight-bold text-dark">${p.capturista}</div>
                                 <span class="badge badge-light border text-xs">${p.turno}</span>
@@ -237,11 +221,6 @@ $(document).ready(function() {
                             <td>
                                 <span class="font-weight-bold text-sky-800">${p.tipo_peticion}</span>
                                 <div class="text-xs text-muted">${p.accion_solicitada || ''}</div>
-                            </td>
-                            <td>
-                                <div class="font-weight-bold text-dark">${p.archivo_nombre}</div>
-                                <div class="text-xs text-muted">Lote: <strong>${p.lote}</strong> (${p.disco})</div>
-                                ${p.ruta_origen ? `<div class="text-xs font-mono text-slate-500" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${p.ruta_origen}">${p.ruta_origen}</div>` : ''}
                             </td>
                             <td class="text-center text-nowrap">
                                 <button type="button"
@@ -252,9 +231,6 @@ $(document).ready(function() {
                                 </button>
                             </td>
                             <td class="small">${p.motivo}</td>
-                            <td class="text-center">${badgeDanado}</td>
-                            <td class="text-center">${badgeEstado}</td>
-                            <td class="text-center small text-muted">${p.creado_en}</td>
                             <td class="text-center">${botonesAccion}</td>
                         </tr>
                     `;

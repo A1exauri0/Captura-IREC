@@ -350,27 +350,20 @@
         </div>
     </div>
 
-    <!-- Modal Autorización en Tiempo Real (Reemplaza a PIN Maestro) -->
+    <!-- Modal Espera de Autorización en Tiempo Real (envío directo sin doble paso) -->
     <div id="modalPinMaestro" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 hidden">
         <div
-            class="bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-xl shadow-2xl w-[90%] max-w-[420px] p-6 border border-gray-300 dark:border-gray-700">
+            class="bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-xl shadow-2xl w-[90%] max-w-[400px] p-6 border border-gray-300 dark:border-gray-700">
             <div class="flex items-center gap-3 border-b border-gray-200 dark:border-gray-700 pb-3 mb-4">
                 <i class="fa-solid fa-shield-halved text-brand text-2xl"></i>
                 <div>
                     <h3 class="font-bold text-lg leading-tight">Autorización</h3>
                 </div>
             </div>
-            <div id="panelFormularioPeticion">
-                <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
-                    Describa brevemente el motivo para enviar la petición de autorización al supervisor:
-                </p>
-                <input type="text" id="txtPinMaestro" placeholder="Motivo (ej. PDF ilegible / Inconsistencia)..." autocomplete="off"
-                    class="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded focus:outline-none focus:border-brand mb-4 text-gray-900 dark:text-white">
-            </div>
-            <div id="panelEsperandoResolucion" class="hidden text-center py-4">
+            <div id="panelEsperandoResolucion" class="text-center py-4">
                 <i class="fa-solid fa-satellite-dish fa-beat-fade text-3xl text-amber-500 mb-3 block"></i>
                 <p class="font-bold text-base text-gray-800 dark:text-gray-100" id="lblEstadoPeticionVivo">
-                    Esperando autorización del supervisor...
+                    Enviando petición de autorización al supervisor...
                 </p>
                 <p class="text-xs text-gray-500 mt-1">
                     La acción continuará automáticamente apenas sea autorizada.
@@ -381,10 +374,6 @@
                 <button id="btnPinCancelar"
                     class="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 rounded font-semibold transition-colors">
                     Cancelar
-                </button>
-                <button id="btnPinAceptar"
-                    class="px-4 py-2 bg-brand text-white hover:bg-brand/90 rounded font-semibold transition-colors flex items-center gap-2">
-                    <i class="fa-solid fa-paper-plane"></i> Solicitar Autorización
                 </button>
             </div>
         </div>
@@ -650,32 +639,17 @@
                                 : 'Mover archivo a Inconsistencias'))
                 );
                 limpiarTimerPeticion();
-                document.getElementById('panelFormularioPeticion').classList.remove('hidden');
-                document.getElementById('panelEsperandoResolucion').classList.add('hidden');
-                document.getElementById('lblPinError').classList.add('hidden');
-                btnPinAceptar.classList.remove('hidden');
-                btnPinAceptar.disabled = false;
-                txtPinMaestro.value = motivoInicial || '';
-                txtPinMaestro.placeholder = tipoPeticionActual === 'Cambio de delegación'
-                    ? 'Motivo del cambio de delegación (ej. Sello corresponde a otra delegación)...'
-                    : (tipoPeticionActual === 'Posponer PDF'
-                        ? 'Motivo para skipear/posponer este PDF para mañana en tu turno...'
-                        : (tipoPeticionActual === 'Eliminar PDF'
-                            ? 'Motivo para marcar como eliminar (ej. Registro duplicado con año erróneo)...'
-                            : 'Motivo (ej. PDF ilegible / Inconsistencia)...'));
-                modalPinMaestro.classList.remove('hidden');
-                txtPinMaestro.focus();
+                document.getElementById('lblPinError')?.classList.add('hidden');
+                const lblVivo = document.getElementById('lblEstadoPeticionVivo');
+                if (lblVivo) lblVivo.innerText = 'Enviando petición de autorización al supervisor...';
+                modalPinMaestro?.classList.remove('hidden');
+                procesarPin(motivoInicial);
             });
         }
 
-        async function procesarPin() {
+        async function procesarPin(motivoDirecto = '') {
             const pdfActual = (listaPdfs && listaPdfs[indiceActual]) ? listaPdfs[indiceActual] : null;
-            const motivo = txtPinMaestro.value.trim() || `${tipoPeticionActual} solicitada en estación de captura`;
-
-            btnPinAceptar.disabled = true;
-            document.getElementById('panelFormularioPeticion').classList.add('hidden');
-            document.getElementById('panelEsperandoResolucion').classList.remove('hidden');
-            btnPinAceptar.classList.add('hidden');
+            const motivo = String(motivoDirecto || '').trim() || `${tipoPeticionActual} solicitada en estación de captura`;
 
             try {
                 const resp = await fetch("{{ route('admin.autorizaciones.solicitar') }}", {
@@ -691,7 +665,7 @@
                         disco: dirSeleccionado ? dirSeleccionado.id : 'irec',
                         lote: loteActualNombre || 'Lote',
                         archivo_nombre: pdfActual ? (pdfActual.nombre + '.pdf') : '-',
-                        ruta_origen: pdfActual ? pdfActual.ruta : null,
+                        ruta_origen: pdfActual ? (pdfActual.ruta_origen || pdfActual.ruta || null) : null,
                         motivo: motivo
                     })
                 });
@@ -699,7 +673,8 @@
                 if (!data.ok) throw new Error(data.mensaje || 'Error al enviar solicitud');
 
                 const peticionId = data.peticion_id;
-                document.getElementById('lblEstadoPeticionVivo').innerText = `Petición #${peticionId} enviada. Esperando al supervisor...`;
+                const lblVivo = document.getElementById('lblEstadoPeticionVivo');
+                if (lblVivo) lblVivo.innerText = `Petición #${peticionId} enviada. Esperando al supervisor...`;
 
                 pollPeticionTimer = setInterval(async () => {
                     try {
@@ -707,15 +682,17 @@
                         const dEst = await rEst.json();
                         if (dEst.estado === 'autorizada') {
                             limpiarTimerPeticion();
-                            modalPinMaestro.classList.add('hidden');
+                            modalPinMaestro?.classList.add('hidden');
                             if (pinResolve) pinResolve(true);
                         } else if (dEst.estado === 'rechazada') {
                             limpiarTimerPeticion();
                             const errEl = document.getElementById('lblPinError');
-                            errEl.innerText = `Solicitud rechazada por ${dEst.supervisor || 'Supervisor'}: ${dEst.comentario_resolucion || ''}`;
-                            errEl.classList.remove('hidden');
+                            if (errEl) {
+                                errEl.innerText = `Solicitud rechazada por ${dEst.supervisor || 'Supervisor'}: ${dEst.comentario_resolucion || ''}`;
+                                errEl.classList.remove('hidden');
+                            }
                             setTimeout(() => {
-                                modalPinMaestro.classList.add('hidden');
+                                modalPinMaestro?.classList.add('hidden');
                                 if (pinResolve) pinResolve(false);
                             }, 2000);
                         }
@@ -723,30 +700,20 @@
                 }, 2000);
             } catch (err) {
                 const errEl = document.getElementById('lblPinError');
-                errEl.innerText = err.message;
-                errEl.classList.remove('hidden');
-                btnPinAceptar.disabled = false;
-                btnPinAceptar.classList.remove('hidden');
+                if (errEl) {
+                    errEl.innerText = err.message;
+                    errEl.classList.remove('hidden');
+                }
             }
         }
 
         function cancelarPin() {
             limpiarTimerPeticion();
-            modalPinMaestro.classList.add('hidden');
+            modalPinMaestro?.classList.add('hidden');
             if (pinResolve) pinResolve(false);
         }
 
-        btnPinAceptar.addEventListener('click', procesarPin);
-        txtPinMaestro.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                procesarPin();
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelarPin();
-            }
-        });
-        btnPinCancelar.addEventListener('click', cancelarPin);
+        btnPinCancelar?.addEventListener('click', cancelarPin);
 
         // ==================================================
         // LOGICA CONFIRMACIÓN Y ALERTAS
