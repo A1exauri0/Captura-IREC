@@ -174,19 +174,11 @@ class MuestreoController extends Controller
         }
         $muestreosGenerados = $queryGenerados->get();
 
-        // Sincronizar conteo real de revisados y errores desde archivos_muestreos (excluyendo error_valido = false y usuarios excluidos)
+        // Sincronizar conteo real de muestra, revisados y errores desde archivos_muestreos (excluyendo error_valido = false)
         if ($muestreosGenerados->isNotEmpty()) {
             $controlIds = $muestreosGenerados->pluck('id')->all();
-            $usuariosExcluidos = ArchivoMuestreo::USUARIOS_EXCLUIDOS_MUESTREO;
             $statsReales = DB::table('archivos_muestreos')
                 ->whereIn('control_muestreo_id', $controlIds)
-                ->when(!empty($usuariosExcluidos), function ($q) use ($usuariosExcluidos) {
-                    $q->where(function ($sub) use ($usuariosExcluidos) {
-                        $sub->whereNull('capturista_id')->orWhereNotIn('capturista_id', $usuariosExcluidos);
-                    })->where(function ($sub) use ($usuariosExcluidos) {
-                        $sub->whereNull('calidad_user_id')->orWhereNotIn('calidad_user_id', $usuariosExcluidos);
-                    });
-                })
                 ->selectRaw("
                     control_muestreo_id,
                     COUNT(*) as total_real,
@@ -200,9 +192,9 @@ class MuestreoController extends Controller
             foreach ($muestreosGenerados as $mg) {
                 $st = $statsReales->get($mg->id);
                 $totalReal = $st ? (int) $st->total_real : 0;
-                $muestraReal = ($totalReal > 0 && $totalReal < (int) $mg->muestra) ? $totalReal : (int) $mg->muestra;
+                $muestraReal = $totalReal > 0 ? $totalReal : (int) $mg->muestra;
                 $erroresPermReal = ($muestraReal !== (int) $mg->muestra)
-                    ? (int) floor($muestraReal * 0.04)
+                    ? self::calcularMetricasRegla($muestraReal, (string) ($mg->regla ?: 'confianza_95_e4'))['errores_permitidos']
                     : (int) $mg->errores_permitidos;
                 $revReal = (int) ($st->revisados_real ?? 0);
                 $errReal = (int) ($st->errores_real ?? 0);
@@ -532,6 +524,7 @@ class MuestreoController extends Controller
         }
 
         $archivos = ArchivoMuestreo::with($relaciones)
+            ->sinUsuariosExcluidos()
             ->where('control_muestreo_id', $control->id)
             ->orderBy('id')
             ->get()

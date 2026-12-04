@@ -10,21 +10,19 @@ class ArchivoMuestreo extends Model
 
     protected $table = 'archivos_muestreos';
 
-    protected static function booted(): void
+    public function scopeSinUsuariosExcluidos($query)
     {
-        static::addGlobalScope('excluir_usuarios_muestreo', function ($query) {
-            $ids = self::USUARIOS_EXCLUIDOS_MUESTREO;
-            if (empty($ids)) {
-                return;
-            }
-            $table = $query->getModel()->getTable();
-            $query->where(function ($q) use ($table, $ids) {
-                $q->whereNull("{$table}.capturista_id")
-                  ->orWhereNotIn("{$table}.capturista_id", $ids);
-            })->where(function ($q) use ($table, $ids) {
-                $q->whereNull("{$table}.calidad_user_id")
-                  ->orWhereNotIn("{$table}.calidad_user_id", $ids);
-            });
+        $ids = self::USUARIOS_EXCLUIDOS_MUESTREO;
+        if (empty($ids)) {
+            return $query;
+        }
+        $table = $this->getTable();
+        return $query->where(function ($q) use ($table, $ids) {
+            $q->whereNull("{$table}.capturista_id")
+              ->orWhereNotIn("{$table}.capturista_id", $ids);
+        })->where(function ($q) use ($table, $ids) {
+            $q->whereNull("{$table}.calidad_user_id")
+              ->orWhereNotIn("{$table}.calidad_user_id", $ids);
         });
     }
 
