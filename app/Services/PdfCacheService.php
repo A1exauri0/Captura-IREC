@@ -1087,6 +1087,35 @@ class PdfCacheService
     }
 
     /**
+     * Devuelve los IDs de PDFs que actualmente están en proceso de descarga hacia el caché SSD
+     * (detectados por temporales activos < 5 min), para evitar asignarlos a capturistas a mitad de descarga.
+     *
+     * @return int[]
+     */
+    public function idsEnDescarga(): array
+    {
+        $dir = $this->directorio();
+        if (!is_dir($dir)) {
+            return [];
+        }
+
+        $ahora = time();
+        $ids = [];
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,part*,flag}', GLOB_BRACE) ?: [] as $f) {
+            $base = basename($f);
+            if (!preg_match('/^(\d+)\.pdf\./', $base, $m)) {
+                continue;
+            }
+            $mtime = (int) @filemtime($f);
+            if ($mtime > 0 && ($ahora - $mtime) <= 300) {
+                $ids[(int) $m[1]] = true;
+            }
+        }
+
+        return array_keys($ids);
+    }
+
+    /**
      * Evalúa si el caché SSD y el disco raíz tienen espacio suficiente para seguir precargando.
      * Aplica doble candado: cuota máxima de caché (margenPct de max_mb) y mínimo libre físico en disco.
      *

@@ -191,6 +191,16 @@ class IndicePdfLocalService
         $fases = $this->construirFases($delFiltro, false);
         $autoInconsistencias = 0;
 
+        // Evitar asignar PDFs que el daemon está descargando en este instante (esperar a que terminen y queden cacheado=1)
+        try {
+            $enDescarga = app(PdfCacheService::class)->idsEnDescarga();
+            if (!empty($enDescarga)) {
+                $excluirIds = array_values(array_unique(array_merge($excluirIds, $enDescarga)));
+            }
+        } catch (\Throwable $e) {
+            // Si no se puede leer el directorio de caché, continuar sin bloquear asignación
+        }
+
         $tieneColCacheado = Schema::hasColumn('indice_archivos_pdfs', 'cacheado');
         // Priorizar siempre primero los PDFs que ya están cacheados en SSD (apertura instantánea) dentro de cada fase
         $pasadasCache = $tieneColCacheado ? [true, false] : [false];

@@ -282,8 +282,6 @@ class PrefetchPdfsCommand extends Command
             ];
         };
 
-        $ticks = 0;
-
         while ((!empty($pendientes) && !$rateLimited && !$sinEspacio) || !empty($activos)) {
             while (!$rateLimited && !$sinEspacio && count($activos) < $concurrencia && !empty($pendientes)) {
                 if ($porEspacio) {
@@ -302,36 +300,6 @@ class PrefetchPdfsCommand extends Command
                 $job = $lanzar($next);
                 if ($job !== null) {
                     $activos[] = $job;
-                }
-            }
-
-            // Cada ~1.5s verificar si algún PDF en descarga fue asignado a un capturista y cancelar esa descarga
-            $ticks++;
-            if ($ticks % 10 === 0 && !empty($activos) && Schema::hasTable('indice_archivos_pdfs')) {
-                $idsActivos = array_values(array_map(fn ($j) => $j['id'], $activos));
-                $yaAsignados = DB::table('indice_archivos_pdfs')
-                    ->whereIn('id', $idsActivos)
-                    ->where(function ($q) {
-                        $q->whereNotNull('asignado_a')->orWhere('trabajado', 1);
-                    })
-                    ->pluck('id')
-                    ->map(fn ($v) => (int) $v)
-                    ->flip()
-                    ->all();
-
-                if (!empty($yaAsignados)) {
-                    foreach ($activos as $idx => $job) {
-                        if (!isset($yaAsignados[$job['id']])) {
-                            continue;
-                        }
-                        @proc_terminate($job['proc']);
-                        @fclose($job['pipes'][1]);
-                        @fclose($job['pipes'][2]);
-                        @proc_close($job['proc']);
-                        $this->limpiarTemporalesDeId($cache, $job['id']);
-                        unset($activos[$idx]);
-                        $this->line("[prefetch] id={$job['id']} cancelado (asignado a capturista); pasando al siguiente pendiente.");
-                    }
                 }
             }
 
