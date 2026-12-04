@@ -303,6 +303,31 @@
         </div>
     </div>
 
+    <!-- Modal Ver Comentario de Validación de Error -->
+    <div id="modalVerComentarioValidacionError"
+        style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.65); align-items: center; justify-content: center; padding: 1rem;">
+        <div class="bg-white rounded shadow-lg" style="width: 100%; max-width: 480px; overflow: hidden;">
+            <div class="px-4 py-3 border-bottom d-flex align-items-center justify-content-between">
+                <h6 class="mb-0 font-weight-bold" id="tituloVerComentarioValidacionError">
+                    <i class="fa-regular fa-comment-dots mr-1 text-info"></i> Comentario de validación
+                </h6>
+                <button type="button" class="close" id="btnCerrarVerComentarioX" aria-label="Cerrar">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="p-4">
+                <div class="small text-muted mb-2" id="subtituloVerComentarioValidacionError"></div>
+                <div id="textoVerComentarioValidacionError" class="bg-light border rounded p-3 text-dark small"
+                    style="white-space: pre-wrap; word-break: break-word; max-height: 50vh; overflow-y: auto;"></div>
+            </div>
+            <div class="px-4 py-3 bg-light border-top d-flex justify-content-end">
+                <button type="button" class="btn btn-sm btn-secondary font-weight-bold" id="btnCerrarVerComentario">
+                    Cerrar
+                </button>
+            </div>
+        </div>
+    </div>
+
     <x-modales.visor-pdf />
 @endsection
 
@@ -442,12 +467,19 @@
                     if (esErrorRow) {
                         const esValido = a.error_valido === true || a.error_valido === 1;
                         const esErroneo = a.error_valido === false || a.error_valido === 0;
-                        const comentarioHtml = a.comentario_error_valido
-                            ? `<div class="text-muted mt-1" style="font-size: 11px; max-width: 210px; white-space: normal; line-height: 1.25; margin: 4px auto 0;"><i class="fa-regular fa-comment-dots mr-1"></i>${escaparHtml(a.comentario_error_valido)}</div>`
+                        const tieneComentario = !!(a.comentario_error_valido && String(a.comentario_error_valido).trim() !== '');
+                        const btnVerComHtml = tieneComentario
+                            ? `<button type="button"
+                                       class="btn btn-xs btn-outline-info btn-ver-comentario-error"
+                                       data-archivo-id="${a.id}"
+                                       title="Ver comentario"
+                                       style="padding: 2px 6px; line-height: 1.2;">
+                                   <i class="fa-solid fa-eye"></i>
+                               </button>`
                             : '';
                         if (PUEDE_OMITIR_MUESTREO) {
                             validacionErrorCelda = `
-                                <div class="d-inline-flex align-items-center justify-content-center text-nowrap" style="gap: 8px;">
+                                <div class="d-inline-flex align-items-center justify-content-center text-nowrap" style="gap: 6px;">
                                     <label class="mb-0 d-inline-flex align-items-center px-1.5 py-0.5 rounded border ${esValido ? 'bg-emerald-50 border-emerald-400 text-success font-weight-bold' : 'bg-white border-slate-200 text-slate-600'}" style="cursor: pointer; gap: 4px;" title="Error válido (true)">
                                         <input type="checkbox" class="chk-validar-error-muestreo" data-archivo-id="${a.id}" data-valor="1" ${esValido ? 'checked' : ''} style="cursor: pointer;">
                                         <span>Válido</span>
@@ -456,11 +488,13 @@
                                         <input type="checkbox" class="chk-validar-error-muestreo" data-archivo-id="${a.id}" data-valor="0" ${esErroneo ? 'checked' : ''} style="cursor: pointer;">
                                         <span>Erróneo</span>
                                     </label>
-                                </div>${comentarioHtml}`;
+                                    ${btnVerComHtml}
+                                </div>`;
                         } else {
-                            validacionErrorCelda = (esValido
+                            const badgeVal = esValido
                                 ? '<span class="badge badge-success">Válido</span>'
-                                : (esErroneo ? '<span class="badge badge-danger">Erróneo</span>' : '<span class="badge badge-light border text-muted">Sin revisar</span>')) + comentarioHtml;
+                                : (esErroneo ? '<span class="badge badge-danger">Erróneo</span>' : '<span class="badge badge-light border text-muted">Sin revisar</span>');
+                            validacionErrorCelda = `<div class="d-inline-flex align-items-center justify-content-center text-nowrap" style="gap: 6px;">${badgeVal}${btnVerComHtml}</div>`;
                         }
                     }
 
@@ -551,6 +585,16 @@
             }
 
             tbody?.addEventListener('click', async function (e) {
+                const btnVerCom = e.target.closest('.btn-ver-comentario-error');
+                if (btnVerCom) {
+                    const id = Number(btnVerCom.dataset.archivoId || 0);
+                    const archivo = archivosDetalleActual.find(item => Number(item.id) === id);
+                    if (archivo) {
+                        abrirModalVerComentarioError(archivo);
+                    }
+                    return;
+                }
+
                 const btnPdf = e.target.closest('.btn-abrir-pdf-muestreo');
                 if (btnPdf) {
                     const id = Number(btnPdf.dataset.archivoId || 0);
@@ -624,6 +668,45 @@
                     }
                 }
             });
+
+            const modalVerComErr = document.getElementById('modalVerComentarioValidacionError');
+            const tituloVerComErr = document.getElementById('tituloVerComentarioValidacionError');
+            const subtituloVerComErr = document.getElementById('subtituloVerComentarioValidacionError');
+            const textoVerComErr = document.getElementById('textoVerComentarioValidacionError');
+            const btnCerrarVerCom = document.getElementById('btnCerrarVerComentario');
+            const btnCerrarVerComX = document.getElementById('btnCerrarVerComentarioX');
+
+            function cerrarModalVerComentarioError() {
+                if (modalVerComErr) modalVerComErr.style.display = 'none';
+            }
+            btnCerrarVerCom?.addEventListener('click', cerrarModalVerComentarioError);
+            btnCerrarVerComX?.addEventListener('click', cerrarModalVerComentarioError);
+            modalVerComErr?.addEventListener('click', (ev) => {
+                if (ev.target === modalVerComErr) cerrarModalVerComentarioError();
+            });
+
+            function abrirModalVerComentarioError(item) {
+                if (!modalVerComErr || !item) return;
+                const esValido = item.error_valido === true || item.error_valido === 1;
+                const esErroneo = item.error_valido === false || item.error_valido === 0;
+                const badgeHtml = esValido
+                    ? '<span class="badge badge-success ml-1">Válido</span>'
+                    : (esErroneo ? '<span class="badge badge-danger ml-1">Erróneo</span>' : '');
+                if (tituloVerComErr) {
+                    tituloVerComErr.innerHTML = `<i class="fa-regular fa-comment-dots mr-1 text-info"></i> Comentario de validación ${badgeHtml}`;
+                }
+                if (subtituloVerComErr) {
+                    subtituloVerComErr.textContent = `Archivo: ${item.archivo_capturado || item.archivo_original || ('#' + item.id)}`;
+                }
+                if (textoVerComErr) {
+                    textoVerComErr.textContent = item.comentario_error_valido || '';
+                }
+                const modalPadre = document.getElementById('modalDetalleMuestreo') || document.body;
+                if (modalVerComErr.parentNode !== modalPadre) {
+                    modalPadre.appendChild(modalVerComErr);
+                }
+                modalVerComErr.style.display = 'flex';
+            }
 
             const modalComErr = document.getElementById('modalComentarioValidacionError');
             const tituloComErr = document.getElementById('tituloComentarioValidacionError');
