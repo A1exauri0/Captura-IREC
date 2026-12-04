@@ -120,14 +120,23 @@ class DocumentoReglasController extends Controller
             ], 404)->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         }
 
+        $usuario = Auth::user();
+        $yaAcepto = $usuario
+            ? DocumentoReglaAceptacion::where('documento_regla_id', $doc->id)
+                ->where('user_id', $usuario->id)
+                ->exists()
+            : true;
+
         return response()->json([
-            'ok'        => true,
-            'documento' => [
+            'ok'                   => true,
+            'pendiente_aceptacion' => !$yaAcepto,
+            'documento'            => [
                 'id'            => $doc->id,
                 'titulo'        => $doc->titulo,
                 'version'       => $doc->version,
                 'notas_version' => $doc->notas_version,
                 'url_pdf'       => route('admin.captura.documento_reglas.ver_vigente') . '?v=' . $doc->version . '&t=' . time(),
+                'url_aceptar'   => route('admin.captura.documento_reglas.aceptar', $doc->id),
             ],
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     }

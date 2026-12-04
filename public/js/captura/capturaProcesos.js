@@ -1024,6 +1024,14 @@ const CapturaProcesos = (() => {
             ctx.listaPdfs.splice(ctx.indiceActual, 1);
         }
 
+        // Si se publicó una nueva versión del documento de reglas mientras el capturista trabajaba,
+        // mostrar el modal obligatorio de aceptación antes de pasar al siguiente PDF físico
+        if (typeof window.verificarDocumentoReglasPendiente === 'function') {
+            try {
+                await window.verificarDocumentoReglasPendiente();
+            } catch (_) {}
+        }
+
         if (ctx.listaPdfs.length > 0) {
             if (ctx.indiceActual >= ctx.listaPdfs.length) {
                 ctx.indiceActual = 0;

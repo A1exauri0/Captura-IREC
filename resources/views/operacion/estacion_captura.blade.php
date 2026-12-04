@@ -3778,6 +3778,13 @@
                         throw new Error(data.mensaje || 'No hay un documento de reglas vigente disponible.');
                     }
 
+                    // Si existe una versión nueva sin aceptar, exigir aceptación obligatoria antes de seguir capturando
+                    if (data.pendiente_aceptacion && typeof window.verificarDocumentoReglasPendiente === 'function') {
+                        cerrarModal();
+                        await window.verificarDocumentoReglasPendiente();
+                        return;
+                    }
+
                     const doc = data.documento;
                     const pdfUrl = doc.url_pdf + (doc.url_pdf.includes('?') ? '&' : '?') + 'r=' + Date.now();
 
@@ -3815,6 +3822,201 @@
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape' && !modal.classList.contains('hidden')) cerrarModal();
             });
+
+            // Verificación automática al pasar al siguiente PDF: si hay nueva versión sin aceptar, exigir aceptación
+            window.verificarDocumentoReglasPendiente = async function () {
+                if (document.getElementById('modalDocumentoReglasObligatorio')) {
+                    return;
+                }
+                let data;
+                try {
+                    const resp = await fetch("{{ route('admin.captura.documento_reglas.vigente') }}" + '?t=' + Date.now(), {
+                        credentials: 'same-origin',
+                        cache: 'no-store',
+                        headers: { 'Accept': 'application/json' },
+                    });
+                    if (!resp.ok) return;
+                    data = await resp.json();
+                } catch (_) {
+                    return;
+                }
+
+                if (!data || !data.ok || !data.pendiente_aceptacion || !data.documento) {
+                    return;
+                }
+
+                const doc = data.documento;
+                const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+                const pdfUrl = doc.url_pdf + (doc.url_pdf.includes('?') ? '&' : '?') + 'r=' + Date.now();
+
+                return new Promise((resolve) => {
+                    const modalOblig = document.createElement('div');
+                    modalOblig.id = 'modalDocumentoReglasObligatorio';
+                    modalOblig.className = 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3';
+                    modalOblig.style.zIndex = '9999';
+                    modalOblig.innerHTML = `
+                        <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-2xl shadow-2xl border border-sky-500/40"
+                            style="width: 96%; max-width: 980px; height: 90vh; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;">
+                            <div class="px-5 py-3.5 flex items-center justify-between gap-3 shrink-0"
+                                style="background: linear-gradient(135deg, #075985, #0284c7); color: #ffffff;">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <i class="fa-solid fa-file-contract text-2xl shrink-0" style="color: #ffffff;"></i>
+                                    <div class="min-w-0">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <h3 class="font-bold text-base leading-tight truncate" style="color: #ffffff; margin: 0;">${esc(doc.titulo || 'Reglas de Captura')}</h3>
+                                            <span style="padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; background-color: #fbbf24; color: #0f172a;">
+                                                Nueva Versión v${esc(doc.version)}
+                                            </span>
+                                        </div>
+                                        <p style="font-size: 12px; color: #e0f2fe; margin: 2px 0 0 0;">Se publicó una actualización de las reglas. Debes leer y aceptar esta nueva versión para continuar capturando.</p>
+                                    </div>
+                                </div>
+                                <a href="${esc(pdfUrl)}" target="_blank"
+                                    style="padding: 6px 12px; border-radius: 8px; background-color: rgba(255,255,255,0.18); color: #ffffff; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap;">
+                                    <i class="fa-solid fa-up-right-from-square mr-1"></i>Abrir PDF aparte
+                                </a>
+                            </div>
+                            ${doc.notas_version ? `
+                                <div class="px-5 py-2.5 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 shrink-0">
+                                    <strong><i class="fa-solid fa-bullhorn mr-1"></i>Cambios en v${esc(doc.version)}:</strong> ${esc(doc.notas_version)}
+                                </div>` : ''}
+                            <div id="dynScrollDocReglas"
+                                style="flex: 1 1 0%; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 18px; background-color: #334155; padding: 18px;">
+                                <div id="dynEstadoCargaDocReglas" style="color: #f1f5f9; font-size: 0.9rem; padding: 40px 0; display: flex; align-items: center; gap: 8px;">
+                                    <i class="fa-solid fa-spinner fa-spin" style="color: #38bdf8;"></i>
+                                    Cargando documento de reglas v${esc(doc.version)}...
+                                </div>
+                            </div>
+                            <div class="px-5 py-3.5 border-t flex flex-col gap-2 shrink-0"
+                                style="background-color: #f8fafc; border-color: #cbd5e1; color: #0f172a;">
+                                <div id="dynProgresoReglas" style="font-size: 0.78rem; font-weight: 700; color: #b45309; display: flex; align-items: center; gap: 6px;">
+                                    <i class="fa-solid fa-arrow-down-long"></i>
+                                    Desplázate hasta el final del documento para habilitar el botón de aceptar.
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+                                    <label id="dynLblChkReglas" style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 600; color: #64748b; opacity: 0.6; cursor: not-allowed; margin: 0;">
+                                        <input type="checkbox" id="dynChkReglas" disabled style="width: 17px; height: 17px; cursor: not-allowed;">
+                                        <span>He leído y acepto las reglas de captura (Versión v${esc(doc.version)})</span>
+                                    </label>
+                                    <div style="display: flex; align-items: center; gap: 10px;">
+                                        <span id="dynErrReglas" class="hidden" style="font-size: 0.78rem; color: #dc2626; font-weight: 700;"></span>
+                                        <button type="button" id="dynBtnAceptarReglas" disabled
+                                            style="padding: 10px 20px; border-radius: 8px; border: 0; background-color: #94a3b8; color: #e2e8f0; opacity: 0.65; cursor: not-allowed; font-weight: 700; font-size: 0.88rem; display: inline-flex; align-items: center; gap: 8px;">
+                                            <i class="fa-solid fa-lock"></i> Aceptar y Continuar
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    document.body.appendChild(modalOblig);
+
+                    const scroller = modalOblig.querySelector('#dynScrollDocReglas');
+                    const estadoCarga = modalOblig.querySelector('#dynEstadoCargaDocReglas');
+                    const lblProg = modalOblig.querySelector('#dynProgresoReglas');
+                    const lblChk = modalOblig.querySelector('#dynLblChkReglas');
+                    const chk = modalOblig.querySelector('#dynChkReglas');
+                    const btn = modalOblig.querySelector('#dynBtnAceptarReglas');
+                    const lblErr = modalOblig.querySelector('#dynErrReglas');
+                    let llegoAlFinal = false;
+
+                    const syncBtn = () => {
+                        const hab = !!(llegoAlFinal && chk.checked);
+                        btn.disabled = !hab;
+                        btn.style.backgroundColor = hab ? '#0284c7' : '#94a3b8';
+                        btn.style.color = hab ? '#ffffff' : '#e2e8f0';
+                        btn.style.opacity = hab ? '1' : '0.65';
+                        btn.style.cursor = hab ? 'pointer' : 'not-allowed';
+                        btn.innerHTML = hab
+                            ? '<i class="fa-solid fa-check-double"></i> Aceptar y Continuar'
+                            : '<i class="fa-solid fa-lock"></i> Aceptar y Continuar';
+                    };
+
+                    const habilitar = () => {
+                        if (llegoAlFinal) return;
+                        llegoAlFinal = true;
+                        chk.disabled = false;
+                        chk.style.cursor = 'pointer';
+                        lblChk.style.opacity = '1';
+                        lblChk.style.color = '#0f172a';
+                        lblChk.style.cursor = 'pointer';
+                        lblProg.style.color = '#047857';
+                        lblProg.innerHTML = '<i class="fa-solid fa-circle-check"></i> Lectura completada — marca la casilla y presiona Aceptar y Continuar.';
+                        syncBtn();
+                    };
+
+                    const checkScroll = () => {
+                        if (!llegoAlFinal && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 30) {
+                            habilitar();
+                        }
+                    };
+                    scroller.addEventListener('scroll', checkScroll);
+                    chk.addEventListener('change', syncBtn);
+
+                    (async () => {
+                        try {
+                            if (typeof window.pdfjsLib === 'undefined') throw new Error('PDF.js no disponible');
+                            if (window.pdfjsLib.GlobalWorkerOptions) {
+                                window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                            }
+                            const pdfDoc = await window.pdfjsLib.getDocument({ url: pdfUrl, withCredentials: true }).promise;
+                            if (estadoCarga) estadoCarga.remove();
+                            const anchoDisp = Math.max(320, Math.min(860, scroller.clientWidth - 48));
+                            for (let num = 1; num <= pdfDoc.numPages; num++) {
+                                const page = await pdfDoc.getPage(num);
+                                const vpBase = page.getViewport({ scale: 1 });
+                                const viewport = page.getViewport({ scale: Math.max(1, Math.min(2, anchoDisp / vpBase.width)) });
+                                const wrap = document.createElement('div');
+                                wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;width:100%;flex-shrink:0;';
+                                const canvas = document.createElement('canvas');
+                                canvas.width = viewport.width;
+                                canvas.height = viewport.height;
+                                canvas.style.cssText = 'background:#fff;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,0.35);max-width:100%;height:auto;';
+                                await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+                                const pie = document.createElement('div');
+                                pie.style.cssText = 'background:#0f172a;color:#f8fafc;padding:3px 12px;border-radius:999px;font-size:11px;font-weight:700;margin-top:8px;';
+                                pie.textContent = `Página ${num} de ${pdfDoc.numPages}`;
+                                wrap.appendChild(canvas);
+                                wrap.appendChild(pie);
+                                scroller.appendChild(wrap);
+                            }
+                            setTimeout(checkScroll, 150);
+                        } catch (_) {
+                            scroller.innerHTML = `<iframe src="${esc(pdfUrl)}" style="width:100%;height:100%;min-height:480px;border:0;background:#fff;border-radius:6px;"></iframe>`;
+                            habilitar();
+                        }
+                    })();
+
+                    btn.addEventListener('click', async () => {
+                        if (!llegoAlFinal || !chk.checked) return;
+                        btn.disabled = true;
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando aceptación...';
+                        lblErr.classList.add('hidden');
+                        try {
+                            const rAcc = await fetch(doc.url_aceptar, {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                                },
+                                body: JSON.stringify({}),
+                            });
+                            const resAcc = await rAcc.json();
+                            if (!rAcc.ok || !resAcc.ok) {
+                                throw new Error(resAcc.mensaje || 'No se pudo registrar la aceptación.');
+                            }
+                            modalOblig.remove();
+                            resolve();
+                        } catch (e) {
+                            syncBtn();
+                            lblErr.textContent = e.message || 'Error al guardar aceptación.';
+                            lblErr.classList.remove('hidden');
+                        }
+                    });
+                });
+            };
         })();
     </script>
 
