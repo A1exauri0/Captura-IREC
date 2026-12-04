@@ -1073,12 +1073,137 @@ class PdfCacheService
             $bytes += (int) @filesize($f);
         }
 
+        $freeDiskBytes = @disk_free_space($dir);
+        $freeDiskMb = $freeDiskBytes !== false ? round($freeDiskBytes / 1048576, 2) : null;
+
         return [
-            'dir'      => $dir,
-            'count'    => count($files),
-            'total_mb' => round($bytes / 1048576, 2),
-            'max_mb'   => (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480),
+            'dir'              => $dir,
+            'count'            => count($files),
+            'total_mb'         => round($bytes / 1048576, 2),
+            'max_mb'           => (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480),
+            'free_disk_mb'     => $freeDiskMb,
+            'min_free_disk_mb' => (int) config('services.stellum_bridge.pdf_cache_min_free_disk_mb', 15360),
         ];
+    }
+
+    /**
+     * Evalúa si el caché SSD y el disco raíz tienen espacio suficiente para seguir precargando.
+     * Aplica doble candado: cuota máxima de caché (margenPct de max_mb) y mínimo libre físico en disco.
+     *
+     * @return array{puede:bool,razon:?string,total_mb:float,max_mb:int,limite_precarga_mb:float,free_disk_mb:?float,min_free_disk_mb:int}
+     */
+    public function tieneEspacioParaPrecarga(float $margenPct = 0.98): array
+    {
+        $stats = $this->estadisticas();
+        $maxMb = max(256, (int) $stats['max_mb']);
+        $totalMb = (float) $stats['total_mb'];
+        $limitePrecargaMb = round($maxMb * $margenPct, 2);
+        $freeDiskMb = $stats['free_disk_mb'];
+        $minFreeDiskMb = max(2048, (int) $stats['min_free_disk_mb']);
+
+        if ($totalMb >= $limitePrecargaMb) {
+            return [
+                'puede'              => false,
+                'razon'              => "cuota_llena ({$totalMb} MB / {$maxMb} MB)",
+                'total_mb'           => $totalMb,
+                'max_mb'             => $maxMb,
+                'limite_precarga_mb' => $limitePrecargaMb,
+                'free_disk_mb'       => $freeDiskMb,
+                'min_free_disk_mb'   => $minFreeDiskMb,
+            ];
+        }
+
+        if ($freeDiskMb !== null && $freeDiskMb < $minFreeDiskMb) {
+            return [
+                'puede'              => false,
+                'razon'              => "disco_bajo ({$freeDiskMb} MB libres < {$minFreeDiskMb} MB mínimos)",
+                'total_mb'           => $totalMb,
+                'max_mb'             => $maxMb,
+                'limite_precarga_mb' => $limitePrecargaMb,
+                'free_disk_mb'       => $freeDiskMb,
+                'min_free_disk_mb'   => $minFreeDiskMb,
+            ];
+        }
+
+        return [
+            'puede'              => true,
+            'razon'              => null,
+            'total_mb'           => $totalMb,
+            'max_mb'             => $maxMb,
+            'limite_precarga_mb' => $limitePrecargaMb,
+            'free_disk_mb'       => $freeDiskMb,
+            'min_free_disk_mb'   => $minFreeDiskMb,
+        ];
+    }
+
+    /**
+     * Obtiene directamente los siguientes $lote PDFs pendientes que aún NO están en caché SSD (cacheado = 0),
+     * priorizando primero cualquier archivo en_captura que falte en disco.
+     *
+     * @return array{ok:bool,error:?string,items:array<int,array<string,mixed>>}
+     */
+    public function obtenerSiguientesNoCacheados(int $lote = 50, string $tipo = 'sellos'): array
+    {
+        $lote = max(1, min($lote, 500));
+        $candidatos = [];
+        $hashesVistos = [];
+
+        // 1. Priorizar activos en_captura que aún falten en disco
+        if (Schema::hasTable('archivos_sesiones')) {
+            $sesionesActivas = ArchivoSesion::where('estado', 'en_captura')
+                ->whereNotNull('indice_pdf_id')
+                ->orderBy('id')
+                ->get(['indice_pdf_id', 'archivo_nombre', 'hash_pdf', 'paginas']);
+
+            foreach ($sesionesActivas as $s) {
+                $sid = (int) $s->indice_pdf_id;
+                if ($sid <= 0 || isset($candidatos[$sid]) || $this->existeEnCache($sid) || $this->esExcluidoDeCache($sid)) {
+                    continue;
+                }
+                $h = strtolower(trim((string) ($s->hash_pdf ?? '')));
+                if ($h !== '' && isset($hashesVistos[$h])) {
+                    continue;
+                }
+                if ($h !== '') {
+                    $hashesVistos[$h] = true;
+                }
+                $candidatos[$sid] = [
+                    'id'         => $sid,
+                    'nombre'     => (string) ($s->archivo_nombre ?? ('PDF #' . $sid)),
+                    'delegacion' => null,
+                    'paginas'    => (int) ($s->paginas ?? 0),
+                    'hash'       => $s->hash_pdf,
+                    'en_captura' => true,
+                ];
+                if (count($candidatos) >= $lote) {
+                    break;
+                }
+            }
+        }
+
+        // 2. Siguientes pendientes con cacheado = 0 en índice local
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            $faltan = max(0, $lote - count($candidatos));
+            if ($faltan > 0) {
+                $idsYaMap = array_fill_keys(array_keys($candidatos), true);
+                $siguientes = $indiceLocal->proximosEnCola($tipo, $faltan, $hashesVistos, $idsYaMap, true);
+                foreach ($siguientes as $lid => $lmeta) {
+                    if (!$this->existeEnCache((int) $lid)) {
+                        $candidatos[$lid] = $lmeta;
+                    }
+                }
+            }
+
+            return [
+                'ok'    => true,
+                'error' => null,
+                'items' => array_values($candidatos),
+            ];
+        }
+
+        // Fallback si el índice local no estuviera activo
+        return $this->obtenerProximosCandidatosOrdenados($lote, $tipo);
     }
 
     /**

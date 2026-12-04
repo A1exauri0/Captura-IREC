@@ -11,7 +11,9 @@ use Illuminate\Support\Facades\Schema;
 class PrefetchPdfsCommand extends Command
 {
     protected $signature = 'pdfs:prefetch
-        {--buffer= : Cantidad de PDFs pendientes a mantener listos en caché SSD}
+        {--buffer= : Cantidad de PDFs pendientes a mantener listos en caché SSD (cuando no se usa --por-espacio)}
+        {--por-espacio : Llena el caché SSD hasta PDF_CACHE_MAX_MB (respetando espacio libre) y espera al llenarse}
+        {--lote=50 : Cantidad de PDFs no cacheados consultados por bloque en modo --por-espacio}
         {--tipo=sellos : Tipo documental en Stellum}
         {--daemon : Ejecutar continuamente (ideal para Supervisor)}
         {--sleep=5 : Segundos de espera entre ciclos en modo daemon}
@@ -23,6 +25,8 @@ class PrefetchPdfsCommand extends Command
 
     protected $description = 'Pre-descarga de forma regulada los próximos PDFs pendientes desde Stellum hacia el caché local SSD.';
 
+    private bool $enEsperaPorEspacio = false;
+
     public function handle(StellumBridgeService $bridge, PdfCacheService $cache): int
     {
         $soloId = (int) ($this->option('solo-id') ?: 0);
@@ -30,6 +34,8 @@ class PrefetchPdfsCommand extends Command
             return $this->descargarUno($cache, $soloId, $this->option('solo-hash') ?: null);
         }
 
+        $porEspacio = (bool) $this->option('por-espacio');
+        $lote = max(10, min(200, (int) ($this->option('lote') ?: 50)));
         $buffer = (int) ($this->option('buffer') ?: config('services.stellum_bridge.pdf_prefetch_buf', 60));
         $tipo = (string) ($this->option('tipo') ?: 'sellos');
         $daemon = (bool) $this->option('daemon');
@@ -42,7 +48,7 @@ class PrefetchPdfsCommand extends Command
         do {
             $cycle++;
             $concurrencia = $this->resolverConcurrenciaActiva($dayConcurrency, $nightConcurrency);
-            $this->ejecutarCiclo($bridge, $cache, $buffer, $tipo, $cycle, $concurrencia);
+            $this->ejecutarCiclo($bridge, $cache, $buffer, $tipo, $cycle, $concurrencia, $porEspacio, $lote);
 
             if (!$daemon || $cycle >= $maxCycles) {
                 break;
@@ -92,7 +98,9 @@ class PrefetchPdfsCommand extends Command
         int $buffer,
         string $tipo,
         int $cycle,
-        int $concurrencia = 1
+        int $concurrencia = 1,
+        bool $porEspacio = false,
+        int $lote = 50
     ): void {
         // Purgar excedentes cada 10 ciclos (y en el primer ciclo)
         if ($cycle === 1 || $cycle % 10 === 0) {
@@ -102,9 +110,33 @@ class PrefetchPdfsCommand extends Command
             }
         }
 
-        // 1. Obtener los próximos PDFs pendientes en el MISMO orden que IndiceArchivosBridgeController
-        //    (en_captura primero + orden='reciente_sin_datos_al_final' por fases 01_01_..01_05_, 01_, resto)
-        $resCandidatos = $cache->obtenerProximosCandidatosOrdenados($buffer, $tipo);
+        // En modo --por-espacio: verificar cuota antes de consultar/descargar. Si ya está lleno, intentar purgar y esperar.
+        if ($porEspacio) {
+            $espacio = $cache->tieneEspacioParaPrecarga();
+            if (!$espacio['puede']) {
+                $purga = $cache->purgarExcedentes();
+                if ($purga['deleted'] > 0) {
+                    $this->info("[prefetch] Purgados {$purga['deleted']} PDFs ({$purga['freed_mb']} MB liberados). Restantes: {$purga['remaining_files']} ({$purga['remaining_mb']} MB)");
+                }
+                $espacio = $cache->tieneEspacioParaPrecarga();
+                if (!$espacio['puede']) {
+                    if (!$this->enEsperaPorEspacio || $cycle % 24 === 0) {
+                        $this->line("[prefetch] En espera por espacio: {$espacio['razon']}. Se reanudará automáticamente al liberarse espacio.");
+                    }
+                    $this->enEsperaPorEspacio = true;
+                    return;
+                }
+            }
+            if ($this->enEsperaPorEspacio) {
+                $this->info("[prefetch] Espacio disponible ({$espacio['total_mb']} / {$espacio['max_mb']} MB). Reanudando precarga...");
+                $this->enEsperaPorEspacio = false;
+            }
+        }
+
+        // 1. Obtener próximos PDFs pendientes en orden de cola
+        $resCandidatos = $porEspacio
+            ? $cache->obtenerSiguientesNoCacheados($lote, $tipo)
+            : $cache->obtenerProximosCandidatosOrdenados($buffer, $tipo);
         if (empty($resCandidatos['ok']) && !empty($resCandidatos['error'])) {
             $this->warn('[prefetch] Stellum no respondió al índice: ' . $resCandidatos['error']);
         }
@@ -134,6 +166,15 @@ class PrefetchPdfsCommand extends Command
         // 3a. Modo secuencial (concurrencia = 1)
         if ($concurrencia <= 1 || count($faltantes) <= 1) {
             foreach ($faltantes as $item) {
+                if ($porEspacio) {
+                    $espacioActual = $cache->tieneEspacioParaPrecarga();
+                    if (!$espacioActual['puede']) {
+                        $this->line("[prefetch] Tope alcanzado durante el ciclo ({$espacioActual['razon']}). Pausando descargas.");
+                        $this->enEsperaPorEspacio = true;
+                        break;
+                    }
+                }
+
                 $id = $item['id'];
                 if ($cache->existeEnCache($id)) {
                     $yaEnCache++;
@@ -164,20 +205,21 @@ class PrefetchPdfsCommand extends Command
             }
         } else {
             // 3b. Modo paralelo regulado (ej. horario nocturno 22:00-06:00 con 3 workers concurrentes)
-            $descargados = $this->descargarEnParalelo($cache, $faltantes, $concurrencia);
+            $descargados = $this->descargarEnParalelo($cache, $faltantes, $concurrencia, $porEspacio);
         }
 
         if ($descargados > 0 || $cycle === 1) {
             $stats = $cache->estadisticas();
-            $this->line("[prefetch] Ciclo #{$cycle} (concurrencia={$concurrencia}): objetivo=" . count($candidatos) . ", en_cache={$yaEnCache}, nuevos={$descargados}, total_disco={$stats['count']} ({$stats['total_mb']} MB)");
+            $modoTxt = $porEspacio ? "por-espacio {$stats['total_mb']}/{$stats['max_mb']} MB" : "buffer=" . count($candidatos);
+            $this->line("[prefetch] Ciclo #{$cycle} ({$modoTxt}, concurrencia={$concurrencia}): nuevos={$descargados}, total_disco={$stats['count']} ({$stats['total_mb']} MB, libre={$stats['free_disk_mb']} MB)");
         }
     }
 
     /**
      * Ejecuta hasta $concurrencia descargas simultáneas usando subprocesos artisan ligeros
-     * (respetando semáforo global y deteniendo si Stellum responde HTTP 429).
+     * (respetando semáforo global, cuota de espacio y deteniendo si Stellum responde HTTP 429).
      */
-    private function descargarEnParalelo(PdfCacheService $cache, array $faltantes, int $concurrencia): int
+    private function descargarEnParalelo(PdfCacheService $cache, array $faltantes, int $concurrencia, bool $porEspacio = false): int
     {
         $phpBin = PHP_BINARY ?: 'php';
         $artisan = base_path('artisan');
@@ -185,6 +227,7 @@ class PrefetchPdfsCommand extends Command
         $pendientes = array_values($faltantes);
         $descargados = 0;
         $rateLimited = false;
+        $sinEspacio = false;
 
         $lanzar = function (array $item) use ($phpBin, $artisan) {
             $cmd = [
@@ -216,8 +259,17 @@ class PrefetchPdfsCommand extends Command
             ];
         };
 
-        while ((!empty($pendientes) && !$rateLimited) || !empty($activos)) {
-            while (!$rateLimited && count($activos) < $concurrencia && !empty($pendientes)) {
+        while ((!empty($pendientes) && !$rateLimited && !$sinEspacio) || !empty($activos)) {
+            while (!$rateLimited && !$sinEspacio && count($activos) < $concurrencia && !empty($pendientes)) {
+                if ($porEspacio) {
+                    $espacioActual = $cache->tieneEspacioParaPrecarga();
+                    if (!$espacioActual['puede']) {
+                        $this->line("[prefetch] Tope alcanzado en paralelo ({$espacioActual['razon']}). Pausando nuevas descargas.");
+                        $this->enEsperaPorEspacio = true;
+                        $sinEspacio = true;
+                        break;
+                    }
+                }
                 $next = array_shift($pendientes);
                 if ($cache->existeEnCache($next['id'])) {
                     continue;
