@@ -10,12 +10,6 @@
         $usrMuestreo = auth()->user();
         $soloConsultaMuestreo = $usrMuestreo && $usrMuestreo->hasRole('Estadísticas') && !$usrMuestreo->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']);
     @endphp
-    @if(session('success'))
-        <div class="alert alert-success shadow-sm">{{ session('success') }}</div>
-    @endif
-    @if(session('error'))
-        <div class="alert alert-danger shadow-sm">{{ session('error') }}</div>
-    @endif
 
     <!-- 1. MUESTREOS POR HACER (Turnos trabajados en auditoria_sellos pendientes de generar muestreo) -->
     <div class="card border-0 shadow-sm mb-4">

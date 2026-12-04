@@ -2701,10 +2701,32 @@
             const alertaCapturaImgInc = document.getElementById('alertaCapturaImagenInc');
             const contComentarioInc = document.getElementById('contenedorComentarioInc');
             const txtComentarioInc = document.getElementById('txtComentarioInconsistencia');
-            const CODIGOS_IMG_SIN_CAPTURA = ['NL', 'AD', 'R10', 'SPCS'];
+            const CODIGOS_IMG_SIN_CAPTURA = ['NL', 'AD', 'R10', 'SPCS', '1Y4', '1ERA4TA', '1RA4TA', '1A4A'];
             let ultimoPdfIdModalInc = null;
 
             const normalizarCodigoInc = (v) => String(v || '').trim().toUpperCase().replace(/[\s\-_]+/g, '');
+            const normalizarTextoInc = (v) => String(v || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim()
+                .toLowerCase();
+
+            const esCodigoOTexto1eraY4ta = (codNorm, motNorm = '') => {
+                if (codNorm === 'SPCS' || codNorm.includes('1ERA') || codNorm.includes('1RA') || codNorm.includes('4TA') || codNorm.includes('1Y4')) {
+                    return true;
+                }
+                if (motNorm.includes('primera') && motNorm.includes('cuarta')) {
+                    return true;
+                }
+                if ((motNorm.includes('1era') || motNorm.includes('1ra') || motNorm.includes('1a') || motNorm.includes('1ª'))
+                    && (motNorm.includes('4ta') || motNorm.includes('4a') || motNorm.includes('4ª'))) {
+                    return true;
+                }
+                if (/\b1\b/.test(motNorm) && /\b4\b/.test(motNorm)) {
+                    return true;
+                }
+                return false;
+            };
 
             const obtenerCodigosIncSeleccionados = () => {
                 if (!contChecksInc) return [];
@@ -2730,7 +2752,7 @@
                 if (!cods.length) return false;
                 if (cods.some(c => {
                     const cn = normalizarCodigoInc(c);
-                    return CODIGOS_IMG_SIN_CAPTURA.includes(cn) || cn === 'R10' || cn.includes('1ERA');
+                    return CODIGOS_IMG_SIN_CAPTURA.includes(cn) || cn === 'R10' || esCodigoOTexto1eraY4ta(cn, '');
                 })) {
                     return false;
                 }
@@ -2740,16 +2762,13 @@
                 if (tieneIndexacion) return false;
                 const tieneSinCaptura = items.some(it => {
                     const cod = normalizarCodigoInc(it.codigo);
-                    const mot = String(it.motivo_rechazo || '').trim().toLowerCase();
+                    const mot = normalizarTextoInc(it.motivo_rechazo);
                     return Number(it.id || 0) === 26
                         || CODIGOS_IMG_SIN_CAPTURA.includes(cod)
                         || cod === 'R10'
-                        || cod.includes('1ERA')
+                        || esCodigoOTexto1eraY4ta(cod, mot)
                         || mot.includes('r10')
-                        || mot.includes('otra inconsistencia')
-                        || mot.includes('1era y 4ta')
-                        || mot.includes('1ra y 4ta')
-                        || mot.includes('primera y cuarta');
+                        || mot.includes('otra inconsistencia');
                 });
                 return !tieneSinCaptura;
             };
@@ -2811,20 +2830,36 @@
 
             const renderizarChecksCatalogoInc = (codigosPrevios = []) => {
                 if (!contChecksInc) return;
-                const setPrev = new Set((codigosPrevios || []).map(c => String(c).toUpperCase()));
-                const imgs = CATALOGO_INCONSISTENCIAS.filter(c => String(c.tipo || 'imagenes').toLowerCase() !== 'indexacion');
-                const crits = CATALOGO_INCONSISTENCIAS.filter(c => String(c.tipo || '').toLowerCase() === 'indexacion');
+                const setPrev = new Set((codigosPrevios || []).map(c => String(c).trim().toUpperCase()));
 
-                const renderGrupo = (titulo, icono, colorClase, lista) => {
+                const ordenadas = [...CATALOGO_INCONSISTENCIAS].sort((a, b) => {
+                    const diffUsos = Number(b.usos || 0) - Number(a.usos || 0);
+                    if (diffUsos !== 0) return diffUsos;
+                    return String(a.codigo || '').localeCompare(String(b.codigo || ''));
+                });
+
+                const masUsadas = ordenadas.filter(c => Number(c.usos || 0) > 0).slice(0, 6);
+                const setMasUsadas = new Set(masUsadas.map(c => String(c.codigo || '').trim().toUpperCase()));
+
+                const restantes = ordenadas.filter(c => !setMasUsadas.has(String(c.codigo || '').trim().toUpperCase()));
+                const imgs = restantes.filter(c => String(c.tipo || 'imagenes').toLowerCase() !== 'indexacion');
+                const crits = restantes.filter(c => String(c.tipo || '').toLowerCase() === 'indexacion');
+
+                const renderGrupo = (titulo, icono, colorClase, lista, mostrarTipoBadge = false) => {
                     if (!lista.length) return '';
                     const itemsHtml = lista.map((inc) => {
-                        const checked = setPrev.has(String(inc.codigo || '').toUpperCase()) ? 'checked' : '';
+                        const codUpper = String(inc.codigo || '').trim().toUpperCase();
+                        const checked = setPrev.has(codUpper) ? 'checked' : '';
+                        const esCrit = String(inc.tipo || 'imagenes').toLowerCase() === 'indexacion';
+                        const badgeTipo = mostrarTipoBadge
+                            ? `<span class="ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${esCrit ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-200' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200'}">${esCrit ? 'Criterio' : 'Imagen'}</span>`
+                            : '';
                         return `
                             <label class="flex items-start gap-2 px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 cursor-pointer text-xs">
                                 <input type="checkbox" value="${inc.codigo}" data-id="${inc.id ?? ''}" data-tipo="${inc.tipo ?? 'imagenes'}" ${checked}
                                        class="mt-0.5 rounded border-gray-300 text-amber-500 focus:ring-amber-500 cursor-pointer">
                                 <span class="leading-tight">
-                                    <strong class="font-mono">${inc.codigo}</strong> — ${inc.motivo_rechazo}
+                                    <strong class="font-mono">${inc.codigo}</strong> — ${inc.motivo_rechazo}${badgeTipo}
                                 </span>
                             </label>
                         `;
@@ -2840,7 +2875,8 @@
                 };
 
                 contChecksInc.innerHTML =
-                    renderGrupo('Imágenes (requiere capturar sello, excepto NL, AD, R10, SPCS / 1era y 4ta)', 'fa-solid fa-image', 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', imgs)
+                    renderGrupo('Más usadas', 'fa-solid fa-fire', 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-200', masUsadas, true)
+                    + renderGrupo('Imágenes (requiere capturar sello, excepto NL, AD, R10, SPCS / 1era y 4ta)', 'fa-solid fa-image', 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', imgs)
                     + renderGrupo('Criterios / Indexación', 'fa-solid fa-list-check', 'bg-orange-100 text-orange-900 dark:bg-orange-900/50 dark:text-orange-200', crits);
 
                 contChecksInc.querySelectorAll('input[type="checkbox"]').forEach((chk) => {

@@ -291,9 +291,7 @@ class CapturaController extends Controller
             ->where('activo', true)
             ->first();
 
-        $catalogoInconsistencias = CatalogoInconsistencia::where('activo', true)
-            ->orderBy('codigo')
-            ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
+        $catalogoInconsistencias = $this->obtenerCatalogoInconsistenciasOrdenado();
 
         // Si en algún servidor aún no se ha ejecutado el seeder, sembrar el catálogo base automáticamente
         if ($catalogoInconsistencias->isEmpty()) {
@@ -322,9 +320,7 @@ class CapturaController extends Controller
                     array_merge($rowInc, ['activo' => true])
                 );
             }
-            $catalogoInconsistencias = CatalogoInconsistencia::where('activo', true)
-                ->orderBy('codigo')
-                ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
+            $catalogoInconsistencias = $this->obtenerCatalogoInconsistenciasOrdenado();
         }
 
         // Determinar modo de operación según el rol del usuario:
@@ -3540,13 +3536,63 @@ class CapturaController extends Controller
     }
 
     /**
+     * Obtiene el catálogo activo de inconsistencias ordenado por frecuencia de uso (más usadas primero).
+     */
+    private function obtenerCatalogoInconsistenciasOrdenado()
+    {
+        $items = CatalogoInconsistencia::where('activo', true)
+            ->orderBy('codigo')
+            ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
+
+        if ($items->isEmpty()) {
+            return $items;
+        }
+
+        $conteos = [];
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('inconsistencias_sellos')
+                && DB::table('inconsistencias_sellos')->exists()
+            ) {
+                $rows = DB::table('inconsistencias_sellos')
+                    ->selectRaw('UPPER(TRIM(codigo)) as cod, COUNT(*) as total')
+                    ->whereNotNull('codigo')
+                    ->where('codigo', '!=', '')
+                    ->groupBy(DB::raw('UPPER(TRIM(codigo))'))
+                    ->get();
+                foreach ($rows as $r) {
+                    $conteos[(string) $r->cod] = (int) $r->total;
+                }
+            } else {
+                $rows = DB::table('auditoria_sellos')
+                    ->selectRaw('UPPER(TRIM(inconsistencia_codigo)) as cod, COUNT(*) as total')
+                    ->whereNotNull('inconsistencia_codigo')
+                    ->where('inconsistencia_codigo', '!=', '')
+                    ->groupBy(DB::raw('UPPER(TRIM(inconsistencia_codigo))'))
+                    ->get();
+                foreach ($rows as $r) {
+                    $conteos[(string) $r->cod] = (int) $r->total;
+                }
+            }
+        } catch (\Throwable $e) {
+            $conteos = [];
+        }
+
+        return $items->map(function ($it) use ($conteos) {
+            $cod = strtoupper(trim((string) $it->codigo));
+            $it->setAttribute('usos', (int) ($conteos[$cod] ?? 0));
+            return $it;
+        })->sortBy([
+            ['usos', 'desc'],
+            ['codigo', 'asc'],
+        ])->values();
+    }
+
+    /**
      * Devuelve el catálogo activo de inconsistencias para recargarlo en caliente desde la estación de captura.
      */
     public function catalogoInconsistencias()
     {
-        $items = CatalogoInconsistencia::where('activo', true)
-            ->orderBy('id')
-            ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
+        $items = $this->obtenerCatalogoInconsistenciasOrdenado();
 
         return response()->json([
             'ok'    => true,
