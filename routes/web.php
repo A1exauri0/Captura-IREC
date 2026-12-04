@@ -93,6 +93,7 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
         Route::get('/siguiente', [MuestreoController::class, 'siguienteArchivoValidador'])->name('siguiente');
         Route::get('/progreso/{controlId}', [MuestreoController::class, 'progresoValidador'])->name('progreso');
         Route::post('/{id}/dictaminar', [MuestreoController::class, 'dictaminarArchivoValidador'])->name('dictaminar');
+        Route::post('/{id}/omitir', [MuestreoController::class, 'omitirArchivoValidador'])->name('omitir');
         Route::get('/{id}/ver-pdf', [MuestreoController::class, 'verPdfValidador'])->name('ver_pdf');
     });
 

@@ -909,6 +909,174 @@ class MuestreoController extends Controller
     }
 
     /**
+     * Descarta un PDF pendiente/en_captura del muestreo actual y lo reemplaza por otro archivo aleatorio
+     * del mismo día laboral y turno que no haya estado en el muestreo (ni omitido previamente).
+     */
+    public function omitirArchivoValidador(Request $request, int $id)
+    {
+        $usuario = Auth::user();
+        abort_unless(
+            $usuario && $usuario->hasAnyRole(['Validador - IREC', 'Calidad', 'superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS']),
+            403
+        );
+
+        $resultado = DB::transaction(function () use ($id) {
+            $item = ArchivoMuestreo::with('controlMuestreo')->lockForUpdate()->findOrFail($id);
+
+            if ($item->estado === 'completado') {
+                return [
+                    'ok'      => false,
+                    'status'  => 422,
+                    'mensaje' => 'Este archivo ya fue dictaminado y no se puede omitir.',
+                ];
+            }
+
+            $control = $item->controlMuestreo;
+            if (!$control) {
+                $item->delete();
+                return [
+                    'ok'          => true,
+                    'reemplazado' => false,
+                    'mensaje'     => 'Archivo omitido del muestreo.',
+                ];
+            }
+
+            $cacheKey = 'muestreo_omitidos_' . $control->id;
+            $omitidosPrev = \Illuminate\Support\Facades\Cache::get($cacheKey, ['ids' => [], 'hashes' => []]);
+            $omitidosIds = array_map('intval', $omitidosPrev['ids'] ?? []);
+            $omitidosHashes = array_filter(array_map('strval', $omitidosPrev['hashes'] ?? []));
+
+            if ($item->auditoria_sello_id) {
+                $omitidosIds[] = (int) $item->auditoria_sello_id;
+            }
+            if (!empty($item->hash)) {
+                $omitidosHashes[] = strtolower(trim((string) $item->hash));
+            }
+
+            // Reunir todos los auditoria_sello_id y hashes ya incluidos en este muestreo
+            $existentes = ArchivoMuestreo::where('control_muestreo_id', $control->id)
+                ->get(['auditoria_sello_id', 'hash']);
+
+            $idsExcluidos = array_fill_keys(array_unique(array_merge(
+                $omitidosIds,
+                $existentes->pluck('auditoria_sello_id')->filter()->map(fn ($v) => (int) $v)->all()
+            )), true);
+
+            $hashesExcluidos = array_fill_keys(array_unique(array_merge(
+                $omitidosHashes,
+                $existentes->pluck('hash')->filter()->map(fn ($v) => strtolower(trim((string) $v)))->all()
+            )), true);
+
+            // Buscar candidatos del mismo día laboral y turno que no estén en el muestreo ni marcados para rotar
+            $fechaObjetivo = $control->fecha_laboral instanceof \Carbon\Carbon
+                ? $control->fecha_laboral->format('Y-m-d')
+                : substr((string) $control->fecha_laboral, 0, 10);
+            $turnoObjetivo = self::normalizarTurno((string) $control->turno);
+            $marcadosRotar = $this->obtenerMarcadosParaRotar();
+            $fechaMin = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($fechaObjetivo)));
+            $fechaMax = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fechaObjetivo)));
+
+            $candidatos = DB::table('auditoria_sellos as a')
+                ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
+                ->select(
+                    'a.id',
+                    'a.fecha_hora',
+                    DB::raw('COALESCE(NULLIF(a.turno, ""), NULLIF(u.turno, ""), "Matutino") as turno_raw'),
+                    'a.user_id',
+                    'a.delegacion_id',
+                    'a.indice_pdf_id',
+                    'a.ruta_origen',
+                    'a.ruta',
+                    'a.archivo_original',
+                    'a.archivo_nuevo',
+                    'a.paginas',
+                    'a.hash',
+                    'a.detalles'
+                )
+                ->whereIn(DB::raw('LOWER(a.accion)'), ['validado', 'renombrado'])
+                ->where('a.fecha_hora', '>=', $fechaMin)
+                ->where('a.fecha_hora', '<=', $fechaMax)
+                ->get()
+                ->filter(function ($r) use ($fechaObjetivo, $turnoObjetivo, $marcadosRotar, $idsExcluidos, $hashesExcluidos) {
+                    if (isset($idsExcluidos[(int) $r->id])) {
+                        return false;
+                    }
+                    $h = strtolower(trim((string) ($r->hash ?? '')));
+                    if ($h !== '' && isset($hashesExcluidos[$h])) {
+                        return false;
+                    }
+                    if ($this->esRegistroMarcadoParaRotar($r, $marcadosRotar)) {
+                        return false;
+                    }
+                    $tNorm = self::normalizarTurno($r->turno_raw);
+                    $fLab = self::obtenerFechaLaboral($r->fecha_hora, $tNorm);
+                    return $fLab === $fechaObjetivo && strcasecmp($tNorm, $turnoObjetivo) === 0;
+                })
+                ->values()
+                ->all();
+
+            $calidadUserId = $item->calidad_user_id;
+            $item->delete();
+
+            \Illuminate\Support\Facades\Cache::put($cacheKey, [
+                'ids'    => array_values(array_unique($omitidosIds)),
+                'hashes' => array_values(array_unique($omitidosHashes)),
+            ], now()->addDays(30));
+
+            if (!empty($candidatos)) {
+                $nuevoReg = $candidatos[array_rand($candidatos)];
+                $origLimpio = preg_replace('/\.pdf$/i', '', (string) $nuevoReg->archivo_original);
+                $capLimpio  = preg_replace('/\.pdf$/i', '', (string) ($nuevoReg->archivo_nuevo ?: $nuevoReg->archivo_original));
+
+                $reemplazo = ArchivoMuestreo::create([
+                    'control_muestreo_id' => $control->id,
+                    'auditoria_sello_id'  => $nuevoReg->id,
+                    'indice_pdf_id'       => $nuevoReg->indice_pdf_id,
+                    'delegacion_id'       => $nuevoReg->delegacion_id,
+                    'ruta_origen'         => $nuevoReg->ruta_origen ?: $nuevoReg->ruta,
+                    'archivo_original'    => $origLimpio,
+                    'archivo_capturado'   => $capLimpio,
+                    'archivo_muestreo'    => null,
+                    'accion_muestreo'     => null,
+                    'paginas'             => (int) ($nuevoReg->paginas ?: 1),
+                    'hash'                => $nuevoReg->hash,
+                    'capturista_id'       => $nuevoReg->user_id,
+                    'calidad_user_id'     => $calidadUserId,
+                    'estado'              => 'pendiente',
+                    'es_correcto'         => null,
+                    'detalles'            => null,
+                ]);
+
+                return [
+                    'ok'            => true,
+                    'reemplazado'   => true,
+                    'nuevo_id'      => $reemplazo->id,
+                    'nuevo_archivo' => $capLimpio,
+                    'mensaje'       => 'PDF omitido del muestreo y reemplazado automáticamente por otro archivo.',
+                ];
+            }
+
+            // Si ya no quedan candidatos disponibles para ese día/turno, ajustar el tamaño de la muestra
+            $nuevoTotal = ArchivoMuestreo::where('control_muestreo_id', $control->id)->count();
+            $control->muestra = $nuevoTotal;
+            $control->errores_permitidos = (int) floor($nuevoTotal * 0.04);
+            $control->save();
+
+            return [
+                'ok'          => true,
+                'reemplazado' => false,
+                'mensaje'     => 'PDF omitido del muestreo. No había más archivos disponibles de ese día/turno para reemplazarlo.',
+            ];
+        });
+
+        if (empty($resultado['ok'])) {
+            return response()->json($resultado, (int) ($resultado['status'] ?? 422));
+        }
+
+        return response()->json($resultado);
+    }
+
+    /**
      * Sirve el PDF del ArchivoMuestreo para el visor de la vista Validador - IREC
      * (intenta ruta directa VPN en servidor -> caché SSD / Stellum -> ruta física local).
      */

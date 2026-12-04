@@ -199,6 +199,29 @@
         cursor: not-allowed;
         box-shadow: none;
     }
+    .btn-val-omitir {
+        padding: 10px 16px;
+        border-radius: 10px;
+        border: 2px solid #cbd5e1;
+        background: #f8fafc;
+        color: #475569;
+        font-size: 0.88rem;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: all 0.14s ease;
+    }
+    .btn-val-omitir:hover:not(:disabled) {
+        background: #fef3c7;
+        border-color: #f59e0b;
+        color: #92400e;
+    }
+    .btn-val-omitir:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
     .val-badge {
         display: inline-flex;
         align-items: center;
@@ -261,6 +284,9 @@
                 <button type="button" id="btnReintentarPdfVal" class="btn btn-outline-secondary font-weight-bold">
                     <i class="fa-solid fa-rotate mr-1"></i> Reintentar
                 </button>
+                <button type="button" id="btnOmitirDesdeErrorVal" class="btn btn-outline-warning font-weight-bold text-dark">
+                    <i class="fa-solid fa-forward-step mr-1"></i> Omitir y traer otro PDF
+                </button>
             </div>
         </div>
 
@@ -311,6 +337,12 @@
                 <span>❌</span> <span id="lblBtnImgBad">Error</span>
             </button>
         </div>
+
+        <!-- Omitir (descarta este PDF del muestreo y trae otro nuevo) -->
+        <button type="button" id="btnOmitirArchivoVal" class="btn-val-omitir" disabled title="Descartar este PDF del muestreo y obtener otro que no haya estado en el muestreo">
+            <i class="fa-solid fa-forward-step"></i>
+            <span>Omitir</span>
+        </button>
 
         <!-- Guardar y Siguiente -->
         <button type="button" id="btnGuardarDictamenVal" class="btn-val-guardar" disabled>
@@ -488,6 +520,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnImgBad = document.getElementById('btnImgBad');
     const lblBtnImgBad = document.getElementById('lblBtnImgBad');
     const btnGuardar = document.getElementById('btnGuardarDictamenVal');
+    const btnOmitir = document.getElementById('btnOmitirArchivoVal');
+    const btnOmitirDesdeError = document.getElementById('btnOmitirDesdeErrorVal');
 
     const btnReintentar = document.getElementById('btnReintentarValidador');
     const btnConectarVpnVisor = document.getElementById('btnConectarVpnDesdeVisor');
@@ -647,6 +681,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnIdxBad.disabled = !hab;
         btnImgOk.disabled = !hab;
         btnImgBad.disabled = !hab;
+        if (btnOmitir) btnOmitir.disabled = !hab;
         if (!hab) {
             btnGuardar.disabled = true;
         } else {
@@ -1013,7 +1048,73 @@ document.addEventListener('DOMContentLoaded', () => {
         actualizarUiSeleccion();
     });
 
+    async function omitirArchivoActual() {
+        if (!archivoActual || procesando) return;
+        let confirmado = false;
+        if (typeof Swal !== 'undefined') {
+            const resConf = await Swal.fire({
+                icon: 'question',
+                title: '¿Omitir este PDF del muestreo?',
+                text: 'Se descartará este archivo del muestreo y se reemplazará automáticamente por otro PDF que no haya estado en el muestreo.',
+                showCancelButton: true,
+                confirmButtonColor: '#f59e0b',
+                confirmButtonText: 'Sí, omitir y traer otro',
+                cancelButtonText: 'Cancelar',
+            });
+            confirmado = resConf.isConfirmed;
+        } else {
+            confirmado = confirm('¿Omitir este PDF del muestreo y reemplazarlo por otro que no haya estado en el muestreo?');
+        }
+        if (!confirmado) return;
+
+        procesando = true;
+        setControlesHabilitados(false);
+        mostrarCarga('Omitiendo PDF y buscando reemplazo...');
+
+        try {
+            const url = `{{ url('/validador-muestreo') }}/${archivoActual.id}/omitir`;
+            const resp = await fetch(url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': CSRF,
+                },
+                body: JSON.stringify({}),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+                throw new Error(data.mensaje || 'No se pudo omitir el archivo.');
+            }
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: 'info',
+                    title: data.mensaje || 'PDF omitido y reemplazado.',
+                    showConfirmButton: false,
+                    timer: 2600,
+                });
+            }
+            await cargarSiguiente();
+        } catch (err) {
+            ocultarOverlays();
+            setControlesHabilitados(true);
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo omitir el archivo.' });
+            } else {
+                alert('Error: ' + (err.message || err));
+            }
+        } finally {
+            procesando = false;
+            actualizarUiSeleccion();
+        }
+    }
+
     btnGuardar.addEventListener('click', guardarDictamen);
+    btnOmitir?.addEventListener('click', omitirArchivoActual);
+    btnOmitirDesdeError?.addEventListener('click', omitirArchivoActual);
     btnReintentar?.addEventListener('click', cargarSiguiente);
     btnReintentarPdf?.addEventListener('click', cargarPdfEnVisor);
     btnConectarVpnVisor?.addEventListener('click', async () => {
