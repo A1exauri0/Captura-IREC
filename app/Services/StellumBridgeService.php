@@ -220,21 +220,24 @@ class StellumBridgeService
         $lowSpeedLimit = max(1024, (int) config('services.stellum_bridge.pdf_low_speed_limit', 10240));
         $lowSpeedTime  = max(15, (int) config('services.stellum_bridge.pdf_low_speed_time', 45));
 
-        $curlOptions = [
-            CURLOPT_LOW_SPEED_LIMIT => $lowSpeedLimit,
-            CURLOPT_LOW_SPEED_TIME  => $lowSpeedTime,
-        ];
+        $curlOptions = [];
+        if (defined('CURLOPT_LOW_SPEED_LIMIT')) {
+            $curlOptions[constant('CURLOPT_LOW_SPEED_LIMIT')] = $lowSpeedLimit;
+        }
+        if (defined('CURLOPT_LOW_SPEED_TIME')) {
+            $curlOptions[constant('CURLOPT_LOW_SPEED_TIME')] = $lowSpeedTime;
+        }
         if (defined('CURLOPT_TCP_KEEPALIVE')) {
-            $curlOptions[CURLOPT_TCP_KEEPALIVE] = 1;
+            $curlOptions[constant('CURLOPT_TCP_KEEPALIVE')] = 1;
         }
         if (defined('CURLOPT_TCP_KEEPIDLE')) {
-            $curlOptions[CURLOPT_TCP_KEEPIDLE] = 30;
+            $curlOptions[constant('CURLOPT_TCP_KEEPIDLE')] = 30;
         }
         if (defined('CURLOPT_TCP_KEEPINTVL')) {
-            $curlOptions[CURLOPT_TCP_KEEPINTVL] = 15;
+            $curlOptions[constant('CURLOPT_TCP_KEEPINTVL')] = 15;
         }
 
-        $guzzleOptions = ['curl' => $curlOptions];
+        $guzzleOptions = !empty($curlOptions) ? ['curl' => $curlOptions] : [];
 
         if ($onProgress !== null) {
             $inicioTs = microtime(true);

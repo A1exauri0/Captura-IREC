@@ -18,6 +18,7 @@ use App\Http\Controllers\PcCapturaController;
 use App\Http\Controllers\PdfCacheController;
 use App\Http\Controllers\RotacionesCalidadController;
 use App\Http\Controllers\HojasDobladasController;
+use App\Http\Controllers\BuscadorIndicePdfController;
 use App\Http\Controllers\ReporteErrorController;
 use App\Http\Controllers\AsistenciaReporteController;
 use App\Http\Controllers\BiometricoWebController;
@@ -260,6 +261,12 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::post('/', [CatalogoController::class, 'storeCatalogoInconsistencia'])->name('store');
             Route::put('/{id}', [CatalogoController::class, 'updateCatalogoInconsistencia'])->name('update');
             Route::delete('/{id}', [CatalogoController::class, 'destroyCatalogoInconsistencia'])->name('destroy');
+        });
+
+        // Buscador de PDFs en la tabla local indice_archivos_pdfs (accesible para Admin, Supervisores, Calidad y Validador - IREC)
+        Route::name('admin.indice_pdfs.')->prefix('buscador-indice-pdfs')->group(function () {
+            Route::get('/', [BuscadorIndicePdfController::class, 'index'])->name('buscar');
+            Route::get('/{id}/ver-pdf', [BuscadorIndicePdfController::class, 'verPdf'])->name('ver_pdf');
         });
 
         // Gestión de Muestreo de Calidad (por Fecha Laboral y Turno sobre auditoria_sellos)

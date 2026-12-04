@@ -113,11 +113,20 @@ class ExportarMuestraPdfsZipCommand extends Command
             }
         }
 
+        if (!is_writable(dirname($rutaSalida))) {
+            $fallback = sys_get_temp_dir() . DIRECTORY_SEPARATOR . basename($rutaSalida);
+            $this->warn("Directorio sin permiso de escritura (" . dirname($rutaSalida) . "), usando ruta temporal: {$fallback}");
+            $rutaSalida = $fallback;
+        }
+
         $zip = new ZipArchive();
         if ($zip->open($rutaSalida, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             $this->error("No se pudo crear el archivo ZIP en: {$rutaSalida}");
             return self::FAILURE;
         }
+        // Inicializar ZIP vacío
+        $zip->addFromString('.init', '');
+        $zip->close();
 
         $csvFilas = [];
         $csvFilas[] = [
@@ -170,9 +179,24 @@ class ExportarMuestraPdfsZipCommand extends Command
                 $nombresEnCarpeta[strtolower($entryFile)] = true;
 
                 $rutaEnZip = $carpeta . '/' . $entryFile;
+
+                // Abrir, escribir y cerrar inmediatamente para evitar que una purga concurrente del caché borre el PDF antes de close()
+                if (!is_file($res['path']) || !is_readable($res['path'])) {
+                    $totalOmitidos++;
+                    continue;
+                }
+                if ($zip->open($rutaSalida, ZipArchive::CREATE) !== true) {
+                    $this->error("No se pudo reabrir el ZIP: {$rutaSalida}");
+                    return self::FAILURE;
+                }
                 $zip->addFile($res['path'], $rutaEnZip);
                 if (defined('ZipArchive::CM_STORE')) {
                     $zip->setCompressionName($rutaEnZip, ZipArchive::CM_STORE);
+                }
+                if ($zip->close() !== true) {
+                    $this->warn("  ! No se pudo escribir {$rutaEnZip} (el archivo desapareció durante el empaquetado), omitiendo...");
+                    $totalOmitidos++;
+                    continue;
                 }
 
                 $csvFilas[] = [
@@ -197,7 +221,7 @@ class ExportarMuestraPdfsZipCommand extends Command
             $this->info("  => {$agregadosCat} PDF(s) agregados en {$carpeta}");
         }
 
-        // Agregar resumen_muestra.csv (UTF-8 con BOM para Excel)
+        // Agregar resumen_muestra.csv (UTF-8 con BOM para Excel) y eliminar marcador .init
         $csvHandle = fopen('php://temp', 'r+');
         fwrite($csvHandle, "\xEF\xBB\xBF");
         foreach ($csvFilas as $fila) {
@@ -206,9 +230,12 @@ class ExportarMuestraPdfsZipCommand extends Command
         rewind($csvHandle);
         $csvContenido = stream_get_contents($csvHandle);
         fclose($csvHandle);
-        $zip->addFromString('resumen_muestra.csv', (string) $csvContenido);
 
-        $zip->close();
+        if ($zip->open($rutaSalida, ZipArchive::CREATE) === true) {
+            $zip->deleteName('.init');
+            $zip->addFromString('resumen_muestra.csv', (string) $csvContenido);
+            $zip->close();
+        }
 
         if ($totalAgregados === 0) {
             @unlink($rutaSalida);

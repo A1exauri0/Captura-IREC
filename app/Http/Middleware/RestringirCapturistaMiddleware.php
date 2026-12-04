@@ -20,7 +20,7 @@ class RestringirCapturistaMiddleware
             // Para peticiones API/AJAX o mutaciones (POST/PUT/PATCH/DELETE), responder 403 estricto
             if ($request->expectsJson() || $request->ajax() || !$request->isMethod('GET')) {
                 return response()->json([
-                    'ok'    => false,
+                    'ok' => false,
                     'error' => 'Acceso denegado. Tu perfil de Capturista solo tiene permiso para la Estación de Captura.',
                 ], 403);
             }
@@ -29,14 +29,17 @@ class RestringirCapturistaMiddleware
             return redirect()->route('admin.captura.index');
         }
 
-        // Validador - IREC: solo puede acceder al módulo de Muestreo (/admin/muestreo* y /validador-muestreo*)
+        // Validador - IREC: puede acceder al módulo de Muestreo (/admin/muestreo* y /validador-muestreo*) y al Buscador de Sellos (/admin/buscador-indice-pdfs*)
         if ($user && $user->hasRole('Validador - IREC') && !$user->hasAnyRole(['superadmin', 'administrador', 'Supervisor - IREC', 'Supervisor - CIS'])) {
-            $esRutaMuestreo = $request->is('admin/muestreo') || $request->is('admin/muestreo/*');
-            if (!$esRutaMuestreo) {
+            $esRutaPermitidaVal = $request->is('admin/muestreo')
+                || $request->is('admin/muestreo/*')
+                || $request->is('admin/buscador-indice-pdfs')
+                || $request->is('admin/buscador-indice-pdfs/*');
+            if (!$esRutaPermitidaVal) {
                 if ($request->expectsJson() || $request->ajax() || !$request->isMethod('GET')) {
                     return response()->json([
-                        'ok'    => false,
-                        'error' => 'Acceso denegado. Tu perfil Validador - IREC solo tiene permiso para el módulo de Muestreo.',
+                        'ok' => false,
+                        'error' => 'Acceso denegado. Tu perfil Validador - IREC solo tiene permiso para Muestreo y Buscador de PDFs.',
                     ], 403);
                 }
                 return redirect()->route('validador.muestreo.index');
@@ -63,7 +66,7 @@ class RestringirCapturistaMiddleware
             if (!$esRutaPermitidaEst) {
                 if ($request->expectsJson() || $request->ajax() || !$request->isMethod('GET')) {
                     return response()->json([
-                        'ok'    => false,
+                        'ok' => false,
                         'error' => 'Acceso denegado. Tu perfil Estadísticas es únicamente de consulta.',
                     ], 403);
                 }

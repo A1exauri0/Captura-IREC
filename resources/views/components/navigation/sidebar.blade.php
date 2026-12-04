@@ -1,190 +1,196 @@
 @php
     // Definición dinámica del menú en JSON directamente dentro del código del sidebar
     $sidebarMenuJson = <<<'JSON'
-[
-    {
-        "section": "Operación",
-        "items": [
-            {
-                "label": "Dashboard de Avance",
-                "icon": "fa-solid fa-gauge-high",
-                "route": "admin.dashboard.avance",
-                "active_routes": ["admin.dashboard.avance"]
-            },
-            {
-                "label": "Estación de Captura",
-                "icon": "fa-solid fa-desktop",
-                "route": "admin.captura.index",
-                "active_routes": ["admin.captura.*"]
-            }
-        ]
-    },
-    {
-        "section": "Tiempo Real",
-        "items": [
-            {
-                "label": "Sesiones Activas",
-                "icon": "fa-solid fa-satellite-dish",
-                "route": "admin.analytics_sellos.reportes.lotes_trabajando",
-                "active_routes": ["admin.analytics_sellos.reportes.lotes_trabajando"],
-                "badge": "LIVE"
-            },
-            {
-                "label": "Autorizaciones",
-                "icon": "fa-solid fa-shield-halved",
-                "route": "admin.autorizaciones.index",
-                "active_routes": ["admin.autorizaciones.index"]
-            },
-            {
-                "label": "Explorador PDF",
-                "icon": "fa-solid fa-magnifying-glass",
-                "route": "admin.analytics_sellos.reportes.buscar_archivos",
-                "active_routes": ["admin.analytics_sellos.reportes.buscar_archivos"]
-            },
-            {
-                "id": "submenu-supervision",
-                "label": "Supervisión",
-                "icon": "fa-solid fa-list-check",
-                "children": [
-                    { "label": "Rotaciones de Páginas", "icon": "fa-solid fa-rotate", "route": "admin.rotaciones.index" },
-                    { "label": "Revisión Hojas Dobladas", "icon": "fa-solid fa-file-pen", "route": "admin.hojas_dobladas.index" },
-                    { "label": "Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.inconsistencias.index" },
-                    { "label": "Archivos por revisar", "icon": "fa-solid fa-code-compare", "route": "admin.colisiones.index" },
-                    { "label": "Aprobación de Renombres", "icon": "fa-solid fa-check-double", "route": "admin.aprobacion.index" }
-                ]
-            },
-            {
-                "id": "submenu-muestreo",
-                "label": "Muestreo",
-                "icon": "fa-solid fa-vial-circle-check",
-                "children": [
-                    { "label": "Gestión muestreo", "icon": "fa-solid fa-clipboard-list", "route": "admin.muestreo.index" },
-                    { "label": "Trabajar muestreo", "icon": "fa-solid fa-check-to-slot", "route": "validador.muestreo.index" }
-                ]
-            }
-        ]
-    },
-    {
-        "section": "Analíticas & Bitácora",
-        "items": [
-            /* Submenús con 1 sola opción comentados para dejarlos como botones directos:
-            {
-                "id": "submenu-indicadores",
-                "label": "Indicadores KPI",
-                "icon": "fa-solid fa-chart-pie",
-                "children": [
-                    { "label": "Sellos", "icon": "fa-solid fa-stamp", "route": "admin.analytics_sellos.reportes.index" }
-                ]
-            },
-            {
-                "id": "submenu-productividad",
-                "label": "Productividad",
-                "icon": "fa-solid fa-users-line",
-                "children": [
-                    { "label": "Sellos", "icon": "fa-solid fa-stamp", "route": "admin.analytics_sellos.reportes.usuarios" }
-                ]
-            },
-            {
-                "id": "submenu-bitacoras",
-                "label": "Bitácoras",
-                "icon": "fa-solid fa-clock-rotate-left",
-                "children": [
-                    { "label": "Sellos", "icon": "fa-solid fa-stamp", "route": "admin.analytics_sellos.reportes.detalles_renombre" }
-                ]
-            }
-            */
-            {
-                "label": "Indicadores KPI",
-                "icon": "fa-solid fa-chart-pie",
-                "route": "admin.analytics_sellos.reportes.index",
-                "active_routes": ["admin.analytics_sellos.reportes.index"]
-            },
-            {
-                "label": "Productividad",
-                "icon": "fa-solid fa-users-line",
-                "route": "admin.analytics_sellos.reportes.usuarios",
-                "active_routes": ["admin.analytics_sellos.reportes.usuarios"]
-            },
-            {
-                "label": "Bitácoras",
-                "icon": "fa-solid fa-clock-rotate-left",
-                "route": "admin.analytics_sellos.reportes.detalles_renombre",
-                "active_routes": ["admin.analytics_sellos.reportes.detalles_renombre"]
-            }
-        ]
-    },
-    {
-        "section": "Administración",
-        "items": [
-            {
-                "id": "submenu-acceso",
-                "label": "Control de Acceso",
-                "icon": "fa-solid fa-users-gear",
-                "children": [
-                    { "label": "Usuarios", "icon": "fa-solid fa-users", "route": "admin.usuarios.index" },
-                    { "label": "Roles", "icon": "fa-solid fa-user-shield", "route": "admin.roles.index" },
-                    { "label": "Permisos", "icon": "fa-solid fa-key", "route": "admin.permisos.index" }
-                ]
-            },
-            {
-                "label": "Historial de Autorizaciones",
-                "icon": "fa-solid fa-clock-rotate-left",
-                "route": "admin.autorizaciones.historial",
-                "active_routes": ["admin.autorizaciones.historial"]
-            },
-            {
-                "label": "Turnos",
-                "icon": "fa-solid fa-user-clock",
-                "route": "admin.turnos.index",
-                "active_routes": ["admin.turnos.*"]
-            },
-            {
-                "id": "submenu-asistencias",
-                "label": "Asistencias",
-                "icon": "fa-solid fa-fingerprint",
-                "children": [
-                    { "label": "Checador Biométrico", "icon": "fa-solid fa-id-badge", "route": "admin.asistencias.checador" },
-                    { "label": "Registro de Huellas", "icon": "fa-solid fa-fingerprint", "route": "admin.asistencias.enrolamiento" },
-                    { "label": "Reportes de Asistencia", "icon": "fa-solid fa-file-excel", "route": "admin.asistencias.index" }
-                ]
-            },
-            {
-                "label": "Asignación de Captura",
-                "icon": "fa-solid fa-user-tag",
-                "route": "admin.asignaciones.index",
-                "active_routes": ["admin.asignaciones.*"]
-            },
-            {
-                "label": "Equipos y Números de PC",
-                "icon": "fa-solid fa-laptop",
-                "route": "admin.equipos.index",
-                "active_routes": ["admin.equipos.*", "admin.pcs.*"]
-            },
-            {
-                "id": "submenu-catalogos",
-                "label": "Catálogos",
-                "icon": "fa-solid fa-folder-tree",
-                "children": [
-                    { "label": "Rutas PDF", "icon": "fa-solid fa-network-wired", "route": "admin.catalogos.index" },
-                    { "label": "Delegaciones", "icon": "fa-solid fa-building-flag", "route": "admin.delegaciones.index" },
-                    { "label": "Municipios y Localidades", "icon": "fa-solid fa-map-location-dot", "route": "admin.municipios.index" },
-                    { "label": "Catálogo Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.catalogo_inconsistencias.index" }
-                ]
-            },
-            {
-                "id": "submenu-desarrollo",
-                "label": "Desarrollo",
-                "icon": "fa-solid fa-code",
-                "only_admin": true,
-                "children": [
-                    { "label": "Caché de PDFs (SSD)", "icon": "fa-solid fa-hard-drive", "route": "admin.cache_pdfs.index" },
-                    { "label": "Errores Reportados", "icon": "fa-solid fa-bug", "route": "admin.reportes_errores.index" }
-                ]
-            }
-        ]
-    }
-]
-JSON;
+                        [
+                            {
+                                "section": "Operación",
+                                "items": [
+                                    {
+                                        "label": "Dashboard de Avance",
+                                        "icon": "fa-solid fa-gauge-high",
+                                        "route": "admin.dashboard.avance",
+                                        "active_routes": ["admin.dashboard.avance"]
+                                    },
+                                    {
+                                        "label": "Estación de Captura",
+                                        "icon": "fa-solid fa-desktop",
+                                        "route": "admin.captura.index",
+                                        "active_routes": ["admin.captura.*"]
+                                    }
+                                ]
+                            },
+                            {
+                                "section": "Tiempo Real",
+                                "items": [
+                                    {
+                                        "label": "Sesiones Activas",
+                                        "icon": "fa-solid fa-satellite-dish",
+                                        "route": "admin.analytics_sellos.reportes.lotes_trabajando",
+                                        "active_routes": ["admin.analytics_sellos.reportes.lotes_trabajando"],
+                                        "badge": "LIVE"
+                                    },
+                                    {
+                                        "label": "Autorizaciones",
+                                        "icon": "fa-solid fa-shield-halved",
+                                        "route": "admin.autorizaciones.index",
+                                        "active_routes": ["admin.autorizaciones.index"]
+                                    },
+                                    {
+                                        "label": "Explorador PDF",
+                                        "icon": "fa-solid fa-magnifying-glass",
+                                        "route": "admin.analytics_sellos.reportes.buscar_archivos",
+                                        "active_routes": ["admin.analytics_sellos.reportes.buscar_archivos"]
+                                    },
+                                    {
+                                        "label": "Búsqueda de Sellos",
+                                        "icon": "fa-solid fa-magnifying-glass",
+                                        "route": "admin.indice_pdfs.buscar",
+                                        "active_routes": ["admin.indice_pdfs.*"]
+                                    },
+                                    {
+                                        "id": "submenu-supervision",
+                                        "label": "Supervisión",
+                                        "icon": "fa-solid fa-list-check",
+                                        "children": [
+                                            { "label": "Rotaciones de Páginas", "icon": "fa-solid fa-rotate", "route": "admin.rotaciones.index" },
+                                            { "label": "Revisión Hojas Dobladas", "icon": "fa-solid fa-file-pen", "route": "admin.hojas_dobladas.index" },
+                                            { "label": "Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.inconsistencias.index" },
+                                            { "label": "Archivos por revisar", "icon": "fa-solid fa-code-compare", "route": "admin.colisiones.index" },
+                                            { "label": "Aprobación de Renombres", "icon": "fa-solid fa-check-double", "route": "admin.aprobacion.index" }
+                                        ]
+                                    },
+                                    {
+                                        "id": "submenu-muestreo",
+                                        "label": "Muestreo",
+                                        "icon": "fa-solid fa-vial-circle-check",
+                                        "children": [
+                                            { "label": "Gestión muestreo", "icon": "fa-solid fa-clipboard-list", "route": "admin.muestreo.index" },
+                                            { "label": "Trabajar muestreo", "icon": "fa-solid fa-check-to-slot", "route": "validador.muestreo.index" }
+                                        ]
+                                    }
+                                ]
+                            },
+                            {
+                                "section": "Analíticas & Bitácora",
+                                "items": [
+                                    /* Submenús con 1 sola opción comentados para dejarlos como botones directos:
+                                    {
+                                        "id": "submenu-indicadores",
+                                        "label": "Indicadores KPI",
+                                        "icon": "fa-solid fa-chart-pie",
+                                        "children": [
+                                            { "label": "Sellos", "icon": "fa-solid fa-stamp", "route": "admin.analytics_sellos.reportes.index" }
+                                        ]
+                                    },
+                                    {
+                                        "id": "submenu-productividad",
+                                        "label": "Productividad",
+                                        "icon": "fa-solid fa-users-line",
+                                        "children": [
+                                            { "label": "Sellos", "icon": "fa-solid fa-stamp", "route": "admin.analytics_sellos.reportes.usuarios" }
+                                        ]
+                                    },
+                                    {
+                                        "id": "submenu-bitacoras",
+                                        "label": "Bitácoras",
+                                        "icon": "fa-solid fa-clock-rotate-left",
+                                        "children": [
+                                            { "label": "Sellos", "icon": "fa-solid fa-stamp", "route": "admin.analytics_sellos.reportes.detalles_renombre" }
+                                        ]
+                                    }
+                                    */
+                                    {
+                                        "label": "Indicadores KPI",
+                                        "icon": "fa-solid fa-chart-pie",
+                                        "route": "admin.analytics_sellos.reportes.index",
+                                        "active_routes": ["admin.analytics_sellos.reportes.index"]
+                                    },
+                                    {
+                                        "label": "Productividad",
+                                        "icon": "fa-solid fa-users-line",
+                                        "route": "admin.analytics_sellos.reportes.usuarios",
+                                        "active_routes": ["admin.analytics_sellos.reportes.usuarios"]
+                                    },
+                                    {
+                                        "label": "Bitácoras",
+                                        "icon": "fa-solid fa-clock-rotate-left",
+                                        "route": "admin.analytics_sellos.reportes.detalles_renombre",
+                                        "active_routes": ["admin.analytics_sellos.reportes.detalles_renombre"]
+                                    }
+                                ]
+                            },
+                            {
+                                "section": "Administración",
+                                "items": [
+                                    {
+                                        "id": "submenu-acceso",
+                                        "label": "Control de Acceso",
+                                        "icon": "fa-solid fa-users-gear",
+                                        "children": [
+                                            { "label": "Usuarios", "icon": "fa-solid fa-users", "route": "admin.usuarios.index" },
+                                            { "label": "Roles", "icon": "fa-solid fa-user-shield", "route": "admin.roles.index" },
+                                            { "label": "Permisos", "icon": "fa-solid fa-key", "route": "admin.permisos.index" }
+                                        ]
+                                    },
+                                    {
+                                        "label": "Historial de Autorizaciones",
+                                        "icon": "fa-solid fa-clock-rotate-left",
+                                        "route": "admin.autorizaciones.historial",
+                                        "active_routes": ["admin.autorizaciones.historial"]
+                                    },
+                                    {
+                                        "label": "Turnos",
+                                        "icon": "fa-solid fa-user-clock",
+                                        "route": "admin.turnos.index",
+                                        "active_routes": ["admin.turnos.*"]
+                                    },
+                                    {
+                                        "id": "submenu-asistencias",
+                                        "label": "Asistencias",
+                                        "icon": "fa-solid fa-fingerprint",
+                                        "children": [
+                                            { "label": "Checador Biométrico", "icon": "fa-solid fa-id-badge", "route": "admin.asistencias.checador" },
+                                            { "label": "Registro de Huellas", "icon": "fa-solid fa-fingerprint", "route": "admin.asistencias.enrolamiento" },
+                                            { "label": "Reportes de Asistencia", "icon": "fa-solid fa-file-excel", "route": "admin.asistencias.index" }
+                                        ]
+                                    },
+                                    {
+                                        "label": "Asignación de Captura",
+                                        "icon": "fa-solid fa-user-tag",
+                                        "route": "admin.asignaciones.index",
+                                        "active_routes": ["admin.asignaciones.*"]
+                                    },
+                                    {
+                                        "label": "Equipos y Números de PC",
+                                        "icon": "fa-solid fa-laptop",
+                                        "route": "admin.equipos.index",
+                                        "active_routes": ["admin.equipos.*", "admin.pcs.*"]
+                                    },
+                                    {
+                                        "id": "submenu-catalogos",
+                                        "label": "Catálogos",
+                                        "icon": "fa-solid fa-folder-tree",
+                                        "children": [
+                                            { "label": "Rutas PDF", "icon": "fa-solid fa-network-wired", "route": "admin.catalogos.index" },
+                                            { "label": "Delegaciones", "icon": "fa-solid fa-building-flag", "route": "admin.delegaciones.index" },
+                                            { "label": "Municipios y Localidades", "icon": "fa-solid fa-map-location-dot", "route": "admin.municipios.index" },
+                                            { "label": "Catálogo Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.catalogo_inconsistencias.index" }
+                                        ]
+                                    },
+                                    {
+                                        "id": "submenu-desarrollo",
+                                        "label": "Desarrollo",
+                                        "icon": "fa-solid fa-code",
+                                        "only_admin": true,
+                                        "children": [
+                                            { "label": "Caché de PDFs (SSD)", "icon": "fa-solid fa-hard-drive", "route": "admin.cache_pdfs.index" },
+                                            { "label": "Errores Reportados", "icon": "fa-solid fa-bug", "route": "admin.reportes_errores.index" }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                        JSON;
 
     $sidebarMenuJsonLimpio = preg_replace('/\/\*.*?\*\//s', '', $sidebarMenuJson);
     $menuSections = json_decode($sidebarMenuJsonLimpio, true) ?: [];
@@ -195,22 +201,22 @@ JSON;
     // - Calidad: únicamente Estación (Modo Muestreo), Gestión de Muestreo e Inconsistencias
     // - Captura: únicamente Estación de Captura
     $usrSidebar = auth()->user();
-    $esAdminGlobal   = $usrSidebar && $usrSidebar->hasAnyRole(['superadmin', 'administrador']);
-    $esSupervisor    = $usrSidebar && $usrSidebar->hasAnyRole(['Supervisor - IREC', 'Supervisor - CIS']);
-    $esEstadisticas  = $usrSidebar && $usrSidebar->hasRole('Estadísticas') && !$esAdminGlobal && !$esSupervisor;
+    $esAdminGlobal = $usrSidebar && $usrSidebar->hasAnyRole(['superadmin', 'administrador']);
+    $esSupervisor = $usrSidebar && $usrSidebar->hasAnyRole(['Supervisor - IREC', 'Supervisor - CIS']);
+    $esEstadisticas = $usrSidebar && $usrSidebar->hasRole('Estadísticas') && !$esAdminGlobal && !$esSupervisor;
     $esValidadorIrec = $usrSidebar && $usrSidebar->hasRole('Validador - IREC') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas;
-    $esCalidad       = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas && !$esValidadorIrec;
-    $esCaptura       = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas && !$esValidadorIrec && !$esCalidad;
+    $esCalidad = $usrSidebar && $usrSidebar->hasRole('Calidad') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas && !$esValidadorIrec;
+    $esCaptura = $usrSidebar && $usrSidebar->hasRole('Captura') && !$esAdminGlobal && !$esSupervisor && !$esEstadisticas && !$esValidadorIrec && !$esCalidad;
 
     if ($esCaptura) {
         $menuSections = [
             [
                 'section' => 'Operación',
-                'items'   => [
+                'items' => [
                     [
-                        'label'         => 'Estación de Captura',
-                        'icon'          => 'fa-solid fa-desktop',
-                        'route'         => 'admin.captura.index',
+                        'label' => 'Estación de Captura',
+                        'icon' => 'fa-solid fa-desktop',
+                        'route' => 'admin.captura.index',
                         'active_routes' => ['admin.captura.*'],
                     ],
                 ],
@@ -220,29 +226,29 @@ JSON;
         $menuSections = [
             [
                 'section' => 'Estadísticas y Consulta',
-                'items'   => [
+                'items' => [
                     [
-                        'label'         => 'Dashboard Avance Global',
-                        'icon'          => 'fa-solid fa-gauge-high',
-                        'route'         => 'admin.dashboard.avance',
+                        'label' => 'Dashboard Avance Global',
+                        'icon' => 'fa-solid fa-gauge-high',
+                        'route' => 'admin.dashboard.avance',
                         'active_routes' => ['admin.dashboard.avance*'],
                     ],
                     [
-                        'label'         => 'Indicadores KPI',
-                        'icon'          => 'fa-solid fa-chart-pie',
-                        'route'         => 'admin.analytics_sellos.reportes.index',
+                        'label' => 'Indicadores KPI',
+                        'icon' => 'fa-solid fa-chart-pie',
+                        'route' => 'admin.analytics_sellos.reportes.index',
                         'active_routes' => ['admin.analytics_sellos.reportes.index'],
                     ],
                     [
-                        'label'         => 'Productividad',
-                        'icon'          => 'fa-solid fa-users-line',
-                        'route'         => 'admin.analytics_sellos.reportes.usuarios',
+                        'label' => 'Productividad',
+                        'icon' => 'fa-solid fa-users-line',
+                        'route' => 'admin.analytics_sellos.reportes.usuarios',
                         'active_routes' => ['admin.analytics_sellos.reportes.usuarios'],
                     ],
                     [
-                        'label'         => 'Gestión de Muestreo',
-                        'icon'          => 'fa-solid fa-vial-circle-check',
-                        'route'         => 'admin.muestreo.index',
+                        'label' => 'Gestión de Muestreo',
+                        'icon' => 'fa-solid fa-vial-circle-check',
+                        'route' => 'admin.muestreo.index',
                         'active_routes' => ['admin.muestreo.*'],
                     ],
                 ],
@@ -252,18 +258,24 @@ JSON;
         $menuSections = [
             [
                 'section' => 'Muestreo',
-                'items'   => [
+                'items' => [
                     [
-                        'label'         => 'Gestión muestreo',
-                        'icon'          => 'fa-solid fa-vial-circle-check',
-                        'route'         => 'admin.muestreo.index',
+                        'label' => 'Gestión muestreo',
+                        'icon' => 'fa-solid fa-vial-circle-check',
+                        'route' => 'admin.muestreo.index',
                         'active_routes' => ['admin.muestreo.*'],
                     ],
                     [
-                        'label'         => 'Trabajar muestreo',
-                        'icon'          => 'fa-solid fa-check-to-slot',
-                        'route'         => 'validador.muestreo.index',
+                        'label' => 'Trabajar muestreo',
+                        'icon' => 'fa-solid fa-check-to-slot',
+                        'route' => 'validador.muestreo.index',
                         'active_routes' => ['validador.muestreo.*'],
+                    ],
+                    [
+                        'label' => 'Búsqueda de sellos',
+                        'icon' => 'fa-solid fa-magnifying-glass',
+                        'route' => 'admin.indice_pdfs.buscar',
+                        'active_routes' => ['admin.indice_pdfs.*'],
                     ],
                 ],
             ],
@@ -272,36 +284,42 @@ JSON;
         $menuSections = [
             [
                 'section' => 'Muestreo',
-                'items'   => [
+                'items' => [
                     [
-                        'label'         => 'Gestión muestreo',
-                        'icon'          => 'fa-solid fa-vial-circle-check',
-                        'route'         => 'admin.muestreo.index',
+                        'label' => 'Gestión muestreo',
+                        'icon' => 'fa-solid fa-vial-circle-check',
+                        'route' => 'admin.muestreo.index',
                         'active_routes' => ['admin.muestreo.*'],
                     ],
                     [
-                        'label'         => 'Trabajar muestreo',
-                        'icon'          => 'fa-solid fa-check-to-slot',
-                        'route'         => 'validador.muestreo.index',
+                        'label' => 'Trabajar muestreo',
+                        'icon' => 'fa-solid fa-check-to-slot',
+                        'route' => 'validador.muestreo.index',
                         'active_routes' => ['validador.muestreo.*'],
                     ],
                     [
-                        'label'         => 'Rotaciones de Páginas',
-                        'icon'          => 'fa-solid fa-rotate',
-                        'route'         => 'admin.rotaciones.index',
+                        'label' => 'Rotaciones de Páginas',
+                        'icon' => 'fa-solid fa-rotate',
+                        'route' => 'admin.rotaciones.index',
                         'active_routes' => ['admin.rotaciones.*'],
                     ],
                     [
-                        'label'         => 'Revisión Hojas Dobladas',
-                        'icon'          => 'fa-solid fa-file-pen',
-                        'route'         => 'admin.hojas_dobladas.index',
+                        'label' => 'Revisión Hojas Dobladas',
+                        'icon' => 'fa-solid fa-file-pen',
+                        'route' => 'admin.hojas_dobladas.index',
                         'active_routes' => ['admin.hojas_dobladas.*'],
                     ],
                     [
-                        'label'         => 'Inconsistencias',
-                        'icon'          => 'fa-solid fa-triangle-exclamation',
-                        'route'         => 'admin.inconsistencias.index',
+                        'label' => 'Inconsistencias',
+                        'icon' => 'fa-solid fa-triangle-exclamation',
+                        'route' => 'admin.inconsistencias.index',
                         'active_routes' => ['admin.inconsistencias.*'],
+                    ],
+                    [
+                        'label' => 'Búsqueda de sellos',
+                        'icon' => 'fa-solid fa-magnifying-glass',
+                        'route' => 'admin.indice_pdfs.buscar',
+                        'active_routes' => ['admin.indice_pdfs.*'],
                     ],
                 ],
             ],
@@ -311,7 +329,7 @@ JSON;
             if (!empty($sec['items'])) {
                 $sec['items'] = array_values(array_filter(
                     $sec['items'],
-                    fn ($it) => empty($it['only_admin'])
+                    fn($it) => empty($it['only_admin'])
                 ));
             }
             if (($sec['section'] ?? '') === 'Tiempo Real' && !empty($sec['items'])) {
@@ -319,7 +337,7 @@ JSON;
                     if (($it['id'] ?? '') === 'submenu-supervision' && !empty($it['children'])) {
                         $it['children'] = array_values(array_filter(
                             $it['children'],
-                            fn ($ch) => in_array($ch['route'] ?? '', ['admin.inconsistencias.index', 'admin.rotaciones.index', 'admin.hojas_dobladas.index'], true)
+                            fn($ch) => in_array($ch['route'] ?? '', ['admin.inconsistencias.index', 'admin.rotaciones.index', 'admin.hojas_dobladas.index'], true)
                         ));
                     }
                 }
@@ -332,7 +350,7 @@ JSON;
             if (!empty($sec['items'])) {
                 $sec['items'] = array_values(array_filter(
                     $sec['items'],
-                    fn ($it) => ($it['route'] ?? '') !== 'admin.dashboard.avance' && empty($it['only_admin'])
+                    fn($it) => ($it['route'] ?? '') !== 'admin.dashboard.avance' && empty($it['only_admin'])
                 ));
             }
         }
@@ -342,13 +360,16 @@ JSON;
 
 <aside id="app-sidebar">
     <!-- Brand Header -->
-    <div class="px-4 py-3.5 border-b border-slate-800/80 d-flex align-items-center justify-content-between flex-shrink-0">
+    <div
+        class="px-4 py-3.5 border-b border-slate-800/80 d-flex align-items-center justify-content-between flex-shrink-0">
         <a href="{{ url('/') }}" class="d-flex align-items-center text-white text-decoration-none" style="gap: 11px;">
-            <div class="w-9 h-9 rounded-xl bg-white p-1 d-flex align-items-center justify-content-center shadow-sm flex-shrink-0">
+            <div
+                class="w-9 h-9 rounded-xl bg-white p-1 d-flex align-items-center justify-content-center shadow-sm flex-shrink-0">
                 <img src="{{ asset('img/favicon.png') }}" alt="Logo" class="w-full h-full" style="object-fit: contain;">
             </div>
             <div>
-                <span class="font-weight-bold d-block tracking-tight text-white" style="font-size: 0.9rem; line-height: 1.15;">Digitalización Chiapas 2026</span>
+                <span class="font-weight-bold d-block tracking-tight text-white"
+                    style="font-size: 0.9rem; line-height: 1.15;">Digitalización Chiapas 2026</span>
                 <span class="text-slate-400 font-medium" style="font-size: 0.7rem;">Auditoría Documental</span>
             </div>
         </a>
@@ -358,7 +379,8 @@ JSON;
     <div class="sidebar-scroll-wrapper flex-1 min-h-0">
         <nav id="sidebar-scroll-area" class="custom-scroll h-full overflow-y-auto px-3 py-4">
             @foreach($menuSections as $section)
-                <div class="px-2.5 mb-1.5 text-slate-400 font-weight-bold text-uppercase" style="font-size: 0.65rem; letter-spacing: 0.08em;">
+                <div class="px-2.5 mb-1.5 text-slate-400 font-weight-bold text-uppercase"
+                    style="font-size: 0.65rem; letter-spacing: 0.08em;">
                     {{ $section['section'] ?? '' }}
                 </div>
                 <ul class="list-unstyled mb-4">
@@ -387,15 +409,15 @@ JSON;
 
                         @if($hasChildren)
                             <li class="mb-1">
-                                <button type="button"
-                                        data-submenu-toggle="{{ $submenuId }}"
-                                        aria-expanded="{{ $isActive ? 'true' : 'false' }}"
-                                        class="w-100 border-0 bg-transparent d-flex align-items-center px-3 py-2 rounded-lg font-medium transition-colors text-left {{ $isActive ? 'bg-slate-800 text-white' : 'text-slate-200 hover:bg-slate-800/80 hover:text-white' }}"
-                                        style="font-size: 0.875rem; color: {{ $isActive ? '#ffffff' : '#e2e8f0' }}; cursor: pointer; outline: none;">
-                                    <i class="{{ $item['icon'] ?? 'fa-solid fa-circle' }} w-5 text-center mr-2.5" style="color: {{ $isActive ? '#38bdf8' : '#cbd5e1' }};"></i>
+                                <button type="button" data-submenu-toggle="{{ $submenuId }}"
+                                    aria-expanded="{{ $isActive ? 'true' : 'false' }}"
+                                    class="w-100 border-0 bg-transparent d-flex align-items-center px-3 py-2 rounded-lg font-medium transition-colors text-left {{ $isActive ? 'bg-slate-800 text-white' : 'text-slate-200 hover:bg-slate-800/80 hover:text-white' }}"
+                                    style="font-size: 0.875rem; color: {{ $isActive ? '#ffffff' : '#e2e8f0' }}; cursor: pointer; outline: none;">
+                                    <i class="{{ $item['icon'] ?? 'fa-solid fa-circle' }} w-5 text-center mr-2.5"
+                                        style="color: {{ $isActive ? '#38bdf8' : '#cbd5e1' }};"></i>
                                     <span class="flex-1">{{ $item['label'] }}</span>
                                     <i class="fa-solid fa-chevron-down text-xs transition-transform duration-200 submenu-arrow"
-                                       style="color: #94a3b8; transform: rotate({{ $isActive ? '180deg' : '0deg' }});"></i>
+                                        style="color: #94a3b8; transform: rotate({{ $isActive ? '180deg' : '0deg' }});"></i>
                                 </button>
                                 <ul id="{{ $submenuId }}"
                                     class="list-unstyled mt-1 mb-1 pl-3 ml-3 border-l border-slate-700/70 {{ $isActive ? '' : 'd-none' }}">
@@ -407,9 +429,10 @@ JSON;
                                         @endphp
                                         <li class="mb-0.5">
                                             <a href="{{ $childHref }}"
-                                               class="d-flex align-items-center px-2.5 py-1.5 rounded-md font-medium text-decoration-none transition-colors {{ $childActive ? 'bg-sky-600 text-white shadow-sm' : 'hover:bg-slate-800/70' }}"
-                                               style="font-size: 0.78rem; color: {{ $childActive ? '#ffffff' : '#cbd5e1' }};">
-                                                <i class="{{ $child['icon'] ?? 'fa-solid fa-angle-right' }} w-4 text-center mr-2" style="color: {{ $childActive ? '#ffffff' : '#94a3b8' }};"></i>
+                                                class="d-flex align-items-center px-2.5 py-1.5 rounded-md font-medium text-decoration-none transition-colors {{ $childActive ? 'bg-sky-600 text-white shadow-sm' : 'hover:bg-slate-800/70' }}"
+                                                style="font-size: 0.78rem; color: {{ $childActive ? '#ffffff' : '#cbd5e1' }};">
+                                                <i class="{{ $child['icon'] ?? 'fa-solid fa-angle-right' }} w-4 text-center mr-2"
+                                                    style="color: {{ $childActive ? '#ffffff' : '#94a3b8' }};"></i>
                                                 <span>{{ $child['label'] }}</span>
                                             </a>
                                         </li>
@@ -423,12 +446,15 @@ JSON;
                             @endphp
                             <li class="mb-1">
                                 <a href="{{ $itemHref }}"
-                                   class="d-flex align-items-center px-3 py-2 rounded-lg font-medium text-decoration-none transition-colors {{ $isActive ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-200 hover:bg-slate-800/80 hover:text-white' }}"
-                                   style="font-size: 0.875rem; color: {{ $isActive ? '#ffffff' : '#e2e8f0' }};">
-                                    <i class="{{ $item['icon'] ?? 'fa-solid fa-circle' }} w-5 text-center mr-2.5" style="color: {{ $isActive ? '#ffffff' : '#cbd5e1' }};"></i>
+                                    class="d-flex align-items-center px-3 py-2 rounded-lg font-medium text-decoration-none transition-colors {{ $isActive ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-200 hover:bg-slate-800/80 hover:text-white' }}"
+                                    style="font-size: 0.875rem; color: {{ $isActive ? '#ffffff' : '#e2e8f0' }};">
+                                    <i class="{{ $item['icon'] ?? 'fa-solid fa-circle' }} w-5 text-center mr-2.5"
+                                        style="color: {{ $isActive ? '#ffffff' : '#cbd5e1' }};"></i>
                                     <span>{{ $item['label'] }}</span>
                                     @if(!empty($item['badge']))
-                                        <span class="ml-auto d-inline-flex align-items-center px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300" style="font-size: 0.6rem;">
+                                        <span
+                                            class="ml-auto d-inline-flex align-items-center px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300"
+                                            style="font-size: 0.6rem;">
                                             {{ $item['badge'] }}
                                         </span>
                                     @endif
