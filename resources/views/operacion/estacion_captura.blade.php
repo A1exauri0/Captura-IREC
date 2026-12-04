@@ -1813,14 +1813,23 @@
                                 return;
                             }
                         }
+                    } else if (idx === 2) {
+                        // Bloque 3 (Libro): dígitos con una letra B opcional al final (ej. 11B)
+                        const start = campo.selectionStart ?? campo.value.length;
+                        const end = campo.selectionEnd ?? campo.value.length;
+                        const proyectado = (campo.value.slice(0, start) + ch + campo.value.slice(end)).toUpperCase();
+                        if (!/^\d+B?$/.test(proyectado) || /^0\d{2,}B?$/.test(proyectado)) {
+                            e.preventDefault();
+                            return;
+                        }
                     } else {
-                        // Bloques numéricos estándar (Del, Secc, Libro, Vol, Año, Inscr)
+                        // Bloques numéricos estándar (Del, Secc, Vol, Año, Inscr)
                         if (!/^\d+$/.test(ch)) {
                             e.preventDefault();
                             return;
                         }
-                        // Bloquear ceros extra a la izquierda en 2. Secc. (idx 1) y 3. Libro (idx 2): ej. 001, 004, 000, 010
-                        if (idx === 1 || idx === 2) {
+                        // Bloquear ceros extra a la izquierda en 2. Secc. (idx 1): ej. 001, 004, 000, 010
+                        if (idx === 1) {
                             const start = campo.selectionStart ?? campo.value.length;
                             const end = campo.selectionEnd ?? campo.value.length;
                             const proyectado = campo.value.slice(0, start) + ch + campo.value.slice(end);
@@ -1838,8 +1847,18 @@
 
                 campo.addEventListener('input', (e) => {
                     let limpio = CapturaReglas.sanitizarTexto(campo.value);
-                    if ((idx === 1 || idx === 2) && /^0\d{2,}$/.test(limpio)) {
+                    if (idx === 1 && /^0\d{2,}$/.test(limpio)) {
                         limpio = String(parseInt(limpio, 10)).padStart(2, '0');
+                    }
+                    if (idx === 2) {
+                        limpio = limpio.replace(/[^0-9B]/g, '');
+                        const mLibro = limpio.match(/^(\d+)(B)?/);
+                        limpio = mLibro ? (mLibro[1] + (mLibro[2] || '')) : '';
+                        if (/^0\d{2,}B?$/.test(limpio)) {
+                            const sufB = limpio.endsWith('B') ? 'B' : '';
+                            const numLibro = limpio.replace(/B$/, '');
+                            limpio = String(parseInt(numLibro, 10)).padStart(2, '0') + sufB;
+                        }
                     }
                     if (idx === 5 && esModoNumericoManualFracc()) {
                         limpio = limpio.replace(/\D+/g, '');
