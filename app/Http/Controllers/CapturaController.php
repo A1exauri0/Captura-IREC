@@ -19,6 +19,7 @@ use App\Models\Localidades;
 use App\Models\AsignacionCapturaUsuario;
 use App\Models\CatalogoInconsistencia;
 use App\Models\FraccionamientoColonia;
+use App\Models\InconsistenciasSellos;
 use App\Models\SolicitudRotacion;
 use App\Services\IndicePdfLocalService;
 use App\Services\PdfCacheService;
@@ -292,7 +293,7 @@ class CapturaController extends Controller
 
         $catalogoInconsistencias = CatalogoInconsistencia::where('activo', true)
             ->orderBy('codigo')
-            ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
+            ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
 
         // Si en algún servidor aún no se ha ejecutado el seeder, sembrar el catálogo base automáticamente
         if ($catalogoInconsistencias->isEmpty()) {
@@ -323,7 +324,7 @@ class CapturaController extends Controller
             }
             $catalogoInconsistencias = CatalogoInconsistencia::where('activo', true)
                 ->orderBy('codigo')
-                ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
+                ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
         }
 
         // Determinar modo de operación según el rol del usuario:
@@ -2149,20 +2150,63 @@ class CapturaController extends Controller
         $hashNuevoPdf    = trim((string) $request->input('hash_nuevo', '')) ?: ($sesionActiva?->hash_nuevo ?: null);
         $hashPdf         = $hashNuevoPdf ?: (trim((string) $request->input('hash', '')) ?: ($sesionActiva?->hash_pdf ?: null));
 
-        // Catálogo de inconsistencias (R01-R09)
+        // Catálogo de inconsistencias (soporte para 1 o múltiples códigos)
         $codigoInconsistencia = null;
+        $codigosInconsistencia = [];
+        $catalogoInconsistenciaMap = [];
         $estadoInconsistencia = null;
         $comentarioInconsistencia = null;
         $detallesBase = (string) $request->input('detalles', '');
 
         if ($accion === 'inconsistencia') {
-            $codigoInconsistencia = strtoupper(trim((string) $request->input('inconsistencia_codigo', 'R01')));
-            $catInc = CatalogoInconsistencia::where('codigo', $codigoInconsistencia)->first();
+            $rawCodigos = $request->input('inconsistencia_codigos');
+            if (is_array($rawCodigos) && !empty($rawCodigos)) {
+                foreach ($rawCodigos as $rc) {
+                    $cNorm = strtoupper(trim((string) $rc));
+                    if ($cNorm !== '' && !in_array($cNorm, $codigosInconsistencia, true)) {
+                        $codigosInconsistencia[] = $cNorm;
+                    }
+                }
+            }
+            if (empty($codigosInconsistencia)) {
+                $uno = strtoupper(trim((string) $request->input('inconsistencia_codigo', 'R01')));
+                if ($uno !== '') {
+                    $codigosInconsistencia[] = $uno;
+                }
+            }
+
+            $catsInc = CatalogoInconsistencia::whereIn('codigo', $codigosInconsistencia)->get()->keyBy('codigo');
+            // Código principal en auditoria_sellos: priorizar uno de indexacion si hay mezcla, si no el primero
+            $codigoInconsistencia = $codigosInconsistencia[0] ?? 'R01';
+            foreach ($codigosInconsistencia as $codCheck) {
+                $catObj = $catsInc->get($codCheck);
+                $catalogoInconsistenciaMap[$codCheck] = $catObj;
+                if ($catObj && $catObj->tipo === 'indexacion') {
+                    $codigoInconsistencia = $codCheck;
+                    break;
+                }
+            }
+
             $estadoInconsistencia = 'pendiente';
             $comentarioRaw = trim((string) $request->input('inconsistencia_comentario', ''));
             $comentarioInconsistencia = $comentarioRaw !== '' ? $comentarioRaw : null;
-            if ($catInc) {
-                $detallesBase = trim("{$catInc->codigo}: {$catInc->motivo_rechazo} | Acción: {$catInc->accion_correctiva}" . ($comentarioInconsistencia ? " | Nota: {$comentarioInconsistencia}" : ''));
+
+            $partesDetalle = [];
+            foreach ($codigosInconsistencia as $codItem) {
+                $catItem = $catsInc->get($codItem);
+                if ($catItem) {
+                    $partesDetalle[] = "{$catItem->codigo}: {$catItem->motivo_rechazo}";
+                } else {
+                    $partesDetalle[] = $codItem;
+                }
+            }
+            if (!empty($partesDetalle)) {
+                $catPrincipal = $catsInc->get($codigoInconsistencia);
+                $detallesBase = trim(
+                    implode(' + ', $partesDetalle)
+                    . ($catPrincipal && !empty($catPrincipal->accion_correctiva) ? " | Acción: {$catPrincipal->accion_correctiva}" : '')
+                    . ($comentarioInconsistencia ? " | Nota: {$comentarioInconsistencia}" : '')
+                );
             }
         }
 
@@ -2176,7 +2220,7 @@ class CapturaController extends Controller
         if ($esSelloAgregado && $detallesBase === '') {
             $detallesBase = 'Sello adicional agregado desde el mismo PDF.';
         }
-        if ($notaEquivalenciaValidado) {
+        if ($notaEquivalenciaValidado && $accion !== 'inconsistencia') {
             $detallesBase = $notaEquivalenciaValidado;
         }
 
@@ -2336,6 +2380,25 @@ class CapturaController extends Controller
             $auditoriaId = (int) $rowRotacionPrevia->id;
         } else {
             $auditoriaId = DB::table($tabla)->insertGetId($registro);
+        }
+
+        // Guardar todas las inconsistencias seleccionadas en la tabla hija inconsistencias_sellos
+        if ($accion === 'inconsistencia' && $tabla === 'auditoria_sellos' && !empty($codigosInconsistencia) && Schema::hasTable('inconsistencias_sellos')) {
+            foreach ($codigosInconsistencia as $codItem) {
+                $catItem = $catalogoInconsistenciaMap[$codItem] ?? CatalogoInconsistencia::where('codigo', $codItem)->first();
+                $tipoItem = ($catItem && $catItem->tipo === 'indexacion') ? 'indexacion' : 'imagenes';
+                InconsistenciasSellos::updateOrCreate(
+                    [
+                        'auditoria_sello_id' => $auditoriaId,
+                        'codigo'             => $codItem,
+                    ],
+                    [
+                        'tipo'       => $tipoItem,
+                        'estado'     => $estadoInconsistencia ?: 'pendiente',
+                        'comentario' => $comentarioInconsistencia,
+                    ]
+                );
+            }
         }
 
         // Cerrar la sesión individual del archivo actual y registrar tiempo real de captura
@@ -3483,7 +3546,7 @@ class CapturaController extends Controller
     {
         $items = CatalogoInconsistencia::where('activo', true)
             ->orderBy('id')
-            ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
+            ->get(['id', 'codigo', 'tipo', 'motivo_rechazo', 'accion_correctiva']);
 
         return response()->json([
             'ok'    => true,

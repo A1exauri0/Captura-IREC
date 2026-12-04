@@ -52,16 +52,46 @@ class FlujoStellumController extends Controller
             })
             ->orderByDesc('a.id');
 
+        $usaTablaHija = ($tabla === 'auditoria_sellos' && \Illuminate\Support\Facades\Schema::hasTable('inconsistencias_sellos'));
+
         if ($tipoInc === 'indexacion') {
-            $query->where('ci.tipo', 'indexacion');
+            $query->where(function ($q) use ($usaTablaHija) {
+                $q->where('ci.tipo', 'indexacion');
+                if ($usaTablaHija) {
+                    $q->orWhereExists(function ($sq) {
+                        $sq->select(DB::raw(1))
+                            ->from('inconsistencias_sellos as isel')
+                            ->whereColumn('isel.auditoria_sello_id', 'a.id')
+                            ->where('isel.tipo', 'indexacion');
+                    });
+                }
+            });
         } elseif ($tipoInc === 'imagenes') {
-            $query->where(function ($q) {
+            $query->where(function ($q) use ($usaTablaHija) {
                 $q->whereNull('ci.tipo')->orWhere('ci.tipo', '!=', 'indexacion');
+                if ($usaTablaHija) {
+                    $q->orWhereExists(function ($sq) {
+                        $sq->select(DB::raw(1))
+                            ->from('inconsistencias_sellos as isel')
+                            ->whereColumn('isel.auditoria_sello_id', 'a.id')
+                            ->where('isel.tipo', 'imagenes');
+                    });
+                }
             });
         }
 
         if (!empty($codigo)) {
-            $query->where('a.inconsistencia_codigo', $codigo);
+            $query->where(function ($q) use ($codigo, $usaTablaHija) {
+                $q->where('a.inconsistencia_codigo', $codigo);
+                if ($usaTablaHija) {
+                    $q->orWhereExists(function ($sq) use ($codigo) {
+                        $sq->select(DB::raw(1))
+                            ->from('inconsistencias_sellos as isel')
+                            ->whereColumn('isel.auditoria_sello_id', 'a.id')
+                            ->where('isel.codigo', $codigo);
+                    });
+                }
+            });
         }
         if (!empty($estado)) {
             if ($estado === 'pendiente') {
@@ -85,6 +115,21 @@ class FlujoStellumController extends Controller
 
         $registros = $query->paginate(40)->withQueryString();
         $catalogo  = CatalogoInconsistencia::where('activo', true)->orderBy('tipo')->orderBy('codigo')->get();
+
+        // Cargar múltiples inconsistencias por registro (inconsistencias_sellos)
+        $inconsistenciasPorAudId = [];
+        if ($usaTablaHija && $registros->count() > 0) {
+            $idsPagina = $registros->pluck('id')->all();
+            $rowsIncHija = DB::table('inconsistencias_sellos as isel')
+                ->leftJoin('catalogo_inconsistencias as ci', 'ci.codigo', '=', 'isel.codigo')
+                ->whereIn('isel.auditoria_sello_id', $idsPagina)
+                ->select('isel.*', 'ci.motivo_rechazo', 'ci.accion_correctiva')
+                ->orderBy('isel.id')
+                ->get();
+            foreach ($rowsIncHija as $ri) {
+                $inconsistenciasPorAudId[$ri->auditoria_sello_id][] = $ri;
+            }
+        }
 
         // Contadores globales de inconsistencias pendientes por tabla
         $contadores = [];
@@ -122,7 +167,7 @@ class FlujoStellumController extends Controller
         ];
 
         return view('monitoreo.revision_inconsistencias', compact(
-            'registros', 'catalogo', 'tipo', 'tipoInc', 'codigo', 'estado', 'buscar', 'contadores', 'contadoresTipo'
+            'registros', 'catalogo', 'tipo', 'tipoInc', 'codigo', 'estado', 'buscar', 'contadores', 'contadoresTipo', 'inconsistenciasPorAudId'
         ));
     }
 
@@ -143,6 +188,15 @@ class FlujoStellumController extends Controller
             'inconsistencia_comentario' => $data['inconsistencia_comentario'] ?? null,
             'updated_at'                => now(),
         ]);
+
+        if ($tabla === 'auditoria_sellos' && \Illuminate\Support\Facades\Schema::hasTable('inconsistencias_sellos')) {
+            DB::table('inconsistencias_sellos')
+                ->where('auditoria_sello_id', $id)
+                ->update([
+                    'estado'     => $data['inconsistencia_estado'],
+                    'updated_at' => now(),
+                ]);
+        }
 
         return back()->with('success', "Inconsistencia #{$id} actualizada a '{$data['inconsistencia_estado']}'.");
     }

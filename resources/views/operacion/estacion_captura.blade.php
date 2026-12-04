@@ -2709,23 +2709,69 @@
                 }
             }
 
-            const selInc = document.getElementById('selectCodigoInconsistencia');
+            const contChecksInc = document.getElementById('contenedorChecksInconsistencia');
+            const lblConteoIncSel = document.getElementById('lblConteoIncSeleccionadas');
             const lblAccion = document.getElementById('lblAccionCorrectivaInc');
+            const alertaCapturaImgInc = document.getElementById('alertaCapturaImagenInc');
             const contComentarioInc = document.getElementById('contenedorComentarioInc');
             const txtComentarioInc = document.getElementById('txtComentarioInconsistencia');
+            const CODIGOS_IMG_SIN_CAPTURA = ['NL', 'AD'];
+            let ultimoPdfIdModalInc = null;
+
+            const obtenerCodigosIncSeleccionados = () => {
+                if (!contChecksInc) return [];
+                return Array.from(contChecksInc.querySelectorAll('input[type="checkbox"]:checked'))
+                    .map(chk => String(chk.value || '').trim().toUpperCase())
+                    .filter(Boolean);
+            };
+
+            const obtenerItemsIncSeleccionados = () => {
+                const cods = obtenerCodigosIncSeleccionados();
+                return cods.map(c => CATALOGO_INCONSISTENCIAS.find(it => String(it.codigo || '').toUpperCase() === c)).filter(Boolean);
+            };
 
             const esInconsistenciaConComentario = () => {
-                if (!selInc) return false;
-                const opt = selInc.options[selInc.selectedIndex];
-                const item = CATALOGO_INCONSISTENCIAS.find(c => c.codigo === selInc.value);
-                const idSel = Number(item?.id ?? opt?.dataset?.id ?? 0);
-                return idSel === 26;
+                const items = obtenerItemsIncSeleccionados();
+                return items.some(it => Number(it.id || 0) === 26 || String(it.codigo || '').toUpperCase() === 'R10');
+            };
+
+            const requiereCapturaBloquesParaInc = () => {
+                const items = obtenerItemsIncSeleccionados();
+                if (!items.length) return false;
+                const tieneIndexacion = items.some(it => String(it.tipo || 'imagenes').toLowerCase() === 'indexacion');
+                if (tieneIndexacion) return false;
+                const tieneSinCaptura = items.some(it => CODIGOS_IMG_SIN_CAPTURA.includes(String(it.codigo || '').toUpperCase()));
+                return !tieneSinCaptura;
+            };
+
+            const verificarBloquesSelloCompletos = () => {
+                const idsBloques = ['selloDel', 'selloSecc', 'selloLibro', 'selloTomo', 'selloVol', 'selloFracc', 'selloAnio', 'selloInscr', 'selloBis'];
+                const faltantes = [];
+                let primerVacio = null;
+                idsBloques.forEach((idB) => {
+                    const el = document.getElementById(idB);
+                    if (el && String(el.value || '').trim() === '') {
+                        faltantes.push(idB);
+                        if (!primerVacio) primerVacio = el;
+                    }
+                });
+                const nombreArmado = (document.getElementById('txtNombre')?.value || '').trim();
+                return {
+                    completo: faltantes.length === 0 && nombreArmado !== '',
+                    nombre: nombreArmado,
+                    primerVacio,
+                };
             };
 
             const actualizarInfoInc = () => {
-                if (!selInc || !lblAccion) return;
-                const item = CATALOGO_INCONSISTENCIAS.find(c => c.codigo === selInc.value);
-                lblAccion.textContent = item ? `Acción correctiva: ${item.accion_correctiva}` : '';
+                const items = obtenerItemsIncSeleccionados();
+                if (lblConteoIncSel) {
+                    lblConteoIncSel.textContent = `${items.length} seleccionada(s)`;
+                }
+                if (lblAccion) {
+                    const acciones = items.map(it => it.accion_correctiva).filter(Boolean);
+                    lblAccion.textContent = acciones.length ? `Acción correctiva: ${Array.from(new Set(acciones)).join(' · ')}` : '';
+                }
                 if (contComentarioInc) {
                     const mostrarComentario = esInconsistenciaConComentario();
                     contComentarioInc.classList.toggle('hidden', !mostrarComentario);
@@ -2733,40 +2779,100 @@
                         txtComentarioInc.value = '';
                     }
                 }
+                if (alertaCapturaImgInc) {
+                    if (!items.length) {
+                        alertaCapturaImgInc.className = 'mb-3 p-2.5 rounded-lg text-xs border bg-slate-50 dark:bg-gray-900 border-slate-200 dark:border-gray-700 text-slate-600 dark:text-gray-300';
+                        alertaCapturaImgInc.innerHTML = '<i class="fa-solid fa-circle-info mr-1"></i> Selecciona una o más inconsistencias del catálogo.';
+                    } else if (requiereCapturaBloquesParaInc()) {
+                        const est = verificarBloquesSelloCompletos();
+                        if (est.completo) {
+                            alertaCapturaImgInc.className = 'mb-3 p-2.5 rounded-lg text-xs border bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
+                            alertaCapturaImgInc.innerHTML = `<i class="fa-solid fa-circle-check mr-1"></i> <strong>Inconsistencia de Imagen:</strong> se guardará con el nombre capturado <code class="font-mono font-bold">${est.nombre}</code>.`;
+                        } else {
+                            alertaCapturaImgInc.className = 'mb-3 p-2.5 rounded-lg text-xs border bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200';
+                            alertaCapturaImgInc.innerHTML = '<i class="fa-solid fa-pen-to-square mr-1"></i> <strong>Inconsistencia de Imagen:</strong> requiere capturar los <strong>9 bloques del sello</strong> antes de enviarla.';
+                        }
+                    } else {
+                        alertaCapturaImgInc.className = 'mb-3 p-2.5 rounded-lg text-xs border bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-700 text-sky-800 dark:text-sky-200';
+                        alertaCapturaImgInc.innerHTML = '<i class="fa-solid fa-forward mr-1"></i> No requiere capturar los 9 bloques del sello.';
+                    }
+                }
             };
 
-            // Interceptar botón Inconsistencia para usar el catálogo de inconsistencias
+            const renderizarChecksCatalogoInc = (codigosPrevios = []) => {
+                if (!contChecksInc) return;
+                const setPrev = new Set((codigosPrevios || []).map(c => String(c).toUpperCase()));
+                const imgs = CATALOGO_INCONSISTENCIAS.filter(c => String(c.tipo || 'imagenes').toLowerCase() !== 'indexacion');
+                const crits = CATALOGO_INCONSISTENCIAS.filter(c => String(c.tipo || '').toLowerCase() === 'indexacion');
+
+                const renderGrupo = (titulo, icono, colorClase, lista) => {
+                    if (!lista.length) return '';
+                    const itemsHtml = lista.map((inc) => {
+                        const checked = setPrev.has(String(inc.codigo || '').toUpperCase()) ? 'checked' : '';
+                        return `
+                            <label class="flex items-start gap-2 px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 cursor-pointer text-xs">
+                                <input type="checkbox" value="${inc.codigo}" data-id="${inc.id ?? ''}" data-tipo="${inc.tipo ?? 'imagenes'}" ${checked}
+                                       class="mt-0.5 rounded border-gray-300 text-amber-500 focus:ring-amber-500 cursor-pointer">
+                                <span class="leading-tight">
+                                    <strong class="font-mono">${inc.codigo}</strong> — ${inc.motivo_rechazo}
+                                </span>
+                            </label>
+                        `;
+                    }).join('');
+                    return `
+                        <div class="mb-2">
+                            <div class="text-[11px] font-extrabold uppercase tracking-wider px-2 py-1 rounded ${colorClase} mb-1">
+                                <i class="${icono} mr-1"></i> ${titulo}
+                            </div>
+                            <div class="space-y-0.5">${itemsHtml}</div>
+                        </div>
+                    `;
+                };
+
+                contChecksInc.innerHTML =
+                    renderGrupo('Imágenes (requiere capturar sello, excepto NL/AD)', 'fa-solid fa-image', 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', imgs)
+                    + renderGrupo('Criterios / Indexación', 'fa-solid fa-list-check', 'bg-orange-100 text-orange-900 dark:bg-orange-900/50 dark:text-orange-200', crits);
+
+                contChecksInc.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
+                    chk.addEventListener('change', () => {
+                        actualizarInfoInc();
+                        if (esInconsistenciaConComentario() && txtComentarioInc) {
+                            txtComentarioInc.focus();
+                        }
+                    });
+                });
+                actualizarInfoInc();
+            };
+
+            renderizarChecksCatalogoInc([]);
+
+            // Interceptar botón Inconsistencia para usar el catálogo con selección múltiple
             const btnInc = document.getElementById('btnInconsistencia');
             const modalInc = document.getElementById('modalInconsistenciaCatalogo');
             if (btnInc && modalInc) {
                 const btnClon = btnInc.cloneNode(true);
                 btnInc.parentNode.replaceChild(btnClon, btnInc);
                 btnClon.addEventListener('click', () => {
-                    if (txtComentarioInc) txtComentarioInc.value = '';
-                    actualizarInfoInc();
+                    const pdfActual = (typeof ctx !== 'undefined' && ctx.listaPdfs && ctx.listaPdfs[ctx.indiceActual]) ? ctx.listaPdfs[ctx.indiceActual] : null;
+                    const idPdfActual = pdfActual ? `${pdfActual.indice_pdf_id || ''}|${pdfActual.nombre || ''}` : null;
+                    // Si cambió de PDF, limpiar selección previa; si es el mismo PDF (ej. volvió a llenar los 9 bloques), conservar checks
+                    if (idPdfActual !== ultimoPdfIdModalInc) {
+                        ultimoPdfIdModalInc = idPdfActual;
+                        if (txtComentarioInc) txtComentarioInc.value = '';
+                        renderizarChecksCatalogoInc([]);
+                    } else {
+                        actualizarInfoInc();
+                    }
                     modalInc.classList.remove('hidden');
-                    if (esInconsistenciaConComentario() && txtComentarioInc) {
-                        setTimeout(() => txtComentarioInc.focus(), 50);
-                    }
                 });
-            }
-
-            if (selInc && lblAccion) {
-                selInc.addEventListener('change', () => {
-                    actualizarInfoInc();
-                    if (esInconsistenciaConComentario() && txtComentarioInc) {
-                        txtComentarioInc.focus();
-                    }
-                });
-                actualizarInfoInc();
             }
 
             const btnActualizarCatInc = document.getElementById('btnActualizarCatalogoInc');
             const lblEstadoCatInc = document.getElementById('lblEstadoCatalogoInc');
-            if (btnActualizarCatInc && selInc) {
+            if (btnActualizarCatInc) {
                 btnActualizarCatInc.addEventListener('click', async () => {
                     if (btnActualizarCatInc.disabled) return;
-                    const valorPrevio = selInc.value;
+                    const seleccionadosPrevios = obtenerCodigosIncSeleccionados();
                     btnActualizarCatInc.disabled = true;
                     const ico = btnActualizarCatInc.querySelector('i');
                     if (ico) ico.classList.add('fa-spin');
@@ -2787,20 +2893,7 @@
                         }
 
                         CATALOGO_INCONSISTENCIAS = data.items;
-                        selInc.innerHTML = '';
-                        CATALOGO_INCONSISTENCIAS.forEach((inc) => {
-                            const opt = document.createElement('option');
-                            opt.value = inc.codigo;
-                            opt.dataset.id = String(inc.id ?? '');
-                            opt.className = 'bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100';
-                            opt.textContent = `${inc.codigo} — ${inc.motivo_rechazo}`;
-                            selInc.appendChild(opt);
-                        });
-
-                        if (valorPrevio && CATALOGO_INCONSISTENCIAS.some(c => c.codigo === valorPrevio)) {
-                            selInc.value = valorPrevio;
-                        }
-                        actualizarInfoInc();
+                        renderizarChecksCatalogoInc(seleccionadosPrevios);
 
                         if (lblEstadoCatInc) {
                             lblEstadoCatInc.textContent = `Actualizado (${CATALOGO_INCONSISTENCIAS.length}) ✓`;
@@ -2822,14 +2915,49 @@
             }
 
             document.getElementById('btnCancelarIncCatalogo')?.addEventListener('click', () => {
-                if (txtComentarioInc) txtComentarioInc.value = '';
                 modalInc?.classList.add('hidden');
             });
 
             document.getElementById('btnConfirmarIncCatalogo')?.addEventListener('click', async () => {
-                const selCodigoEl = document.getElementById('selectCodigoInconsistencia');
-                const codigo = selCodigoEl?.value || 'P';
-                const selTexto = selCodigoEl?.options?.[selCodigoEl.selectedIndex]?.text || codigo;
+                const codigosSel = obtenerCodigosIncSeleccionados();
+                const itemsSel = obtenerItemsIncSeleccionados();
+                if (!codigosSel.length) {
+                    await ctx?.solicitarConfirmacion?.(
+                        'Selecciona al menos una inconsistencia',
+                        'Marca una o más casillas del catálogo antes de continuar.',
+                        'fa-triangle-exclamation',
+                        'text-amber-500',
+                        false
+                    );
+                    return;
+                }
+
+                // Si todas las inconsistencias son de tipo Imagen (excepto NL y AD), exigir los 9 bloques capturados
+                let archivoNuevoCapturado = '';
+                const estadoBloques = verificarBloquesSelloCompletos();
+                if (requiereCapturaBloquesParaInc()) {
+                    if (!estadoBloques.completo) {
+                        modalInc?.classList.add('hidden');
+                        await ctx?.solicitarConfirmacion?.(
+                            'Captura requerida (Inconsistencia de Imagen)',
+                            'Para inconsistencias de tipo Imagen debes llenar los 9 bloques del sello antes de enviarla. Tus selecciones se conservarán al volver a presionar Inconsistencia.',
+                            'fa-pen-to-square',
+                            'text-amber-500',
+                            false
+                        );
+                        if (estadoBloques.primerVacio) {
+                            estadoBloques.primerVacio.focus();
+                        }
+                        return;
+                    }
+                    archivoNuevoCapturado = estadoBloques.nombre;
+                } else if (estadoBloques.completo) {
+                    // Si ya los capturó opcionalmente, también conservarlos
+                    archivoNuevoCapturado = estadoBloques.nombre;
+                }
+
+                const codigoPrincipal = codigosSel[0];
+                const selTexto = itemsSel.map(it => `${it.codigo} (${it.motivo_rechazo})`).join(' + ') || codigosSel.join(', ');
                 const autorizoEl = document.getElementById('selectAutorizoInconsistencia');
                 const autorizo = (autorizoEl?.value || '').trim();
                 const comentarioLibre = esInconsistenciaConComentario() && txtComentarioInc
@@ -2865,15 +2993,19 @@
                             lote: (typeof ctx !== 'undefined' && ctx.loteActualNombre) ? ctx.loteActualNombre : 'LOTE',
                             ruta_origen: pdfActual?.ruta_origen || '',
                             archivo_original: pdfActual?.nombre || '',
+                            archivo_nuevo: archivoNuevoCapturado || '',
                             paginas: pdfActual?.paginas || 1,
                             hash: pdfActual?.hash || null,
-                            inconsistencia_codigo: codigo,
+                            inconsistencia_codigo: codigoPrincipal,
+                            inconsistencia_codigos: codigosSel,
                             inconsistencia_comentario: comentarioFinal,
                         })
                     });
                     const data = await resp.json();
                     if (txtComentarioInc) txtComentarioInc.value = '';
                     if (autorizoEl) autorizoEl.value = '';
+                    ultimoPdfIdModalInc = null;
+                    renderizarChecksCatalogoInc([]);
                     if (data.ok && typeof CapturaProcesos !== 'undefined' && typeof ctx !== 'undefined') {
                         if (data.fuera_horario_despues_de_guardar) {
                             await ctx.solicitarConfirmacion(
@@ -3055,41 +3187,44 @@
         </div>
     </div>
 
-    <!-- Modal Catálogo de Inconsistencias (R01-R09) -->
-    <div id="modalInconsistenciaCatalogo" class="fixed inset-0 bg-black/65 flex items-center justify-center z-[80] hidden">
-        <div class="bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-xl shadow-2xl w-[92%] max-w-[480px] p-6 border border-gray-300 dark:border-gray-700">
-            <div class="flex items-center gap-3 border-b border-gray-200 dark:border-gray-700 pb-3 mb-4">
-                <i class="fa-solid fa-triangle-exclamation text-amber-500 text-2xl"></i>
-                <div>
-                    <h3 class="font-bold text-lg leading-tight">Reportar Inconsistencia</h3>
-                </div>
-            </div>
-            <div class="mb-4">
-                <div class="flex items-center justify-between gap-2 mb-1">
-                    <label for="selectCodigoInconsistencia" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300">Código y Motivo de Rechazo</label>
-                    <div class="flex items-center gap-2">
-                        <span id="lblEstadoCatalogoInc" class="text-[11px]"></span>
-                        <button type="button" id="btnActualizarCatalogoInc"
-                                title="Recargar catálogo de inconsistencias sin perder el PDF actual"
-                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-sky-100 hover:bg-sky-200 dark:bg-sky-900/60 dark:hover:bg-sky-800 text-sky-700 dark:text-sky-300 transition">
-                            <i class="fa-solid fa-rotate text-[10px]"></i> Actualizar
-                        </button>
+    <!-- Modal Catálogo de Inconsistencias (selección múltiple: Imágenes y Criterios) -->
+    <div id="modalInconsistenciaCatalogo" class="fixed inset-0 bg-black/65 flex items-center justify-center z-[80] hidden p-3">
+        <div class="bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-xl shadow-2xl w-[94%] max-w-[540px] p-5 border border-gray-300 dark:border-gray-700 max-h-[92vh] flex flex-col">
+            <div class="flex items-center justify-between gap-3 border-b border-gray-200 dark:border-gray-700 pb-3 mb-3 shrink-0">
+                <div class="flex items-center gap-3">
+                    <i class="fa-solid fa-triangle-exclamation text-amber-500 text-2xl"></i>
+                    <div>
+                        <h3 class="font-bold text-lg leading-tight">Reportar Inconsistencia(s)</h3>
+                        <span id="lblConteoIncSeleccionadas" class="text-[11px] font-semibold text-amber-600 dark:text-amber-400">0 seleccionada(s)</span>
                     </div>
                 </div>
-                <select id="selectCodigoInconsistencia" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded">
-                    @foreach(($catalogoInconsistencias ?? []) as $inc)
-                        <option value="{{ $inc->codigo }}" data-id="{{ $inc->id }}" class="bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100">{{ $inc->codigo }} — {{ $inc->motivo_rechazo }}</option>
-                    @endforeach
-                </select>
-                <p id="lblAccionCorrectivaInc" class="text-xs text-amber-600 dark:text-amber-400 font-semibold mt-1.5"></p>
+                <div class="flex items-center gap-2">
+                    <span id="lblEstadoCatalogoInc" class="text-[11px]"></span>
+                    <button type="button" id="btnActualizarCatalogoInc"
+                            title="Recargar catálogo de inconsistencias sin perder el PDF actual"
+                            class="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-sky-100 hover:bg-sky-200 dark:bg-sky-900/60 dark:hover:bg-sky-800 text-sky-700 dark:text-sky-300 transition">
+                        <i class="fa-solid fa-rotate text-[10px]"></i> Actualizar
+                    </button>
+                </div>
             </div>
-            <div id="contenedorComentarioInc" class="mb-4 hidden">
+
+            <div id="alertaCapturaImagenInc" class="mb-3 p-2.5 rounded-lg text-xs border bg-slate-50 dark:bg-gray-900 border-slate-200 dark:border-gray-700 text-slate-600 dark:text-gray-300 shrink-0">
+                <i class="fa-solid fa-circle-info mr-1"></i> Selecciona una o más inconsistencias del catálogo.
+            </div>
+
+            <div class="mb-3 flex-1 min-h-0 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg p-2 bg-gray-50/50 dark:bg-gray-900/50" style="max-height: 280px;" id="contenedorChecksInconsistencia">
+                <!-- Checkboxes agrupados por Imágenes y Criterios renderizados por JS -->
+            </div>
+
+            <p id="lblAccionCorrectivaInc" class="text-xs text-amber-600 dark:text-amber-400 font-semibold mb-3 shrink-0"></p>
+
+            <div id="contenedorComentarioInc" class="mb-3 hidden shrink-0">
                 <label for="txtComentarioInconsistencia" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Comentario</label>
-                <textarea id="txtComentarioInconsistencia" rows="3" maxlength="500"
+                <textarea id="txtComentarioInconsistencia" rows="2" maxlength="500"
                     placeholder="Escribe libremente el detalle o comentario de la inconsistencia..."
                     class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
             </div>
-            <div class="mb-4">
+            <div class="mb-4 shrink-0">
                 <label for="selectAutorizoInconsistencia" class="block text-xs font-bold uppercase text-gray-600 dark:text-gray-300 mb-1">Personal del IREC que autorizó (opcional)</label>
                 <select id="selectAutorizoInconsistencia" class="w-full px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 border border-gray-300 dark:border-gray-600 rounded">
                     <option value="">-- Sin especificar (opcional) --</option>
@@ -3099,7 +3234,7 @@
                     <option value="Pedro Barragán Gordillo">Pedro Barragán Gordillo (Editor)</option>
                 </select>
             </div>
-            <div class="flex justify-end gap-2">
+            <div class="flex justify-end gap-2 shrink-0">
                 <button type="button" id="btnCancelarIncCatalogo" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 rounded font-semibold text-sm">Cancelar</button>
                 <button type="button" id="btnConfirmarIncCatalogo" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-black font-bold rounded text-sm">
                     <i class="fa-solid fa-shield-halved mr-1"></i> Solicitar Autorización

@@ -11,6 +11,11 @@ const CapturaProcesos = (() => {
             lblMensaje.innerText = mensaje;
             modal.classList.remove('hidden');
         }
+        const boxVpn = document.getElementById('boxAccionVpnCargando');
+        if (boxVpn) {
+            const vpnConectado = !!(vpnDirHandle || vpnArchivosMapa || vpnServidorDirecto);
+            boxVpn.classList.toggle('hidden', vpnConectado);
+        }
     }
 
     function ocultarCargando() {

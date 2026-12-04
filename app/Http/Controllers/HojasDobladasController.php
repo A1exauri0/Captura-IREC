@@ -98,11 +98,21 @@ class HojasDobladasController extends Controller
 
     private function queryBaseHojasDobladas(array $codigosHd)
     {
+        $usaTablaHija = Schema::hasTable('inconsistencias_sellos');
+
         return AuditoriaSellos::query()
-            ->where(function ($sub) use ($codigosHd) {
+            ->where(function ($sub) use ($codigosHd, $usaTablaHija) {
                 $sub->whereIn('inconsistencia_codigo', $codigosHd)
                     ->orWhereRaw('LOWER(COALESCE(inconsistencia_comentario, "")) LIKE ?', ['%hojas dobladas%'])
                     ->orWhereRaw('LOWER(COALESCE(inconsistencia_comentario, "")) LIKE ?', ['%hoja doblada%']);
+                if ($usaTablaHija) {
+                    $sub->orWhereExists(function ($sq) use ($codigosHd) {
+                        $sq->select(DB::raw(1))
+                            ->from('inconsistencias_sellos as isel')
+                            ->whereColumn('isel.auditoria_sello_id', 'auditoria_sellos.id')
+                            ->whereIn('isel.codigo', $codigosHd);
+                    });
+                }
             });
     }
 
@@ -764,7 +774,25 @@ class HojasDobladasController extends Controller
             ];
 
             if ((int) $ra->id === (int) $reg->id && $marcarResuelta) {
-                $updateAud['inconsistencia_estado'] = 'resuelta';
+                $puedeMarcarAudResuelta = true;
+                if (Schema::hasTable('inconsistencias_sellos')) {
+                    $codigosHd = $this->codigosHojasDobladas();
+                    DB::table('inconsistencias_sellos')
+                        ->where('auditoria_sello_id', $reg->id)
+                        ->whereIn('codigo', $codigosHd)
+                        ->update(['estado' => 'resuelta', 'updated_at' => $ahora]);
+
+                    $quedanOtrasPendientes = DB::table('inconsistencias_sellos')
+                        ->where('auditoria_sello_id', $reg->id)
+                        ->where('estado', '!=', 'resuelta')
+                        ->exists();
+                    if ($quedanOtrasPendientes) {
+                        $puedeMarcarAudResuelta = false;
+                    }
+                }
+                if ($puedeMarcarAudResuelta) {
+                    $updateAud['inconsistencia_estado'] = 'resuelta';
+                }
                 if ($obs !== '') {
                     $comPrev = trim((string) ($ra->inconsistencia_comentario ?? ''));
                     $updateAud['inconsistencia_comentario'] = trim($comPrev !== '' ? ($comPrev . ' | ' . $obs) : $obs);

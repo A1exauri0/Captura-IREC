@@ -62,4 +62,9 @@ class AuditoriaSellos extends Model
     {
         return $this->belongsTo(Delegaciones::class, 'delegacion_id');
     }
+
+    public function inconsistencias()
+    {
+        return $this->hasMany(InconsistenciasSellos::class, 'auditoria_sello_id');
+    }
 }

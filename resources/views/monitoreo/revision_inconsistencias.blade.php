@@ -107,19 +107,42 @@
                                 <div class="text-muted">{{ $r->fecha_hora }}</div>
                             </td>
                             <td>
-                                @php $esCriterio = (($r->inconsistencia_tipo ?? 'imagenes') === 'indexacion'); @endphp
-                                <span class="badge font-weight-bold mr-1" style="{{ $esCriterio ? 'background-color:#ffedd5;color:#c2410c;border:1px solid #fdba74;' : 'background-color:#fef9c3;color:#a16207;border:1px solid #fde047;' }}">
-                                    {{ $esCriterio ? 'Criterios' : 'Imágenes' }}
-                                </span>
-                                <span class="badge badge-warning font-weight-bold mr-1">{{ $r->inconsistencia_codigo ?: 'N/A' }}</span>
-                                <span class="text-xs font-weight-bold text-slate-800">{{ $r->motivo_rechazo ?: $r->detalles }}</span>
+                                @php
+                                    $listaInc = $inconsistenciasPorAudId[$r->id] ?? [];
+                                @endphp
+                                @if(!empty($listaInc))
+                                    <div class="d-flex flex-column" style="gap: 4px;">
+                                        @foreach($listaInc as $incItem)
+                                            @php $esCritItem = (($incItem->tipo ?? 'imagenes') === 'indexacion'); @endphp
+                                            <div>
+                                                <span class="badge font-weight-bold mr-1" style="{{ $esCritItem ? 'background-color:#ffedd5;color:#c2410c;border:1px solid #fdba74;' : 'background-color:#fef9c3;color:#a16207;border:1px solid #fde047;' }}">
+                                                    {{ $esCritItem ? 'Criterios' : 'Imágenes' }}
+                                                </span>
+                                                <span class="badge badge-warning font-weight-bold mr-1">{{ $incItem->codigo }}</span>
+                                                <span class="text-xs font-weight-bold text-slate-800">{{ $incItem->motivo_rechazo ?: $incItem->codigo }}</span>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @else
+                                    @php $esCriterio = (($r->inconsistencia_tipo ?? 'imagenes') === 'indexacion'); @endphp
+                                    <span class="badge font-weight-bold mr-1" style="{{ $esCriterio ? 'background-color:#ffedd5;color:#c2410c;border:1px solid #fdba74;' : 'background-color:#fef9c3;color:#a16207;border:1px solid #fde047;' }}">
+                                        {{ $esCriterio ? 'Criterios' : 'Imágenes' }}
+                                    </span>
+                                    <span class="badge badge-warning font-weight-bold mr-1">{{ $r->inconsistencia_codigo ?: 'N/A' }}</span>
+                                    <span class="text-xs font-weight-bold text-slate-800">{{ $r->motivo_rechazo ?: $r->detalles }}</span>
+                                @endif
                                 @if($r->inconsistencia_comentario)
-                                    <div class="text-xs text-muted mt-0.5">Nota: {{ $r->inconsistencia_comentario }}</div>
+                                    <div class="text-xs text-muted mt-1">Nota: {{ $r->inconsistencia_comentario }}</div>
                                 @endif
                             </td>
                             <td class="text-xs text-sky-800 font-weight-bold">{{ $r->accion_correctiva ?: '-' }}</td>
                             <td class="text-xs">
                                 <div class="font-weight-bold">{{ $r->archivo_original }}</div>
+                                @if(!empty($r->archivo_nuevo) && $r->archivo_nuevo !== $r->archivo_original)
+                                    <div class="text-emerald-700 font-weight-bold mt-0.5" title="Nombre capturado del sello">
+                                        <i class="fa-solid fa-arrow-right mr-1"></i>{{ $r->archivo_nuevo }}
+                                    </div>
+                                @endif
                                 <code class="text-muted" style="word-break: break-all;">{{ $rutaCompleta }}</code>
                             </td>
                             <td class="text-center text-nowrap">
