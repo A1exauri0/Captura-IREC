@@ -2396,17 +2396,10 @@ class AuditoriaSellosController extends Controller
             }
 
             $registro = \App\Models\AuditoriaSellos::findOrFail($id);
-            $rutaActual = $registro->ruta;
+            $rutaActual = $registro->ruta ?: $registro->ruta_origen;
             $nombreActual = $registro->archivo_nuevo ?: $registro->archivo_original;
 
-            if (empty($rutaActual)) {
-                return response()->json([
-                    'ok' => false,
-                    'mensaje' => 'El registro de auditoría no cuenta con una ruta de archivo registrada.'
-                ], 400);
-            }
-
-            // 1. Extraer el año del nuevo nombre (antepenúltimo bloque)
+            // Extraer el año del nuevo nombre (antepenúltimo bloque)
             $nombreSinExt = pathinfo($nombreNuevo, PATHINFO_FILENAME);
             $partesNuevas = explode('_', $nombreSinExt);
             $totalNuevas = count($partesNuevas);
@@ -2421,68 +2414,85 @@ class AuditoriaSellosController extends Controller
                 }
             }
 
-            // 2. Determinar la nueva ruta física del archivo
-            $nuevaRuta = "";
-            $carpetaActual = basename(dirname($rutaActual)); // Ej: "2010" o "Lote 1"
+            // 2. Determinar la nueva ruta física del archivo (si existe ruta)
+            $nuevaRuta = $rutaActual ?: '';
+            if (!empty($rutaActual)) {
+                $carpetaActual = basename(dirname($rutaActual)); // Ej: "2010" o "Lote 1"
 
-            if (preg_match('/^\d{4}$/', $carpetaActual) && !empty($anioNuevo)) {
-                // Si la carpeta contenedora actual es de formato año, reubicamos en el nuevo año
-                $dirPadreAnio = dirname(dirname($rutaActual));
-                $nuevaRuta = $dirPadreAnio . DIRECTORY_SEPARATOR . $anioNuevo . DIRECTORY_SEPARATOR . $nombreNuevo;
-            } else {
-                // Si no, lo mantenemos en la misma carpeta física reemplazando solo el nombre del archivo
-                $nuevaRuta = dirname($rutaActual) . DIRECTORY_SEPARATOR . $nombreNuevo;
-            }
+                if (preg_match('/^\d{4}$/', $carpetaActual) && !empty($anioNuevo)) {
+                    // Si la carpeta contenedora actual es de formato año, reubicamos en el nuevo año
+                    $dirPadreAnio = dirname(dirname($rutaActual));
+                    $nuevaRuta = $dirPadreAnio . DIRECTORY_SEPARATOR . $anioNuevo . DIRECTORY_SEPARATOR . $nombreNuevo;
+                } else {
+                    // Si no, lo mantenemos en la misma carpeta física reemplazando solo el nombre del archivo
+                    $nuevaRuta = dirname($rutaActual) . DIRECTORY_SEPARATOR . $nombreNuevo;
+                }
 
-            // 3. Renombrado y movimiento físico
-            if (file_exists($rutaActual)) {
-                $directorioDestino = dirname($nuevaRuta);
-                if (!file_exists($directorioDestino)) {
-                    if (!mkdir($directorioDestino, 0777, true) && !is_dir($directorioDestino)) {
+                // 3. Renombrado y movimiento físico
+                if (file_exists($rutaActual)) {
+                    $directorioDestino = dirname($nuevaRuta);
+                    if (!file_exists($directorioDestino)) {
+                        if (!mkdir($directorioDestino, 0777, true) && !is_dir($directorioDestino)) {
+                            return response()->json([
+                                'ok' => false,
+                                'mensaje' => 'No se pudo crear el directorio destino: ' . $directorioDestino
+                            ], 500);
+                        }
+                    }
+
+                    if (file_exists($nuevaRuta) && $rutaActual !== $nuevaRuta) {
                         return response()->json([
                             'ok' => false,
-                            'mensaje' => 'No se pudo crear el directorio destino: ' . $directorioDestino
+                            'mensaje' => 'El archivo de destino ya existe físicamente en la ruta: ' . $nuevaRuta
+                        ], 400);
+                    }
+
+                    if (!rename($rutaActual, $nuevaRuta)) {
+                        return response()->json([
+                            'ok' => false,
+                            'mensaje' => 'Error al renombrar el archivo en el sistema de archivos.'
                         ], 500);
                     }
+                } else {
+                    // Si el archivo físico no existe (por ejemplo, en desarrollo local o red desconectada)
+                    $advertencia = "Registro actualizado en la base de datos.";
                 }
-
-                if (file_exists($nuevaRuta) && $rutaActual !== $nuevaRuta) {
-                    return response()->json([
-                        'ok' => false,
-                        'mensaje' => 'El archivo de destino ya existe físicamente en la ruta: ' . $nuevaRuta
-                    ], 400);
-                }
-
-                if (!rename($rutaActual, $nuevaRuta)) {
-                    return response()->json([
-                        'ok' => false,
-                        'mensaje' => 'Error al renombrar el archivo en el sistema de archivos.'
-                    ], 500);
-                }
-            } else {
-                // Si el archivo físico no existe (por ejemplo, en desarrollo local o red desconectada)
-                $advertencia = "Advertencia: El archivo físico no fue encontrado en la ruta de red, pero se actualizó el registro en la base de datos.";
             }
 
-            // 4. Actualizar la base de datos
-            $registro->archivo_nuevo = $nombreNuevo;
-            $registro->ruta = $nuevaRuta;
+            // 4. Determinar si corresponde a 'validado' (igual al archivo_original) o 'renombrado'
+            $originalSinExt = pathinfo(trim((string) $registro->archivo_original), PATHINFO_FILENAME);
+            $esIgualAlOriginal = ($originalSinExt !== '' && strcasecmp($originalSinExt, $nombreSinExt) === 0);
+            $nuevaAccion = $esIgualAlOriginal ? 'validado' : 'renombrado';
 
-            // Si el modelo AuditoriaSellos tiene timestamps, Eloquent los gestionará.
-            // Pero como es inserción manual en base de datos en el VB.NET, guardamos sin problemas.
+            // Respetar el formato de archivo_original (con o sin .pdf) al guardar archivo_nuevo
+            $originalTieneExt = (bool) preg_match('/\.pdf$/i', trim((string) $registro->archivo_original));
+            $archivoNuevoBd = $originalTieneExt ? $nombreNuevo : $nombreSinExt;
+
+            // 5. Actualizar la base de datos
+            $registro->archivo_nuevo = $archivoNuevoBd;
+            $registro->accion = $nuevaAccion;
+            if (!empty($nuevaRuta)) {
+                $registro->ruta = $nuevaRuta;
+            }
+
             $registro->save();
 
             self::logSellos('info', 'Renombre de sello editado', [
                 'id' => $id,
                 'nombre_anterior' => $nombreActual,
-                'nombre_nuevo' => $nombreNuevo,
+                'nombre_nuevo' => $archivoNuevoBd,
+                'accion' => $nuevaAccion,
                 'nueva_ruta' => $nuevaRuta
             ]);
 
+            $etiquetaAccion = $esIgualAlOriginal ? 'Validado' : 'Renombrado';
             return response()->json([
                 'ok' => true,
-                'mensaje' => isset($advertencia) ? $advertencia : 'Renombre editado y archivo reubicado físicamente con éxito.',
-                'archivo_nuevo' => $nombreNuevo,
+                'mensaje' => isset($advertencia)
+                    ? "{$advertencia} Guardado como {$etiquetaAccion}."
+                    : "Guardado como {$etiquetaAccion} y archivo actualizado con éxito.",
+                'archivo_nuevo' => $archivoNuevoBd,
+                'accion' => $nuevaAccion,
                 'nueva_ruta' => $nuevaRuta
             ]);
 

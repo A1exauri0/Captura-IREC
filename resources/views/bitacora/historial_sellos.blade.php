@@ -319,60 +319,7 @@
         </div>
     </div>
 
-    <!-- Modal de Edición de Renombre (Materialize CSS) -->
-    <div id="modalEditarRenombre" class="modal" style="width: 90%; max-height: 90%; height: 90%; display: none; border-radius: 12px; overflow: hidden;">
-        <div class="modal-content" style="padding: 0; height: 100%; display: flex; flex-direction: column; background-color: #ffffff;">
-            <div class="modal-header py-3 px-4 d-flex align-items-center justify-content-between" style="background: linear-gradient(135deg, #034d6d, #0284c7); color: white; min-height: 56px;">
-                <h5 class="modal-title font-weight-bold m-0" style="font-size: 1.2rem; color: white;">
-                    <i class="mdi mdi-pencil-box-multiple mr-2"></i>Editar Renombre de Sello
-                </h5>
-                <button type="button" class="modal-close btn-flat text-white p-0" style="opacity: 0.8; font-size: 1.5rem; background: none; border: none; cursor: pointer; color: white; line-height: 1;">
-                    &times;
-                </button>
-            </div>
-            
-            <div class="row no-gutters m-0" style="flex: 1; height: calc(100% - 56px);">
-                <!-- Columna Izquierda: Visor PDF -->
-                <div class="col border-right p-0" style="background-color: #f8fafc; height: 100%; max-width: 58%; flex: 0 0 58%;">
-                    <iframe src="" id="iframePdfEditar" style="width: 100%; height: 100%; border: none;"></iframe>
-                </div>
-                <!-- Columna Derecha: Formulario de Inputs por Bloques -->
-                <div class="col p-4 d-flex flex-column justify-content-between" style="background-color: #ffffff; height: 100%; max-width: 42%; flex: 0 0 42%; overflow-y: auto;">
-                    <div>
-                        <h6 class="font-weight-bold text-secondary mb-3" style="font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.5px;">
-                            Bloques de Captura
-                        </h6>
-                        <div class="alert alert-info p-3 mb-4" style="border-radius: 8px; border-left: 4px solid #0284c7; background-color: #f0f9ff; color: #0369a1; font-size: 0.85rem; line-height: 1.4;">
-                            <i class="mdi mdi-information-outline mr-1"></i>Modifique los bloques según corresponda. La vista previa inferior se actualizará automáticamente.
-                        </div>
-                        
-                        <form id="formEditarRenombre">
-                            <input type="hidden" id="editRegId" name="id">
-                            
-                            <!-- Contenedor dinámico de bloques -->
-                            <div id="contenedorBloques" class="d-flex flex-wrap align-items-center justify-content-start mb-4" style="gap: 12px 6px;">
-                                <!-- Inputs generados por JS -->
-                            </div>
-
-                            <div class="form-group mb-4">
-                                <label class="font-weight-bold text-secondary" style="font-size: 0.85rem; display: block; margin-bottom: 8px;">Vista previa del nuevo nombre:</label>
-                                <div id="vistaPreviaNombre" class="p-3 font-weight-bold border text-center" style="border-radius: 8px; background-color: #f8fafc; color: #0f172a; font-size: 1rem; border-color: #cbd5e1; word-break: break-all;">
-                                    -
-                                </div>
-                            </div>
-                        </form>
-                    </div>
-
-                    <div class="border-top pt-3 d-flex justify-content-end" style="gap: 10px;">
-                        <button type="button" class="modal-close btn btn-secondary px-4 font-weight-bold" style="border-radius: 8px; background-color: #64748b; color: white;">Cancelar</button>
-                        <button type="button" id="btnGuardarRenombre" class="btn btn-primary px-4 font-weight-bold" style="background: linear-gradient(135deg, #034d6d, #0284c7); border: none; border-radius: 8px; height: 36px; color: white; display: inline-flex; align-items: center; justify-content: center; box-shadow: none;">
-                            <i class="mdi mdi-content-save mr-1"></i>Guardar Cambios
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
+    <x-modales.editar-renombre-sellos />
 
     <!-- jQuery ya cargado en layouts.app (evitar sobrescribir plugins de Bootstrap) -->
     <script>
@@ -461,171 +408,27 @@
                 });
             }
 
-            // Mover el modal al final de la página sin abrirlo automáticamente y evitar advertencia aria-hidden al cerrar
-            try {
-                const $modalEditar = $('#modalEditarRenombre');
-                $('body').append($modalEditar);
-
-                $modalEditar.on('hide.bs.modal', function () {
-                    if (document.activeElement && this.contains(document.activeElement)) {
-                        document.activeElement.blur();
-                    }
-                });
-
-                $(document).on('click', '#modalEditarRenombre .modal-close', function () {
-                    if (document.activeElement) document.activeElement.blur();
-                    $('#iframePdfEditar').attr('src', '');
-                    $modalEditar.modal('hide');
-                });
-            } catch (e) {
-                console.error("Error al inicializar modal:", e);
-            }
-
-            // Generar inputs dinámicos por bloques al presionar Editar
-            $(document).on('click', '.btn-editar-renombre', function() {
-                const id = $(this).data('id');
-                const rutaPdf = $(this).data('ruta-pdf');
-                const archivoNuevo = $(this).data('archivo-nuevo');
-                const tipoSello = $(this).data('tipo-sello');
-
-                $('#editRegId').val(id);
-                $('#iframePdfEditar').attr('src', rutaPdf);
-
-                // Quitar extensión .pdf
-                const nombreSinExt = archivoNuevo.replace(/\.[^/.]+$/, "");
-                const bloques = nombreSinExt.split('_');
-                const total = bloques.length;
-
-                const contenedor = $('#contenedorBloques');
-                contenedor.empty();
-
-                // Función auxiliar para determinar la etiqueta de bloque dinámicamente
-                function obtenerEtiquetaBloque(tipo, index, totalBloques, partes) {
-                    const t = (tipo || '').toLowerCase();
-                    
-                    if (t === 'boleta de inscripcion') {
-                        const labels = ['Del', 'Sec', 'Siger', 'FME', 'Fijo', 'Fijo', 'Año', 'Fijo', 'Ctrl'];
-                        return labels[index] || `B${index + 1}`;
-                    }
-                    
-                    if (t === 'boleta de ingreso' || t === 'boleta de rechazo') {
-                        const labels = ['Del', 'Sec', 'Siger', 'FME', 'NCI', 'Fijo', 'Año', 'Fijo', 'Fijo'];
-                        return labels[index] || `B${index + 1}`;
-                    }
-                    
-                    // Sellos (Regla 2)
-                    if (index === 0) return 'Del';
-                    if (index === 1) return 'Sec';
-                    if (index === 2) return 'Lib';
-                    
-                    if (index === totalBloques - 3) return 'Año';
-                    if (index === totalBloques - 2) return 'Insc';
-                    if (index === totalBloques - 1) return 'Bis';
-                    
-                    // Ubicar bloque de Volumen dinámicamente (debe ser de 2 dígitos entre Tomo y Fracc)
-                    let idxVol = -1;
-                    for (let i = 4; i <= totalBloques - 5; i++) {
-                        if (/^\d{2}$/.test(partes[i])) {
-                            idxVol = i;
-                            break;
+            // Abrir componente modal reutilizable de edición de renombre (mismas reglas que Estación de Captura)
+            $(document).on('click', '.btn-editar-renombre', function () {
+                const $btn = $(this);
+                const $panel = $btn.closest('.collapse-bitacora-usuario');
+                if (typeof window.abrirModalEditarRenombreSellos === 'function') {
+                    window.abrirModalEditarRenombreSellos({
+                        id: $btn.data('id'),
+                        urlPdf: $btn.data('ruta-pdf'),
+                        archivoOriginal: $btn.data('archivo-original') || '',
+                        archivoNuevo: $btn.data('archivo-nuevo') || '',
+                        tipoSello: $btn.data('tipo-sello') || '',
+                        onSaved: function () {
+                            if ($panel.length) {
+                                $panel.data('loaded', 0);
+                                cargarRegistrosUsuario($panel, 1);
+                            } else {
+                                window.location.reload();
+                            }
                         }
-                    }
-                    
-                    if (idxVol !== -1) {
-                        if (index === idxVol) return 'Vol';
-                        if (index > 2 && index < idxVol) {
-                            return idxVol - 3 > 1 ? `Tomo ${index - 2}` : 'Tomo';
-                        }
-                        if (index > idxVol && index < totalBloques - 3) {
-                            return (totalBloques - 3) - (idxVol + 1) > 1 ? `Fracc ${index - idxVol}` : 'Fracc';
-                        }
-                    }
-                    
-                    return `B${index + 1}`;
-                }
-
-                bloques.forEach((bloque, index) => {
-                    // Contenedor individual para cada bloque
-                    const wrapper = $('<div class="d-flex flex-column align-items-center" style="width: 75px; margin: 0 4px;"></div>');
-                    
-                    // Label con el nombre de bloque dinámico
-                    const nombreBloque = obtenerEtiquetaBloque(tipoSello, index, total, bloques);
-                    const label = $(`<span class="text-muted font-weight-bold mb-1" style="font-size: 0.72rem; letter-spacing: 0.3px; display: block; white-space: nowrap;">${nombreBloque}</span>`);
-                    
-                    // Input text
-                    const input = $(`<input type="text" class="form-control text-center block-input font-weight-semibold" value="${bloque}" data-index="${index}" style="border-radius: 6px; border: 1px solid #cbd5e1 !important; height: 36px !important; font-size: 0.88rem !important; text-transform: uppercase; padding: 4px; box-sizing: border-box; background-color: #ffffff; color: #000000; margin: 0;">`);
-                    
-                    // Actualizar vista previa en tiempo real
-                    input.on('input', function() {
-                        actualizarVistaPrevia();
                     });
-
-                    wrapper.append(label).append(input);
-                    contenedor.append(wrapper);
-
-                    // Si no es el último bloque, agregar un separador de guion bajo visual
-                    if (index < total - 1) {
-                        contenedor.append($('<span class="text-secondary font-weight-bold" style="margin-top: 15px; font-size: 1.1rem; user-select: none;">_</span>'));
-                    }
-                });
-
-                actualizarVistaPrevia();
-                $('#modalEditarRenombre').modal('show');
-            });
-
-            function actualizarVistaPrevia() {
-                const partes = [];
-                $('#contenedorBloques input.block-input').each(function() {
-                    partes.push($(this).val().trim().toUpperCase());
-                });
-                const nuevoNombre = partes.join('_') + '.pdf';
-                $('#vistaPreviaNombre').text(nuevoNombre);
-            }
-
-            // Guardar cambios vía AJAX
-            $('#btnGuardarRenombre').on('click', function() {
-                const id = $('#editRegId').val();
-                
-                const partes = [];
-                $('#contenedorBloques input.block-input').each(function() {
-                    partes.push($(this).val().trim().toUpperCase());
-                });
-                const nombreNuevo = partes.join('_') + '.pdf';
-
-                if (partes.some(p => p === '')) {
-                    alert('Por favor, complete todos los bloques de texto.');
-                    return;
                 }
-
-                // Deshabilitar botón
-                const btn = $(this);
-                btn.prop('disabled', true).html('<i class="mdi mdi-loading mdi-spin mr-1"></i>Guardando...');
-
-                $.ajax({
-                    url: '{{ route("admin.analytics_sellos.reportes.editar_renombre") }}',
-                    method: 'POST',
-                    data: {
-                        _token: '{{ csrf_token() }}',
-                        id: id,
-                        nombre_nuevo: nombreNuevo
-                    },
-                    success: function(response) {
-                        btn.prop('disabled', false).html('<i class="mdi mdi-content-save mr-1"></i>Guardar Cambios');
-                        if (response.ok) {
-                            alert(response.mensaje);
-                            if (document.activeElement) document.activeElement.blur();
-                            $('#modalEditarRenombre').modal('hide');
-                            window.location.reload();
-                        } else {
-                            alert('Error: ' + response.mensaje);
-                        }
-                    },
-                    error: function(xhr) {
-                        btn.prop('disabled', false).html('<i class="mdi mdi-content-save mr-1"></i>Guardar Cambios');
-                        const errorMsg = xhr.responseJSON ? xhr.responseJSON.mensaje : 'Error al guardar los cambios.';
-                        alert('Error: ' + errorMsg);
-                    }
-                });
             });
 
             // Regresar PDF a origen vía AJAX
@@ -840,6 +643,7 @@
                                 title="Editar Renombre"
                                 data-id="${reg.id}"
                                 data-ruta-pdf="${escHtml(reg.url_pdf)}"
+                                data-archivo-original="${escHtml(reg.archivo_original)}"
                                 data-archivo-nuevo="${escHtml(reg.archivo_nuevo)}"
                                 data-tipo-sello="${escHtml(reg.tipo_sello)}"
                                 style="font-size: 1.25rem; display: inline-flex; align-items: center; justify-content: center;">
