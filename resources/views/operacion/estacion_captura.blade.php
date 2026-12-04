@@ -2685,6 +2685,8 @@
             const CODIGOS_IMG_SIN_CAPTURA = ['NL', 'AD', 'R10', 'SPCS'];
             let ultimoPdfIdModalInc = null;
 
+            const normalizarCodigoInc = (v) => String(v || '').trim().toUpperCase().replace(/[\s\-_]+/g, '');
+
             const obtenerCodigosIncSeleccionados = () => {
                 if (!contChecksInc) return [];
                 return Array.from(contChecksInc.querySelectorAll('input[type="checkbox"]:checked'))
@@ -2694,25 +2696,38 @@
 
             const obtenerItemsIncSeleccionados = () => {
                 const cods = obtenerCodigosIncSeleccionados();
-                return cods.map(c => CATALOGO_INCONSISTENCIAS.find(it => String(it.codigo || '').toUpperCase() === c)).filter(Boolean);
+                return cods.map(c => CATALOGO_INCONSISTENCIAS.find(it => String(it.codigo || '').trim().toUpperCase() === c)).filter(Boolean);
             };
 
             const esInconsistenciaConComentario = () => {
+                const cods = obtenerCodigosIncSeleccionados();
+                if (cods.some(c => normalizarCodigoInc(c) === 'R10')) return true;
                 const items = obtenerItemsIncSeleccionados();
-                return items.some(it => Number(it.id || 0) === 26 || String(it.codigo || '').toUpperCase() === 'R10');
+                return items.some(it => Number(it.id || 0) === 26 || normalizarCodigoInc(it.codigo) === 'R10');
             };
 
             const requiereCapturaBloquesParaInc = () => {
+                const cods = obtenerCodigosIncSeleccionados();
+                if (!cods.length) return false;
+                if (cods.some(c => {
+                    const cn = normalizarCodigoInc(c);
+                    return CODIGOS_IMG_SIN_CAPTURA.includes(cn) || cn === 'R10' || cn.includes('1ERA');
+                })) {
+                    return false;
+                }
                 const items = obtenerItemsIncSeleccionados();
                 if (!items.length) return false;
-                const tieneIndexacion = items.some(it => String(it.tipo || 'imagenes').toLowerCase() === 'indexacion');
+                const tieneIndexacion = items.some(it => String(it.tipo || 'imagenes').trim().toLowerCase() === 'indexacion');
                 if (tieneIndexacion) return false;
                 const tieneSinCaptura = items.some(it => {
-                    const cod = String(it.codigo || '').toUpperCase();
-                    const mot = String(it.motivo_rechazo || '').toLowerCase();
+                    const cod = normalizarCodigoInc(it.codigo);
+                    const mot = String(it.motivo_rechazo || '').trim().toLowerCase();
                     return Number(it.id || 0) === 26
                         || CODIGOS_IMG_SIN_CAPTURA.includes(cod)
+                        || cod === 'R10'
                         || cod.includes('1ERA')
+                        || mot.includes('r10')
+                        || mot.includes('otra inconsistencia')
                         || mot.includes('1era y 4ta')
                         || mot.includes('1ra y 4ta')
                         || mot.includes('primera y cuarta');
