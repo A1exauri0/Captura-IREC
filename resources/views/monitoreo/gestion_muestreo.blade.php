@@ -274,7 +274,7 @@
 
     <!-- Modal Comentario al Validar Error de Muestreo -->
     <div id="modalComentarioValidacionError"
-        style="display: none; position: fixed; inset: 0; z-index: 1060; background: rgba(15, 23, 42, 0.65); align-items: center; justify-content: center; padding: 1rem;">
+        style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.65); align-items: center; justify-content: center; padding: 1rem;">
         <div class="bg-white rounded shadow-lg" style="width: 100%; max-width: 480px; overflow: hidden;">
             <div class="px-4 py-3 border-bottom d-flex align-items-center justify-content-between" id="headerComentarioValidacionError">
                 <h6 class="mb-0 font-weight-bold" id="tituloComentarioValidacionError">Confirmar validación</h6>
@@ -648,6 +648,9 @@
                         subtituloComErr.textContent = `Archivo: ${item ? (item.archivo_capturado || item.archivo_original || ('#' + item.id)) : ''}`;
                     }
                     txtComErr.value = (item && item.comentario_error_valido) ? String(item.comentario_error_valido) : '';
+                    if (modalComErr.parentNode !== document.body) {
+                        document.body.appendChild(modalComErr);
+                    }
                     modalComErr.style.display = 'flex';
                     setTimeout(() => txtComErr.focus(), 40);
 
