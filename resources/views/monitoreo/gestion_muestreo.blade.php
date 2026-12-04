@@ -632,6 +632,7 @@
             const btnGuardarComErr = document.getElementById('btnGuardarComentarioValidacionError');
             const btnCancelarComErr = document.getElementById('btnCancelarComentarioValidacionError');
             const btnCerrarComErr = document.getElementById('btnCerrarComentarioValidacionError');
+            modalComErr?.addEventListener('focusin', (ev) => ev.stopPropagation());
 
             function pedirComentarioValidacionError(item, nuevoValor) {
                 return new Promise((resolve) => {
@@ -648,8 +649,9 @@
                         subtituloComErr.textContent = `Archivo: ${item ? (item.archivo_capturado || item.archivo_original || ('#' + item.id)) : ''}`;
                     }
                     txtComErr.value = (item && item.comentario_error_valido) ? String(item.comentario_error_valido) : '';
-                    if (modalComErr.parentNode !== document.body) {
-                        document.body.appendChild(modalComErr);
+                    const modalPadre = document.getElementById('modalDetalleMuestreo') || document.body;
+                    if (modalComErr.parentNode !== modalPadre) {
+                        modalPadre.appendChild(modalComErr);
                     }
                     modalComErr.style.display = 'flex';
                     setTimeout(() => txtComErr.focus(), 40);
