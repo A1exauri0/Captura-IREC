@@ -588,25 +588,73 @@ document.addEventListener('DOMContentLoaded', () => {
                     document.getElementById('overlayKioskoTitulo').textContent = match.user_name;
                     document.getElementById('overlayKioskoExtra').textContent = 'Registrando asistencia en servidor...';
 
-                    // Registrar chequeo en AWS (si detecta salida antes de tiempo, pedir confirmación)
+                    // Registrar chequeo en AWS (con timeout, parseo seguro y 1 reintento ante micro-corte de red)
                     const enviarChequeo = async (confirmarSalidaTemprana = false) => {
-                        const resp = await fetch(ROUTES.checar, {
-                            method: 'POST',
-                            credentials: 'same-origin',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'Accept': 'application/json',
-                                'X-CSRF-TOKEN': CSRF,
-                            },
-                            body: JSON.stringify({
-                                user_id: match.user_id,
-                                huella_id: match.huella_id,
-                                score: match.score,
-                                dispositivo: driver.deviceModel,
-                                confirmar_salida_temprana: confirmarSalidaTemprana,
-                            }),
-                        });
-                        return { resp, resData: await resp.json() };
+                        let lastErr = null;
+                        for (let attempt = 0; attempt < 2; attempt++) {
+                            const ctrl = new AbortController();
+                            let timedOut = false;
+                            const timer = setTimeout(() => {
+                                timedOut = true;
+                                ctrl.abort();
+                            }, 15000);
+                            try {
+                                const resp = await fetch(ROUTES.checar, {
+                                    method: 'POST',
+                                    credentials: 'same-origin',
+                                    signal: ctrl.signal,
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        'Accept': 'application/json',
+                                        'X-Requested-With': 'XMLHttpRequest',
+                                        'X-CSRF-TOKEN': CSRF,
+                                    },
+                                    body: JSON.stringify({
+                                        user_id: match.user_id,
+                                        huella_id: match.huella_id,
+                                        score: match.score,
+                                        dispositivo: driver.deviceModel,
+                                        confirmar_salida_temprana: confirmarSalidaTemprana,
+                                    }),
+                                });
+                                if (resp.status === 419 || resp.status === 401) {
+                                    throw new Error('Tu sesión expiró (HTTP ' + resp.status + '). Recarga la página para continuar.');
+                                }
+                                const raw = await resp.text();
+                                let resData = {};
+                                if (raw) {
+                                    try {
+                                        resData = JSON.parse(raw);
+                                    } catch (_) {
+                                        if (resp.status >= 500 && attempt === 0) {
+                                            await new Promise(r => setTimeout(r, 600));
+                                            continue;
+                                        }
+                                        throw new Error(`Respuesta inválida del servidor (HTTP ${resp.status}).`);
+                                    }
+                                }
+                                if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt === 0) {
+                                    await new Promise(r => setTimeout(r, 600));
+                                    continue;
+                                }
+                                return { resp, resData };
+                            } catch (err) {
+                                lastErr = timedOut
+                                    ? new Error('Tiempo de espera agotado al registrar asistencia en el servidor.')
+                                    : err;
+                                if ((timedOut || (err && err.name === 'TypeError')) && attempt === 0) {
+                                    await new Promise(r => setTimeout(r, 600));
+                                    continue;
+                                }
+                                if (err && err.name === 'TypeError') {
+                                    throw new Error('Error de red al registrar asistencia (Failed to fetch). Intenta de nuevo.');
+                                }
+                                throw lastErr;
+                            } finally {
+                                clearTimeout(timer);
+                            }
+                        }
+                        throw lastErr || new Error('No se pudo registrar la asistencia.');
                     };
 
                     let { resp, resData } = await enviarChequeo(false);
@@ -719,8 +767,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     break;
                 }
                 reproducirTono('error');
-                setVisualEstado('error', 'Error con el lector', err.message);
-                await conectarLector();
+                setVisualEstado('error', 'Error de comunicación', err.message || 'Fallo al leer o registrar huella.');
+                const reconectado = await conectarLector();
+                if (reconectado && document.getElementById('chkEscuchaContinua').checked && escuchando) {
+                    await new Promise(r => setTimeout(r, 2000));
+                    continue;
+                }
                 break;
             }
         }

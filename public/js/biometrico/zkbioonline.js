@@ -29,9 +29,22 @@
         });
     }
 
+    function isTransientNetworkError(err) {
+        if (!err) return false;
+        if (err.isTransient) return true;
+        if (err.code === 'REQUEST_TIMEOUT' || err.code === 'FETCH_ERROR' || err.code === 'INVALID_JSON') return true;
+        if (err.name === 'TypeError') return true;
+        const msg = String(err.message || '').toLowerCase();
+        return msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('load failed') || msg.includes('fetch');
+    }
+
     async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 5000) {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        let timedOut = false;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            ctrl.abort();
+        }, timeoutMs);
         const externalSignal = options.signal;
 
         const onExtAbort = () => ctrl.abort();
@@ -51,9 +64,37 @@
                 cache: 'no-store',
             });
             if (!resp.ok) {
-                throw new Error(`HTTP ${resp.status}`);
+                const httpErr = new Error(`HTTP ${resp.status}`);
+                httpErr.status = resp.status;
+                httpErr.isTransient = resp.status >= 500 || resp.status === 408 || resp.status === 429;
+                throw httpErr;
             }
-            return await resp.json();
+            const raw = await resp.text();
+            try {
+                return raw ? JSON.parse(raw) : {};
+            } catch (_) {
+                const parseErr = new Error('Respuesta JSON incompleta de ZKBIOOnline');
+                parseErr.code = 'INVALID_JSON';
+                parseErr.isTransient = true;
+                throw parseErr;
+            }
+        } catch (err) {
+            if (externalSignal && externalSignal.aborted) {
+                throw new DOMException('Captura cancelada', 'AbortError');
+            }
+            if (timedOut) {
+                const toErr = new Error('Tiempo de espera agotado al consultar ZKBIOOnline local.');
+                toErr.code = 'REQUEST_TIMEOUT';
+                toErr.isTransient = true;
+                throw toErr;
+            }
+            if (err && err.name === 'TypeError') {
+                const netErr = new Error(err.message || 'Failed to fetch');
+                netErr.code = 'FETCH_ERROR';
+                netErr.isTransient = true;
+                throw netErr;
+            }
+            throw err;
         } finally {
             clearTimeout(timer);
             if (externalSignal) externalSignal.removeEventListener('abort', onExtAbort);
@@ -88,6 +129,39 @@
             const qs = params ? ('?' + new URLSearchParams(params).toString()) : '';
             const url = `${this.activeUrl}/${path.replace(/^\/+/, '')}${qs}`;
             return await fetchJsonWithTimeout(url, { method: 'GET', signal }, timeoutMs);
+        }
+
+        async _getWithRetry(path, params = null, timeoutMs = 4500, signal = null, maxRetries = 2) {
+            let lastErr = null;
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                try {
+                    return await this._get(path, params, timeoutMs, signal);
+                } catch (err) {
+                    if (err && err.name === 'AbortError') throw err;
+                    lastErr = err;
+                    if (!isTransientNetworkError(err) || attempt === maxRetries) {
+                        break;
+                    }
+                    await sleep(180 * (attempt + 1), signal);
+                    if (attempt === maxRetries - 1) {
+                        try {
+                            await this.connect();
+                        } catch (_) {}
+                    }
+                }
+            }
+            if (isTransientNetworkError(lastErr)) {
+                this.connected = false;
+                const wrapped = new Error(
+                    'Se perdió la comunicación con ZKBIOOnline local (error de fetch). ' +
+                    'Verifica que el servicio ZKBIOOnline esté activo y el lector ZK9500 conectado.'
+                );
+                wrapped.code = 'FETCH_ERROR';
+                wrapped.isTransient = true;
+                wrapped.cause = lastErr;
+                throw wrapped;
+            }
+            throw lastErr;
         }
 
         async connect() {
@@ -149,12 +223,12 @@
             }
 
             // type=2 = captura única (1 toque)
-            let begin = await this._get('/fingerprint/beginCapture', { type: 2, FakeFunOn: 0 }, 4000, signal);
+            let begin = await this._getWithRetry('/fingerprint/beginCapture', { type: 2, FakeFunOn: 0 }, 4500, signal, 2);
             if (Number(begin && begin.ret) !== 0) {
                 // Si quedó una captura colgada (Busy), cancelar y reintentar una vez
                 await this.cancelCapture();
-                await sleep(160, signal);
-                begin = await this._get('/fingerprint/beginCapture', { type: 2, FakeFunOn: 0 }, 4000, signal);
+                await sleep(180, signal);
+                begin = await this._getWithRetry('/fingerprint/beginCapture', { type: 2, FakeFunOn: 0 }, 4500, signal, 2);
                 if (Number(begin && begin.ret) !== 0) {
                     const errTxt = (begin && begin.error) ? begin.error : `código ${begin ? begin.ret : -1}`;
                     throw new Error(`ZKBIOOnline no pudo abrir el lector ZK9500 (${errTxt}). Verifica la conexión USB.`);
@@ -163,6 +237,7 @@
 
             const deadline = Date.now() + timeoutMs;
             let lastQuality = 85;
+            let consecutiveErrors = 0;
 
             try {
                 while (Date.now() < deadline) {
@@ -174,6 +249,7 @@
                     // Consultar calidad / imagen si hay dedo colocado
                     try {
                         const imgResp = await this._get('/fingerprint/getImage', null, 2500, signal);
+                        consecutiveErrors = 0;
                         if (Number(imgResp && imgResp.ret) === 0 && imgResp.data) {
                             const q = Number(imgResp.data.quality || 0);
                             if (q > 0) {
@@ -187,20 +263,40 @@
                         }
                     } catch (e) {
                         if (e && e.name === 'AbortError') throw e;
+                        // Ignorar errores transitorios en getImage (se validan en getTemplate)
                     }
 
-                    // Consultar plantilla biométrica extraída
-                    const tplResp = await this._get('/fingerprint/getTemplate', null, 2500, signal);
-                    if (Number(tplResp && tplResp.ret) === 0 && tplResp.data) {
-                        const templateB64 = String(tplResp.data.template || '').trim();
-                        if (templateB64.length > 0) {
-                            return {
-                                data_b64: templateB64,
-                                quality: lastQuality,
-                                formato: this.templateFormat,
-                                device_model: this.deviceModel,
-                            };
+                    // Consultar plantilla biométrica extraída (tolerando micro-cortes de ZKBIOOnline local)
+                    try {
+                        const tplResp = await this._get('/fingerprint/getTemplate', null, 3000, signal);
+                        consecutiveErrors = 0;
+                        if (Number(tplResp && tplResp.ret) === 0 && tplResp.data) {
+                            const templateB64 = String(tplResp.data.template || '').trim();
+                            if (templateB64.length > 0) {
+                                return {
+                                    data_b64: templateB64,
+                                    quality: lastQuality,
+                                    formato: this.templateFormat,
+                                    device_model: this.deviceModel,
+                                };
+                            }
                         }
+                    } catch (e) {
+                        if (e && e.name === 'AbortError') throw e;
+                        if (!isTransientNetworkError(e)) throw e;
+                        consecutiveErrors++;
+                        if (consecutiveErrors >= 5) {
+                            this.connected = false;
+                            const connErr = new Error(
+                                'Se perdió la comunicación con ZKBIOOnline local durante la lectura (error de fetch). ' +
+                                'Verifica que el servicio esté activo y el lector ZK9500 conectado.'
+                            );
+                            connErr.code = 'FETCH_ERROR';
+                            connErr.isTransient = true;
+                            throw connErr;
+                        }
+                        await sleep(220, signal);
+                        continue;
                     }
 
                     await sleep(150, signal);
@@ -218,36 +314,65 @@
             }
         }
 
-        async verify(regTemplate, verTemplate) {
+        async verify(regTemplate, verTemplate, { throwOnNetworkError = false } = {}) {
             const url = `${this.activeUrl}/fingerprint/verify`;
             const jsonBody = JSON.stringify({ reg: regTemplate, ver: verTemplate });
+            let lastNetErr = null;
+            let gotValidResponse = false;
 
             // 1. JSON con Content-Type: text/plain (petición CORS simple sin preflight OPTIONS,
-            //    ya que ZKBIOOnline v5.x no devuelve Access-Control-Allow-Headers: Content-Type)
-            try {
-                const data = await fetchJsonWithTimeout(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-                    body: jsonBody,
-                }, 4000);
-                if (Number(data && data.ret) === 0) {
-                    const payload = (data.data && typeof data.data === 'object') ? data.data : {};
-                    return Number(payload.score ?? data.score ?? 0) || 0;
+            //    ya que ZKBIOOnline v5.x no devuelve Access-Control-Allow-Headers: Content-Type).
+            //    Hasta 2 intentos ante micro-cortes de socket del servicio local.
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const data = await fetchJsonWithTimeout(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                        body: jsonBody,
+                    }, 4500);
+                    gotValidResponse = true;
+                    if (Number(data && data.ret) === 0) {
+                        const payload = (data.data && typeof data.data === 'object') ? data.data : {};
+                        return Number(payload.score ?? data.score ?? 0) || 0;
+                    }
+                    // Si respondió pero con ret !== 0, probar fallback application/json abajo
+                    break;
+                } catch (err) {
+                    lastNetErr = err;
+                    if (attempt === 0 && isTransientNetworkError(err)) {
+                        await sleep(140);
+                        continue;
+                    }
+                    break;
                 }
-            } catch (_) {}
+            }
 
-            // 2. Fallback JSON estándar (por si alguna compilación exige application/json)
+            // 2. Fallback JSON estándar (solo si text/plain no dio ret=0)
             try {
                 const data = await fetchJsonWithTimeout(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: jsonBody,
-                }, 4000);
+                }, 4500);
+                gotValidResponse = true;
                 if (Number(data && data.ret) === 0) {
                     const payload = (data.data && typeof data.data === 'object') ? data.data : {};
                     return Number(payload.score ?? data.score ?? 0) || 0;
                 }
-            } catch (_) {}
+            } catch (err) {
+                lastNetErr = lastNetErr || err;
+            }
+
+            if (!gotValidResponse && throwOnNetworkError && lastNetErr) {
+                this.connected = false;
+                const netErr = new Error(
+                    'No se pudo verificar las muestras contra ZKBIOOnline local (error de fetch). ' +
+                    'Intenta de nuevo o verifica que el servicio local siga activo.'
+                );
+                netErr.code = 'FETCH_ERROR';
+                netErr.isTransient = true;
+                throw netErr;
+            }
 
             return 0;
         }
@@ -257,11 +382,10 @@
                 await this.connect();
             }
 
-            const [score12, score13, score23] = await Promise.all([
-                this.verify(s1.data_b64, s2.data_b64),
-                this.verify(s1.data_b64, s3.data_b64),
-                this.verify(s2.data_b64, s3.data_b64),
-            ]);
+            // Ejecutar verificaciones de forma secuencial para no saturar el servidor HTTP embebido de ZKBIOOnline
+            const score12 = await this.verify(s1.data_b64, s2.data_b64, { throwOnNetworkError: true });
+            const score13 = await this.verify(s1.data_b64, s3.data_b64, { throwOnNetworkError: true });
+            const score23 = await this.verify(s2.data_b64, s3.data_b64, { throwOnNetworkError: true });
 
             if (Math.min(score12, score13, score23) < CONSISTENCY_MIN_SCORE) {
                 throw new Error(
