@@ -2858,6 +2858,25 @@
                 };
                 window.addEventListener('pagehide', liberarAlSalir);
                 window.addEventListener('beforeunload', liberarAlSalir);
+
+                // Heartbeat ligero cada 3 minutos mientras la pestaña esté activa para renovar expira_en (+15 min)
+                const enviarHeartbeatCaptura = () => {
+                    if (yaLiberoEnSalida || document.visibilityState !== 'visible') return;
+                    if (!ctx.listaPdfs || ctx.listaPdfs.length === 0) return;
+                    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                    fetch("{{ route('admin.captura.heartbeat') }}", {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'X-CSRF-TOKEN': csrf,
+                            'Accept': 'application/json',
+                        },
+                    }).catch(() => {});
+                };
+                setInterval(enviarHeartbeatCaptura, 180000);
+                document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState === 'visible') enviarHeartbeatCaptura();
+                });
             }
 
             // Iniciar búsqueda automática de PDF inmediatamente

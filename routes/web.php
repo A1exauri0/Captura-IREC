@@ -71,6 +71,7 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::post('/posponer-pdf', [CapturaController::class, 'posponerPdf'])->name('posponerPdf');
             Route::post('/rotar', [CapturaController::class, 'rotar'])->name('rotar');
             Route::post('/liberar-lote', [CapturaController::class, 'liberarLote'])->name('liberarLote');
+            Route::post('/heartbeat', [CapturaController::class, 'heartbeat'])->name('heartbeat');
             Route::post('/auditoria', [CapturaController::class, 'auditoria'])->name('auditoria');
             Route::post('/reportar-error', [ReporteErrorController::class, 'store'])->name('reportarError');
         });
