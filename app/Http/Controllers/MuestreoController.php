@@ -923,14 +923,6 @@ class MuestreoController extends Controller
         $resultado = DB::transaction(function () use ($id) {
             $item = ArchivoMuestreo::with('controlMuestreo')->lockForUpdate()->findOrFail($id);
 
-            if ($item->estado === 'completado') {
-                return [
-                    'ok'      => false,
-                    'status'  => 422,
-                    'mensaje' => 'Este archivo ya fue dictaminado y no se puede omitir.',
-                ];
-            }
-
             $control = $item->controlMuestreo;
             if (!$control) {
                 $item->delete();
@@ -1023,6 +1015,10 @@ class MuestreoController extends Controller
                 'hashes' => array_values(array_unique($omitidosHashes)),
             ], now()->addDays(30));
 
+            $reemplazado = false;
+            $nuevoId = null;
+            $nuevoArchivo = null;
+
             if (!empty($candidatos)) {
                 $nuevoReg = $candidatos[array_rand($candidatos)];
                 $origLimpio = preg_replace('/\.pdf$/i', '', (string) $nuevoReg->archivo_original);
@@ -1047,20 +1043,50 @@ class MuestreoController extends Controller
                     'detalles'            => null,
                 ]);
 
+                $reemplazado = true;
+                $nuevoId = $reemplazo->id;
+                $nuevoArchivo = $capLimpio;
+            } else {
+                // Si ya no quedan candidatos disponibles para ese día/turno, ajustar el tamaño de la muestra
+                $nuevoTotal = ArchivoMuestreo::where('control_muestreo_id', $control->id)->count();
+                $control->muestra = $nuevoTotal;
+                $control->errores_permitidos = (int) floor($nuevoTotal * 0.04);
+            }
+
+            // Recalcular progreso, errores y estado del muestreo (importante si el PDF omitido ya estaba dictaminado)
+            $revisados = ArchivoMuestreo::where('control_muestreo_id', $control->id)
+                ->where('estado', 'completado')
+                ->count();
+            $errores = ArchivoMuestreo::where('control_muestreo_id', $control->id)
+                ->where('estado', 'completado')
+                ->where('es_correcto', false)
+                ->count();
+
+            $alcanzoMaxErrores = ($control->errores_permitidos > 0)
+                ? ($errores >= $control->errores_permitidos)
+                : ($errores > 0);
+
+            $nuevoEstado = 'en_proceso';
+            if ($alcanzoMaxErrores) {
+                $nuevoEstado = 'rechazado';
+            } elseif ($control->muestra > 0 && $revisados >= $control->muestra) {
+                $nuevoEstado = 'aprobado';
+            }
+
+            $control->revisados = $revisados;
+            $control->errores_detectados = $errores;
+            $control->estado = $nuevoEstado;
+            $control->save();
+
+            if ($reemplazado) {
                 return [
                     'ok'            => true,
                     'reemplazado'   => true,
-                    'nuevo_id'      => $reemplazo->id,
-                    'nuevo_archivo' => $capLimpio,
+                    'nuevo_id'      => $nuevoId,
+                    'nuevo_archivo' => $nuevoArchivo,
                     'mensaje'       => 'PDF omitido del muestreo y reemplazado automáticamente por otro archivo.',
                 ];
             }
-
-            // Si ya no quedan candidatos disponibles para ese día/turno, ajustar el tamaño de la muestra
-            $nuevoTotal = ArchivoMuestreo::where('control_muestreo_id', $control->id)->count();
-            $control->muestra = $nuevoTotal;
-            $control->errores_permitidos = (int) floor($nuevoTotal * 0.04);
-            $control->save();
 
             return [
                 'ok'          => true,

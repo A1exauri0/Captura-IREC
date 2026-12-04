@@ -369,7 +369,7 @@
 
                     const detalleTxt = escaparHtml(a.detalles || a.archivo_muestreo || '—');
                     const urlPdf = a.url_pdf || '';
-                    const btnOmitirHtml = (PUEDE_OMITIR_MUESTREO && a.estado !== 'completado')
+                    const btnOmitirHtml = PUEDE_OMITIR_MUESTREO
                         ? `<button type="button"
                                        class="btn btn-xs btn-outline-warning text-dark font-weight-bold text-nowrap btn-omitir-archivo-muestreo"
                                        data-archivo-id="${a.id}"
