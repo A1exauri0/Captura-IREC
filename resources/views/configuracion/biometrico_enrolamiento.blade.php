@@ -138,7 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
         usuarios: "{{ route('admin.asistencias.biometrico.usuarios') }}",
         huellas: "{{ route('admin.asistencias.biometrico.huellas') }}",
         storeHuella: "{{ route('admin.asistencias.biometrico.huellas.store') }}",
-        destroyHuella: "{{ url('asistencias/biometrico/huellas') }}",
+        destroyHuellaTemplate: "{{ route('admin.asistencias.biometrico.huellas.destroy', ['id' => '__ID__']) }}",
     };
 
     const driver = new window.ZKBioOnlineDriver();
@@ -154,6 +154,90 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function escapeHtml(str) {
         return String(str ?? '').replace(/[&<>"']/g, s => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[s]));
+    }
+
+    function esperarConSignal(ms, signal) {
+        return new Promise((resolve, reject) => {
+            if (signal && signal.aborted) {
+                return reject(new DOMException('Captura cancelada', 'AbortError'));
+            }
+            const t = setTimeout(() => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve();
+            }, ms);
+            function onAbort() {
+                clearTimeout(t);
+                reject(new DOMException('Captura cancelada', 'AbortError'));
+            }
+            if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        });
+    }
+
+    async function fetchJsonServer(url, options = {}, { retries = 2, timeoutMs = 15000 } = {}) {
+        let lastErr = null;
+        for (let attempt = 0; attempt <= retries; attempt++) {
+            const ctrl = new AbortController();
+            let timedOut = false;
+            const timer = setTimeout(() => {
+                timedOut = true;
+                ctrl.abort();
+            }, timeoutMs);
+
+            try {
+                const headers = {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    ...(options.headers || {}),
+                };
+                const resp = await fetch(url, {
+                    ...options,
+                    credentials: 'same-origin',
+                    headers,
+                    signal: ctrl.signal,
+                });
+
+                if (resp.status === 419 || resp.status === 401) {
+                    throw new Error('Tu sesión expiró (HTTP ' + resp.status + '). Recarga la página e inicia sesión nuevamente.');
+                }
+
+                const raw = await resp.text();
+                let data = {};
+                if (raw) {
+                    try {
+                        data = JSON.parse(raw);
+                    } catch (_) {
+                        if (resp.status >= 500 && attempt < retries) {
+                            await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+                            continue;
+                        }
+                        throw new Error(`El servidor devolvió una respuesta no válida (HTTP ${resp.status}).`);
+                    }
+                }
+
+                if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < retries) {
+                    await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+                    continue;
+                }
+
+                return { resp, data };
+            } catch (err) {
+                lastErr = timedOut
+                    ? new Error('Tiempo de espera agotado al comunicar con el servidor. Verifica tu conexión a internet.')
+                    : err;
+                const esRed = timedOut || (err && err.name === 'TypeError');
+                if (esRed && attempt < retries) {
+                    await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+                    continue;
+                }
+                if (err && err.name === 'TypeError') {
+                    throw new Error('Error de conexión con el servidor (Failed to fetch). Verifica tu red e intenta nuevamente.');
+                }
+                throw lastErr;
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+        throw lastErr || new Error('No se pudo completar la petición al servidor.');
     }
 
     async function conectarLector() {
@@ -177,17 +261,33 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function cargarUsuarios() {
-        const resp = await fetch(ROUTES.usuarios, { credentials: 'same-origin' });
-        const data = await resp.json();
-        if (data.ok && Array.isArray(data.usuarios)) {
-            todosUsuarios = data.usuarios;
-            renderListaUsuarios();
-            if (usuarioSel) {
-                const actualizado = todosUsuarios.find(u => u.id === usuarioSel.id);
-                if (actualizado) {
-                    usuarioSel = actualizado;
-                    actualizarCabeceraUsuario();
+        const cont = document.getElementById('listaUsuariosEnrol');
+        try {
+            const { resp, data } = await fetchJsonServer(ROUTES.usuarios, { method: 'GET' }, { retries: 2, timeoutMs: 15000 });
+            if (resp.ok && data.ok && Array.isArray(data.usuarios)) {
+                todosUsuarios = data.usuarios;
+                renderListaUsuarios();
+                if (usuarioSel) {
+                    const actualizado = todosUsuarios.find(u => u.id === usuarioSel.id);
+                    if (actualizado) {
+                        usuarioSel = actualizado;
+                        actualizarCabeceraUsuario();
+                    }
                 }
+            } else {
+                throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+            }
+        } catch (err) {
+            if (todosUsuarios.length === 0 && cont) {
+                cont.innerHTML = `
+                    <div class="p-4 text-center text-danger small">
+                        <div class="mb-2">Error al cargar usuarios: ${escapeHtml(err.message)}</div>
+                        <button type="button" id="btnReintentarUsuarios" class="btn btn-xs btn-outline-primary font-weight-bold">
+                            <i class="fa-solid fa-rotate-right mr-1"></i> Reintentar
+                        </button>
+                    </div>
+                `;
+                document.getElementById('btnReintentarUsuarios')?.addEventListener('click', () => cargarUsuarios());
             }
         }
     }
@@ -267,9 +367,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const cont = document.getElementById('contenedorHuellasUsuario');
         cont.innerHTML = '<span class="text-muted">Cargando huellas...</span>';
         try {
-            const resp = await fetch(`${ROUTES.huellas}?user_id=${userId}`, { credentials: 'same-origin' });
-            const data = await resp.json();
-            const lista = (data.ok && Array.isArray(data.huellas)) ? data.huellas : [];
+            const { resp, data } = await fetchJsonServer(`${ROUTES.huellas}?user_id=${userId}`, { method: 'GET' }, { retries: 2, timeoutMs: 15000 });
+            if (!resp.ok || !data.ok) {
+                throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+            }
+            const lista = Array.isArray(data.huellas) ? data.huellas : [];
             if (lista.length === 0) {
                 cont.innerHTML = '<div class="text-muted py-2">Este usuario aún no tiene huellas registradas.</div>';
                 return;
@@ -311,17 +413,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                     if (!conf.isConfirmed) return;
 
-                    const respDel = await fetch(`${ROUTES.destroyHuella}/${hid}?todo_el_dedo=1`, {
-                        method: 'DELETE',
-                        credentials: 'same-origin',
-                        headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' },
-                    });
-                    const resDel = await respDel.json();
-                    if (respDel.ok && resDel.ok) {
-                        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: resDel.mensaje || 'Huella eliminada', showConfirmButton: false, timer: 2500 });
-                        await Promise.all([cargarUsuarios(), cargarHuellasUsuario(usuarioSel.id)]);
-                    } else {
-                        Swal.fire('Error', resDel.error || 'No se pudo eliminar la huella.', 'error');
+                    try {
+                        const deleteUrl = ROUTES.destroyHuellaTemplate.replace('__ID__', encodeURIComponent(hid)) + '?todo_el_dedo=1';
+                        const { resp: respDel, data: resDel } = await fetchJsonServer(deleteUrl, {
+                            method: 'DELETE',
+                            headers: { 'X-CSRF-TOKEN': CSRF },
+                        }, { retries: 1, timeoutMs: 15000 });
+                        if (respDel.ok && resDel.ok) {
+                            Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: resDel.mensaje || 'Huella eliminada', showConfirmButton: false, timer: 2500 });
+                            await Promise.all([cargarUsuarios(), cargarHuellasUsuario(usuarioSel.id)]);
+                        } else {
+                            Swal.fire('Error', resDel.error || resDel.message || 'No se pudo eliminar la huella.', 'error');
+                        }
+                    } catch (errDel) {
+                        Swal.fire('Error', errDel.message || 'No se pudo eliminar la huella.', 'error');
                     }
                 });
             });
@@ -374,7 +479,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (i < 3) {
                     document.getElementById('lblEstadoEnrol').textContent = `¡Toque ${i}/3 listo! Levanta el dedo y vuelve a colocarlo...`;
-                    await new Promise(r => setTimeout(r, 850));
+                    await esperarConSignal(850, abortCtrl.signal);
                 }
             }
 
@@ -382,12 +487,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const merged = await driver.mergeThreeSamples(muestras[0], muestras[1], muestras[2]);
 
             document.getElementById('lblEstadoEnrol').textContent = 'Guardando en servidor...';
-            const resp = await fetch(ROUTES.storeHuella, {
+            const { resp, data } = await fetchJsonServer(ROUTES.storeHuella, {
                 method: 'POST',
-                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
                     'X-CSRF-TOKEN': CSRF,
                 },
                 body: JSON.stringify({
@@ -401,8 +504,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     calidad: merged.avg_quality,
                     dispositivo_modelo: merged.device_model,
                 }),
-            });
-            const data = await resp.json();
+            }, { retries: 2, timeoutMs: 20000 });
 
             if (!resp.ok || !data.ok) {
                 throw new Error(data.error || data.message || 'No se pudieron guardar las huellas.');
@@ -422,6 +524,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('lblEstadoEnrol').textContent = 'Captura cancelada.';
             } else {
                 document.getElementById('lblEstadoEnrol').textContent = `Error: ${err.message}`;
+                if (err && err.code === 'FETCH_ERROR') {
+                    conectarLector();
+                }
                 Swal.fire('No se completó el registro', err.message, 'warning');
             }
         } finally {

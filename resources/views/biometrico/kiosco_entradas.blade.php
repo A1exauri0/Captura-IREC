@@ -403,22 +403,72 @@
                     document.getElementById('overlayKioskoTitulo').textContent = match.user_name;
                     document.getElementById('overlayKioskoExtra').textContent = 'Registrando entrada...';
 
-                    const resp = await fetch(ROUTES.registrar, {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json',
-                            'X-CSRF-TOKEN': CSRF,
-                        },
-                        body: JSON.stringify({
-                            user_id: match.user_id,
-                            huella_id: match.huella_id,
-                            score: match.score,
-                            dispositivo: driver.deviceModel,
-                        }),
-                    });
-                    const resData = await resp.json();
+                    let resp = null;
+                    let resData = {};
+                    let netErr = null;
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        const ctrl = new AbortController();
+                        let timedOut = false;
+                        const timer = setTimeout(() => {
+                            timedOut = true;
+                            ctrl.abort();
+                        }, 15000);
+                        try {
+                            resp = await fetch(ROUTES.registrar, {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                signal: ctrl.signal,
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                    'X-CSRF-TOKEN': CSRF,
+                                },
+                                body: JSON.stringify({
+                                    user_id: match.user_id,
+                                    huella_id: match.huella_id,
+                                    score: match.score,
+                                    dispositivo: driver.deviceModel,
+                                }),
+                            });
+                            if (resp.status === 419) {
+                                // Sesión CSRF expirada en kiosco abierto largo tiempo: recargar página tras avisar
+                                setTimeout(() => window.location.reload(), 1800);
+                                throw new Error('Sesión de kiosco renovándose (HTTP 419). Espera un segundo e intenta de nuevo.');
+                            }
+                            const raw = await resp.text();
+                            if (raw) {
+                                try {
+                                    resData = JSON.parse(raw);
+                                } catch (_) {
+                                    if (resp.status >= 500 && attempt === 0) {
+                                        await new Promise(r => setTimeout(r, 600));
+                                        continue;
+                                    }
+                                    throw new Error(`Respuesta inválida del servidor (HTTP ${resp.status}).`);
+                                }
+                            }
+                            if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt === 0) {
+                                await new Promise(r => setTimeout(r, 600));
+                                continue;
+                            }
+                            netErr = null;
+                            break;
+                        } catch (err) {
+                            netErr = timedOut
+                                ? new Error('Tiempo de espera agotado al registrar entrada.')
+                                : (err && err.name === 'TypeError'
+                                    ? new Error('Error de red al registrar entrada (Failed to fetch). Intenta nuevamente.')
+                                    : err);
+                            if ((timedOut || (err && err.name === 'TypeError')) && attempt === 0) {
+                                await new Promise(r => setTimeout(r, 600));
+                                continue;
+                            }
+                            throw netErr;
+                        } finally {
+                            clearTimeout(timer);
+                        }
+                    }
 
                     if (resp.ok && resData.ok) {
                         const accion = resData.accion || 'entrada';
