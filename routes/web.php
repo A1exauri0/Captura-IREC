@@ -71,6 +71,8 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::post('/posponer-pdf', [CapturaController::class, 'posponerPdf'])->name('posponerPdf');
             Route::post('/rotar', [CapturaController::class, 'rotar'])->name('rotar');
             Route::post('/liberar-lote', [CapturaController::class, 'liberarLote'])->name('liberarLote');
+            Route::post('/heartbeat', [CapturaController::class, 'heartbeat'])->name('heartbeat');
+            Route::get('/catalogo-inconsistencias', [CapturaController::class, 'catalogoInconsistencias'])->name('catalogoInconsistencias');
             Route::post('/auditoria', [CapturaController::class, 'auditoria'])->name('auditoria');
             Route::post('/reportar-error', [ReporteErrorController::class, 'store'])->name('reportarError');
         });
@@ -350,3 +352,16 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             });
     });
 });
+
+// Kiosco público aislado de SOLO ENTRADAS biométricas (sin sesión ni controles de administrador)
+Route::prefix('checador-entradas')
+    ->name('checador.entradas.')
+    ->group(function () {
+        Route::get('/', [BiometricoWebController::class, 'kioscoEntradas'])->name('index');
+        Route::get('/huellas', [BiometricoWebController::class, 'kioscoHuellas'])
+            ->middleware('throttle:60,1')
+            ->name('huellas');
+        Route::post('/registrar', [BiometricoWebController::class, 'kioscoRegistrarEntrada'])
+            ->middleware('throttle:120,1')
+            ->name('registrar');
+    });

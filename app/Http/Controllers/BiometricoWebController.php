@@ -114,4 +114,94 @@ class BiometricoWebController extends Controller
     {
         return $this->api->hoy($request);
     }
+
+    /**
+     * Vista kiosco aislada de SOLO ENTRADAS (sin sesión de administrador ni controles administrativos).
+     */
+    public function kioscoEntradas()
+    {
+        $ahora = now()->timezone(config('app.timezone', 'America/Mexico_City'));
+        $huellasActivas = Huella::where('activo', true)->count();
+
+        return view('biometrico.kiosco_entradas', [
+            'horaServidorIso' => $ahora->toIso8601String(),
+            'fechaHoy'        => $ahora->toDateString(),
+            'timezone'        => $ahora->timezoneName,
+            'huellasActivas'  => $huellasActivas,
+            'matchThreshold'  => (int) config('services.biometrico.match_threshold', 60),
+        ]);
+    }
+
+    /**
+     * Endpoint restringido del kiosco solo-entradas para descargar plantillas activas 1:N.
+     */
+    public function kioscoHuellas(Request $request): JsonResponse
+    {
+        return $this->api->huellas($request);
+    }
+
+    /**
+     * Endpoint restringido del kiosco: ÚNICAMENTE registra entrada (1 por jornada).
+     * Jamás registra salidas ni permite otras operaciones.
+     */
+    public function kioscoRegistrarEntrada(Request $request, AsistenciaService $asistenciaService): JsonResponse
+    {
+        $data = $request->validate([
+            'user_id'     => 'required|integer|exists:users,id',
+            'huella_id'   => 'nullable|integer|exists:huellas,id',
+            'score'       => 'nullable|integer|min:0|max:1000',
+            'dispositivo' => 'nullable|string|max:100',
+        ]);
+
+        $usuario = User::with('turnoRelacion')->findOrFail($data['user_id']);
+        $huella = null;
+
+        if (!empty($data['huella_id'])) {
+            $huella = Huella::where('id', $data['huella_id'])
+                ->where('user_id', $usuario->id)
+                ->where('activo', true)
+                ->first();
+
+            if (!$huella) {
+                return response()->json([
+                    'ok'    => false,
+                    'error' => 'La huella indicada no corresponde al usuario o fue desactivada.',
+                ], 422);
+            }
+        }
+
+        // Forzar siempre solo_entrada = true en backend (imposible registrar salida o duplicar entrada)
+        $resultado = $asistenciaService->registrarChequeo($usuario, $huella, [
+            'score'        => $data['score'] ?? null,
+            'dispositivo'  => $data['dispositivo'] ?? 'Kiosco Solo Entradas',
+            'solo_entrada' => true,
+        ]);
+
+        if (!$resultado['ok']) {
+            return response()->json([
+                'ok'      => false,
+                'accion'  => $resultado['accion'] ?? 'error',
+                'mensaje' => $resultado['mensaje'] ?? 'No se pudo registrar la entrada.',
+            ], 422);
+        }
+
+        $asistencia = $resultado['asistencia'];
+
+        return response()->json([
+            'ok'              => true,
+            'accion'          => $resultado['accion'],
+            'estatus'         => $resultado['estatus'],
+            'minutos_retardo' => $resultado['minutos_retardo'] ?? 0,
+            'mensaje'         => $resultado['mensaje'],
+            'hora_servidor'   => $resultado['hora_servidor'],
+            'usuario'         => [
+                'name'  => $usuario->name,
+                'turno' => $usuario->turnoRelacion?->nombre ?? $usuario->turno ?? 'Sin turno',
+            ],
+            'asistencia'      => $asistencia ? [
+                'hora_entrada'     => $asistencia->hora_entrada?->format('H:i:s'),
+                'estatus_etiqueta' => $asistencia->estatus_etiqueta,
+            ] : null,
+        ]);
+    }
 }

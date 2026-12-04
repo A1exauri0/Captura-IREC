@@ -189,21 +189,15 @@ class DashboardAvanceController extends Controller
             ];
         }
 
-        // Top capturistas
-        $topCapturistas = DB::table('auditoria_sellos as a')
-            ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
-            ->selectRaw("
-                COALESCE(u.name, 'Sin Usuario') as nombre,
-                COUNT(*) as total,
-                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('renombrado', 'renombrar') THEN 1 ELSE 0 END) as renombrados,
-                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
-                SUM(COALESCE(a.paginas, 0)) as paginas,
-                ROUND(AVG(NULLIF(a.tiempo_captura, 0)), 1) as prom_seg
-            ")
-            ->groupBy('a.user_id', 'u.name')
-            ->orderByDesc('total')
-            ->limit(10)
-            ->get();
+        // Top capturistas (Global, Hoy, Hoy Matutino, Hoy Vespertino)
+        $hoyFecha = now()->toDateString();
+        $topCapturistas = $this->consultarTopCapturistas();
+        $topCapturistasFiltros = [
+            'global'     => $topCapturistas,
+            'hoy'        => $this->consultarTopCapturistas($hoyFecha),
+            'matutino'   => $this->consultarTopCapturistas($hoyFecha, 'matutino'),
+            'vespertino' => $this->consultarTopCapturistas($hoyFecha, 'vespertino'),
+        ];
 
         return compact(
             'metaEntregables',
@@ -229,8 +223,38 @@ class DashboardAvanceController extends Controller
             'enCapturaActiva',
             'delegacionesAvance',
             'tendenciaDias',
-            'topCapturistas'
+            'topCapturistas',
+            'topCapturistasFiltros'
         );
+    }
+
+    private function consultarTopCapturistas(?string $fecha = null, ?string $turnoNombre = null)
+    {
+        $query = DB::table('auditoria_sellos as a')
+            ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
+            ->leftJoin('turnos as t', 't.id', '=', 'u.turno_id')
+            ->selectRaw("
+                COALESCE(u.name, 'Sin Usuario') as nombre,
+                COUNT(*) as total,
+                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('renombrado', 'renombrar') THEN 1 ELSE 0 END) as renombrados,
+                SUM(CASE WHEN LOWER(COALESCE(a.accion, '')) IN ('validado', 'validar') THEN 1 ELSE 0 END) as validados,
+                SUM(COALESCE(a.paginas, 0)) as paginas,
+                ROUND(AVG(NULLIF(a.tiempo_captura, 0)), 1) as prom_seg
+            ");
+
+        if ($fecha !== null) {
+            $query->whereDate('a.fecha_hora', $fecha);
+        }
+
+        if ($turnoNombre !== null) {
+            $query->whereRaw("LOWER(TRIM(COALESCE(t.nombre, u.turno, ''))) = ?", [strtolower(trim($turnoNombre))]);
+        }
+
+        return $query
+            ->groupBy('a.user_id', 'u.name')
+            ->orderByDesc('total')
+            ->limit(10)
+            ->get();
     }
 
     private static function normalizarNombre(string $texto): string

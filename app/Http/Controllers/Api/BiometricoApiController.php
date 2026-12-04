@@ -446,13 +446,13 @@ class BiometricoApiController extends Controller
                 'id'    => $usuario->id,
                 'name'  => $usuario->name,
                 'user'  => $usuario->user,
-                'turno' => $asistencia?->turno_nombre ?? $usuario->turnoRelacion?->nombre ?? $usuario->turno,
+                'turno' => $usuario->turnoRelacion?->nombre ?? $usuario->turno ?? $asistencia?->turno_nombre,
             ],
             'asistencia'         => $asistencia ? [
                 'id'                 => $asistencia->id,
                 'fecha_laboral'      => $asistencia->fecha_laboral?->format('Y-m-d'),
-                'turno_id'           => $asistencia->turno_id,
-                'turno_nombre'       => $asistencia->turno_nombre,
+                'turno_id'           => $usuario->turno_id ?? $asistencia->turno_id,
+                'turno_nombre'       => $usuario->turnoRelacion?->nombre ?? $usuario->turno ?? $asistencia->turno_nombre,
                 'hora_entrada'       => $asistencia->hora_entrada?->format('Y-m-d H:i:s'),
                 'hora_salida'        => $asistencia->hora_salida?->format('Y-m-d H:i:s'),
                 'minutos_retardo'    => $asistencia->minutos_retardo,
@@ -474,7 +474,7 @@ class BiometricoApiController extends Controller
         $fecha = trim((string) $request->query('fecha', ''));
         $turnoId = $request->query('turno_id');
 
-        $query = Asistencia::with(['usuario', 'turno', 'huella']);
+        $query = Asistencia::with(['usuario.turnoRelacion', 'turno', 'huella']);
 
         if ($fecha !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha)) {
             $query->whereDate('fecha_laboral', $fecha);
@@ -484,7 +484,8 @@ class BiometricoApiController extends Controller
         }
 
         if (!empty($turnoId)) {
-            $query->where('turno_id', (int) $turnoId);
+            $turnoFiltro = (int) $turnoId;
+            $query->whereHas('usuario', fn ($qu) => $qu->where('turno_id', $turnoFiltro));
         }
 
         $itemsHoy = $query
@@ -526,8 +527,8 @@ class BiometricoApiController extends Controller
                     'id'                 => $a->id,
                     'user_id'            => $a->user_id,
                     'user_name'          => $a->usuario?->name ?? 'Usuario #' . $a->user_id,
-                    'turno_id'           => $a->turno_id,
-                    'turno_nombre'       => $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
+                    'turno_id'           => $a->usuario?->turno_id ?? $a->turno_id,
+                    'turno_nombre'       => $a->usuario?->turnoRelacion?->nombre ?? $a->usuario?->turno ?? $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
                     'fecha_laboral'      => $fechaStr,
                     'hora_entrada'       => $a->hora_entrada?->format('H:i:s'),
                     'hora_salida'        => $a->hora_salida?->format('H:i:s'),
@@ -608,7 +609,7 @@ class BiometricoApiController extends Controller
         $userId = $request->query('user_id');
         $estatus = trim((string) $request->query('estatus', ''));
 
-        $query = Asistencia::with(['usuario', 'turno', 'huella']);
+        $query = Asistencia::with(['usuario.turnoRelacion', 'turno', 'huella']);
 
         if ($fechaInicio !== '') {
             $query->whereDate('fecha_laboral', '>=', $fechaInicio);
@@ -617,7 +618,8 @@ class BiometricoApiController extends Controller
             $query->whereDate('fecha_laboral', '<=', $fechaFin);
         }
         if (!empty($turnoId)) {
-            $query->where('turno_id', (int) $turnoId);
+            $turnoFiltro = (int) $turnoId;
+            $query->whereHas('usuario', fn ($qu) => $qu->where('turno_id', $turnoFiltro));
         }
         if (!empty($userId)) {
             $query->where('user_id', (int) $userId);
@@ -676,9 +678,11 @@ class BiometricoApiController extends Controller
                 'user_id'              => $a->user_id,
                 'user_name'            => $a->usuario?->name ?? 'Usuario #' . $a->user_id,
                 'user_login'           => $a->usuario?->user ?? '',
-                'turno_id'             => $a->turno_id,
-                'turno_nombre'         => $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
-                'hora_entrada_esperada'=> $a->hora_entrada_esperada ? substr((string) $a->hora_entrada_esperada, 0, 5) : '',
+                'turno_id'             => $a->usuario?->turno_id ?? $a->turno_id,
+                'turno_nombre'         => $a->usuario?->turnoRelacion?->nombre ?? $a->usuario?->turno ?? $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
+                'hora_entrada_esperada'=> ($a->usuario?->turnoRelacion?->hora_entrada ?? $a->hora_entrada_esperada)
+                    ? substr((string) ($a->usuario?->turnoRelacion?->hora_entrada ?? $a->hora_entrada_esperada), 0, 5)
+                    : '',
                 'hora_entrada'         => $a->hora_entrada?->format('Y-m-d H:i:s'),
                 'hora_salida'          => $a->hora_salida?->format('Y-m-d H:i:s'),
                 'minutos_retardo'      => (int) $a->minutos_retardo,

@@ -226,6 +226,9 @@
                 <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap align-items-center justify-content-between"
                     style="gap: 8px;">
                     <div class="d-flex flex-wrap align-items-center" style="gap: 6px;">
+                        <select id="filtroCapturistaDetalleMuestreo" class="form-control form-control-sm" style="width: auto; max-width: 260px;">
+                            <option value="">Todos los capturistas</option>
+                        </select>
                         <select id="filtroAccionDetalleMuestreo" class="form-control form-control-sm" style="width: auto;">
                             <option value="">Todas las acciones</option>
                             <option value="error">Solo Errores</option>
@@ -234,7 +237,7 @@
                             <option value="pendiente">Pendientes</option>
                         </select>
                         <input type="text" id="buscarDetalleMuestreo" class="form-control form-control-sm"
-                            style="min-width: 240px;" placeholder="Buscar archivo, ruta o persona...">
+                            style="min-width: 220px;" placeholder="Buscar archivo, ruta o persona...">
                     </div>
                     <span class="text-xs text-muted" id="lblConteoDetalleMuestreo"></span>
                 </div>
@@ -270,6 +273,7 @@
             let archivosDetalleActual = [];
             const tbody = document.getElementById('tbodyDetalleMuestreo');
             const titulo = document.getElementById('lblTituloDetalleMuestreo');
+            const filtroCapturista = document.getElementById('filtroCapturistaDetalleMuestreo');
             const filtroAccion = document.getElementById('filtroAccionDetalleMuestreo');
             const inputBuscar = document.getElementById('buscarDetalleMuestreo');
             const lblConteo = document.getElementById('lblConteoDetalleMuestreo');
@@ -283,12 +287,32 @@
                     .replace(/'/g, '&#39;');
             }
 
+            function poblarFiltroCapturistas() {
+                if (!filtroCapturista) return;
+                const conteos = new Map();
+                archivosDetalleActual.forEach(a => {
+                    const nombre = (a.capturista && a.capturista.name) ? String(a.capturista.name).trim() : '';
+                    if (!nombre) return;
+                    conteos.set(nombre, (conteos.get(nombre) || 0) + 1);
+                });
+                const nombres = Array.from(conteos.keys()).sort((a, b) => a.localeCompare(b, 'es'));
+                filtroCapturista.innerHTML = '<option value="">Todos los capturistas</option>' +
+                    nombres.map(n => `<option value="${escaparHtml(n)}">${escaparHtml(n)} (${conteos.get(n)})</option>`).join('');
+            }
+
             function renderTablaDetalle() {
+                const capturistaSel = filtroCapturista ? filtroCapturista.value : '';
                 const filtro = filtroAccion ? filtroAccion.value : '';
                 const q = (inputBuscar ? inputBuscar.value : '').trim().toLowerCase();
 
                 const filtrados = archivosDetalleActual.filter(a => {
-                    if (filtro === 'error' && !(a.es_correcto === false || a.accion_muestreo === 'rechazado' || a.accion_muestreo === 'renombrado')) {
+                    if (capturistaSel !== '') {
+                        const nombreCap = (a.capturista && a.capturista.name) ? String(a.capturista.name).trim() : '';
+                        if (nombreCap !== capturistaSel) {
+                            return false;
+                        }
+                    }
+                    if ((filtro === 'rechazado' || filtro === 'error') && !(a.es_correcto === false || a.accion_muestreo === 'rechazado' || a.accion_muestreo === 'renombrado')) {
                         return false;
                     }
                     if (filtro === 'observacion' && a.accion_muestreo !== 'observacion') {
@@ -424,12 +448,14 @@
                 }
             });
 
+            filtroCapturista?.addEventListener('change', renderTablaDetalle);
             filtroAccion?.addEventListener('change', renderTablaDetalle);
             inputBuscar?.addEventListener('input', renderTablaDetalle);
 
             document.querySelectorAll('.btn-ver-detalle-muestreo').forEach(btn => {
                 btn.addEventListener('click', async function () {
                     archivosDetalleActual = [];
+                    if (filtroCapturista) filtroCapturista.innerHTML = '<option value="">Todos los capturistas</option>';
                     if (filtroAccion) filtroAccion.value = '';
                     if (inputBuscar) inputBuscar.value = '';
                     if (lblConteo) lblConteo.textContent = '';
@@ -441,6 +467,7 @@
                         if (!data.ok) throw new Error('Error al cargar detalle');
                         titulo.textContent = `Detalle Muestreo ${data.control.folio || ('#' + data.control.id)} — ${data.control.fecha_laboral} (${data.control.turno})`;
                         archivosDetalleActual = data.archivos || [];
+                        poblarFiltroCapturistas();
                         renderTablaDetalle();
                     } catch (e) {
                         tbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-3">${escaparHtml(e.message)}</td></tr>`;

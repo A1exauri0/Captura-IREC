@@ -347,12 +347,12 @@ class AsistenciaReporteController extends Controller
         $turnoId = ($turnoId !== null && $turnoId !== '') ? (int) $turnoId : null;
         $estatus = trim((string) $request->input('estatus', ''));
 
-        $query = Asistencia::with(['usuario', 'turno', 'huella']);
+        $query = Asistencia::with(['usuario.turnoRelacion', 'turno', 'huella']);
         $query->whereDate('fecha_laboral', '>=', $fechaInicio)
             ->whereDate('fecha_laboral', '<=', $fechaFin);
 
         if ($turnoId) {
-            $query->where('turno_id', $turnoId);
+            $query->whereHas('usuario', fn ($qu) => $qu->where('turno_id', $turnoId));
         }
         if ($estatus !== '') {
             $query->where('estatus', $estatus);
@@ -413,9 +413,11 @@ class AsistenciaReporteController extends Controller
                 'user_id'               => $a->user_id,
                 'user_name'             => $a->usuario?->name ?? ('Usuario #' . $a->user_id),
                 'user_login'            => $a->usuario?->user ?? '',
-                'turno_id'              => $a->turno_id,
-                'turno_nombre'          => $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
-                'hora_entrada_esperada' => $a->hora_entrada_esperada ? substr((string) $a->hora_entrada_esperada, 0, 5) : '',
+                'turno_id'              => $a->usuario?->turno_id ?? $a->turno_id,
+                'turno_nombre'          => $a->usuario?->turnoRelacion?->nombre ?? $a->usuario?->turno ?? $a->turno_nombre ?? $a->turno?->nombre ?? 'Sin turno',
+                'hora_entrada_esperada' => ($a->usuario?->turnoRelacion?->hora_entrada ?? $a->hora_entrada_esperada)
+                    ? substr((string) ($a->usuario?->turnoRelacion?->hora_entrada ?? $a->hora_entrada_esperada), 0, 5)
+                    : '',
                 'hora_entrada'          => $a->hora_entrada?->format('Y-m-d H:i:s'),
                 'hora_primer_registro'  => $primerReg,
                 'hora_salida'           => $a->hora_salida?->format('Y-m-d H:i:s'),

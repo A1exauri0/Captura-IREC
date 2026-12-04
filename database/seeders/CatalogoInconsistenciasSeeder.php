@@ -26,6 +26,7 @@ class CatalogoInconsistenciasSeeder extends Seeder
             ['codigo' => 'OI', 'tipo' => 'imagenes', 'motivo_rechazo' => 'ORDEN INCORRECTO', 'accion_correctiva' => 'Reordenar páginas de PDF'],
             ['codigo' => 'HR', 'tipo' => 'imagenes', 'motivo_rechazo' => 'Hojas repetidas', 'accion_correctiva' => 'Revisar'],
             ['codigo' => 'EH', 'tipo' => 'imagenes', 'motivo_rechazo' => 'EXCESO DE HOJAS', 'accion_correctiva' => 'Remover hojas en exceso'],
+            ['codigo' => 'SPCS', 'tipo' => 'imagenes', 'motivo_rechazo' => 'SELLO DE PRIMERA Y CUARTA SECCIÓN', 'accion_correctiva' => 'Revisar'],
 
             // Tipo: indexacion
             ['codigo' => 'EI', 'tipo' => 'indexacion', 'motivo_rechazo' => 'ERROR DE INDEXACIÓN', 'accion_correctiva' => 'Corregir captura / reindexar documento'],

@@ -202,13 +202,14 @@
             </div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="px-5 py-3.5 border-b border-slate-200">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
                 <h3 class="text-sm font-bold text-slate-800">
                     <i class="fa-solid fa-ranking-star text-amber-500 mr-1.5"></i> Top Capturistas (Sellos)
                 </h3>
+                <span id="lblSubtituloTop" class="text-[11px] font-medium text-slate-400">Histórico general</span>
             </div>
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto flex-1">
                 <table class="w-full text-xs text-left">
                     <thead class="bg-slate-50 text-slate-600 uppercase text-[11px] border-b border-slate-200">
                         <tr>
@@ -234,6 +235,26 @@
                     </tbody>
                 </table>
             </div>
+            <div class="px-5 py-3 border-t border-slate-200 bg-slate-50/70">
+                <div id="filtrosTopCapturistas" class="flex flex-wrap items-center justify-center gap-1.5">
+                    <button type="button" data-filtro-top="global"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-800 text-white shadow-sm">
+                        Todos
+                    </button>
+                    <button type="button" data-filtro-top="hoy"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+                        Hoy
+                    </button>
+                    <button type="button" data-filtro-top="matutino"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+                        Hoy · Matutino
+                    </button>
+                    <button type="button" data-filtro-top="vespertino"
+                            class="btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+                        Hoy · Vespertino
+                    </button>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -242,7 +263,52 @@
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const tendencia = @json($tendenciaDias);
+    let topCapturistasFiltros = @json($topCapturistasFiltros);
+    let filtroTopActivo = 'global';
+    const subtitulosTop = {
+        global: 'Histórico general',
+        hoy: 'Solo hoy (todos los turnos)',
+        matutino: 'Solo hoy · Turno Matutino',
+        vespertino: 'Solo hoy · Turno Vespertino',
+    };
     const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
+    const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function renderTopCapturistas() {
+        const tbTop = document.getElementById('tbodyTopCapturistas');
+        const lblSub = document.getElementById('lblSubtituloTop');
+        if (lblSub) {
+            lblSub.textContent = subtitulosTop[filtroTopActivo] || 'Histórico general';
+        }
+        document.querySelectorAll('.btn-filtro-top').forEach(btn => {
+            const activo = btn.dataset.filtroTop === filtroTopActivo;
+            btn.className = activo
+                ? 'btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-800 text-white shadow-sm'
+                : 'btn-filtro-top px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-slate-100 text-slate-600 hover:bg-slate-200';
+        });
+        const lista = Array.isArray(topCapturistasFiltros?.[filtroTopActivo])
+            ? topCapturistasFiltros[filtroTopActivo]
+            : [];
+        if (tbTop) {
+            tbTop.innerHTML = lista.length
+                ? lista.map(cap => `
+                    <tr class="hover:bg-slate-50/80">
+                        <td class="px-4 py-2.5 font-semibold text-slate-800">${escHtml(cap.nombre)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono font-bold text-emerald-700">${fmtNum(cap.total)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-slate-600">${fmtNum(cap.paginas)}</td>
+                        <td class="px-3 py-2.5 text-right font-mono text-slate-500">${cap.prom_seg ?? 0}s</td>
+                    </tr>
+                `).join('')
+                : '<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400">Sin capturas registradas para este filtro.</td></tr>';
+        }
+    }
+
+    document.querySelectorAll('.btn-filtro-top').forEach(btn => {
+        btn.addEventListener('click', () => {
+            filtroTopActivo = btn.dataset.filtroTop || 'global';
+            renderTopCapturistas();
+        });
+    });
 
     let chartTendencia = null;
     const ctxT = document.getElementById('chartTendencia');
@@ -384,18 +450,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 `).join('');
             }
 
-            const tbTop = document.getElementById('tbodyTopCapturistas');
-            if (tbTop && Array.isArray(d.topCapturistas)) {
-                tbTop.innerHTML = d.topCapturistas.length
-                    ? d.topCapturistas.map(cap => `
-                        <tr class="hover:bg-slate-50/80">
-                            <td class="px-4 py-2.5 font-semibold text-slate-800">${cap.nombre}</td>
-                            <td class="px-3 py-2.5 text-right font-mono font-bold text-emerald-700">${fmtNum(cap.total)}</td>
-                            <td class="px-3 py-2.5 text-right font-mono text-slate-600">${fmtNum(cap.paginas)}</td>
-                            <td class="px-3 py-2.5 text-right font-mono text-slate-500">${cap.prom_seg ?? 0}s</td>
-                        </tr>
-                    `).join('')
-                    : '<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400">Sin capturas registradas aún.</td></tr>';
+            if (d.topCapturistasFiltros && typeof d.topCapturistasFiltros === 'object') {
+                topCapturistasFiltros = d.topCapturistasFiltros;
+                renderTopCapturistas();
+            } else if (Array.isArray(d.topCapturistas)) {
+                topCapturistasFiltros = { ...topCapturistasFiltros, global: d.topCapturistas };
+                renderTopCapturistas();
             }
         } catch (_) {}
     }

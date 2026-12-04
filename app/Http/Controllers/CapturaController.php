@@ -654,7 +654,7 @@ class CapturaController extends Controller
                             'estado'         => 'completado',
                             'tomado_en'      => now(),
                             'completado_en'  => now(),
-                            'expira_en'      => now()->addMinutes(45),
+                            'expira_en'      => now()->addMinutes(15),
                         ]);
                     } catch (\Throwable $e) {
                         // Si ya existía por concurrencia, continuar
@@ -876,7 +876,7 @@ class CapturaController extends Controller
 
         if ($sesionesActivas->isNotEmpty()) {
             ArchivoSesion::whereIn('id', $sesionesActivas->pluck('id'))
-                ->update(['expira_en' => now()->addMinutes(45)]);
+                ->update(['expira_en' => now()->addMinutes(15)]);
 
             // Si es petición de precarga en segundo plano (prefetch=1):
             // - Nunca devolver el mismo grupo/hash que el usuario ya tiene activo en pantalla.
@@ -1012,7 +1012,7 @@ class CapturaController extends Controller
                                 'hash_pdf'       => $pdfRow->hash ?: null,
                                 'estado'         => 'en_captura',
                                 'tomado_en'      => now(),
-                                'expira_en'      => now()->addMinutes(45),
+                                'expira_en'      => now()->addMinutes(15),
                                 'completado_en'  => null,
                             ]
                         );
@@ -1373,7 +1373,7 @@ class CapturaController extends Controller
                                     'hash_pdf'       => $item['hash'] ?? null,
                                     'estado'         => 'en_captura',
                                     'tomado_en'      => now(),
-                                    'expira_en'      => now()->addMinutes(45),
+                                    'expira_en'      => now()->addMinutes(15),
                                 ]);
 
                                 $archivosAsignados = [[
@@ -1433,7 +1433,7 @@ class CapturaController extends Controller
                                                 'hash_pdf'       => $itDup['hash'] ?? $hashPdf,
                                                 'estado'         => 'en_captura',
                                                 'tomado_en'      => now(),
-                                                'expira_en'      => now()->addMinutes(45),
+                                                'expira_en'      => now()->addMinutes(15),
                                             ]);
                                             $archivosAsignados[] = [
                                                 'sesion_id'      => $sesDup->id,
@@ -2084,9 +2084,9 @@ class CapturaController extends Controller
                         $notasEq[] = "Validado por diferencia de ceros (0) en el campo Libro ({$segO} -> {$segN}).";
                         continue;
                     }
-                    // Bloque 4 (Tomo): AUXILIAR -> 00
-                    if ($idxSeg === 3 && strcasecmp($segO, 'AUXILIAR') === 0 && $segN === '00') {
-                        $notasEq[] = "Validado por equivalencia en Tomo (AUXILIAR -> 00).";
+                    // Bloque 4 (Tomo): AUXILIAR / AUXILIAR_* -> 00
+                    if ($idxSeg === 3 && (strcasecmp($segO, 'AUXILIAR') === 0 || str_starts_with(strtoupper($segO), 'AUXILIAR_')) && $segN === '00') {
+                        $notasEq[] = "Validado por equivalencia en Tomo ({$segO} -> 00).";
                         continue;
                     }
                     // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS -> catálogo fraccionamientos_y_colonias según Libro
@@ -2158,7 +2158,8 @@ class CapturaController extends Controller
             $codigoInconsistencia = strtoupper(trim((string) $request->input('inconsistencia_codigo', 'R01')));
             $catInc = CatalogoInconsistencia::where('codigo', $codigoInconsistencia)->first();
             $estadoInconsistencia = 'pendiente';
-            $comentarioInconsistencia = trim((string) $request->input('inconsistencia_comentario', ''));
+            $comentarioRaw = trim((string) $request->input('inconsistencia_comentario', ''));
+            $comentarioInconsistencia = $comentarioRaw !== '' ? $comentarioRaw : null;
             if ($catInc) {
                 $detallesBase = trim("{$catInc->codigo}: {$catInc->motivo_rechazo} | Acción: {$catInc->accion_correctiva}" . ($comentarioInconsistencia ? " | Nota: {$comentarioInconsistencia}" : ''));
             }
@@ -2524,7 +2525,7 @@ class CapturaController extends Controller
         if ($usuario) {
             ArchivoSesion::where('user_id', $usuario->id)
                 ->where('estado', 'en_captura')
-                ->update(['expira_en' => now()->addMinutes(45)]);
+                ->update(['expira_en' => now()->addMinutes(15)]);
         }
 
         // Si es inconsistencia, notificar en tiempo real a la campana del navbar del administrador
@@ -3012,7 +3013,7 @@ class CapturaController extends Controller
             if ($usuario) {
                 ArchivoSesion::where('user_id', $usuario->id)
                     ->where('estado', 'en_captura')
-                    ->update(['expira_en' => now()->addMinutes(45)]);
+                    ->update(['expira_en' => now()->addMinutes(15)]);
             }
 
             $dirTxt = $grados === -90 ? '-90° (izquierda)' : ($grados === 180 ? '180° (invertir)' : '+90° (derecha)');
@@ -3230,7 +3231,7 @@ class CapturaController extends Controller
                     'hash_nuevo'    => $hashNuevo,
                     'hash_pdf'      => $hashNuevo,
                     'paginas'       => $cantPaginas,
-                    'expira_en'     => now()->addMinutes(45),
+                    'expira_en'     => now()->addMinutes(15),
                 ]);
             }
 
@@ -3434,6 +3435,59 @@ class CapturaController extends Controller
         }
 
         return response()->json(['ok' => false, 'mensaje' => 'No hay sesión de archivo activa para liberar.']);
+    }
+
+    /**
+     * Renueva la vigencia (expira_en = +15 min) de las sesiones en_captura del usuario autenticado.
+     * Llamado cada 3 minutos desde la estación de captura mientras la pestaña siga activa.
+     */
+    public function heartbeat(Request $request)
+    {
+        $userId = Auth::id();
+        if (!$userId) {
+            return response()->json(['ok' => false, 'mensaje' => 'No autenticado.'], 401);
+        }
+
+        $nuevaExp = now()->addMinutes(15);
+        $idsIndice = ArchivoSesion::where('user_id', $userId)
+            ->where('estado', 'en_captura')
+            ->pluck('indice_pdf_id')
+            ->filter()
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $actualizadas = ArchivoSesion::where('user_id', $userId)
+            ->where('estado', 'en_captura')
+            ->update(['expira_en' => $nuevaExp]);
+
+        if (!empty($idsIndice) && Schema::hasTable('indice_archivos_pdfs')) {
+            DB::table('indice_archivos_pdfs')
+                ->whereIn('id', $idsIndice)
+                ->where('asignado_a', $userId)
+                ->where('trabajado', 0)
+                ->update(['asignado_en' => now()]);
+        }
+
+        return response()->json([
+            'ok'           => true,
+            'actualizadas' => $actualizadas,
+            'expira_en'    => $nuevaExp->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Devuelve el catálogo activo de inconsistencias para recargarlo en caliente desde la estación de captura.
+     */
+    public function catalogoInconsistencias()
+    {
+        $items = CatalogoInconsistencia::where('activo', true)
+            ->orderBy('id')
+            ->get(['id', 'codigo', 'motivo_rechazo', 'accion_correctiva']);
+
+        return response()->json([
+            'ok'    => true,
+            'items' => $items,
+        ]);
     }
 
     // =========================================================

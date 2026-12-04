@@ -10,9 +10,6 @@ const CapturaReglas = (() => {
         'DOCUMENTOS_PRIVADOS',
         'ACTOS_Y_CONTRATOS',
         'ADQUISICIONES_DE_GOBIERNO',
-        'AUXILIAR_ACTOS_Y_CONTRATOS',
-        'AUXILIAR_CREDITO_AGRICOLA',
-        'AUXILIAR_DOCUMENTOS_PRIVADOS',
     ];
 
     const CATALOGO_FRACCIONAMIENTO = [
@@ -204,29 +201,19 @@ const CapturaReglas = (() => {
             }
 
             if (tomoBase.length >= 2 && !/^\d+$/.test(tomoBase)) {
-                const esAuxCompleto =
-                    tomoBase.startsWith('AUXILIAR_ACTOS_Y_CONTRATOS') ||
-                    tomoBase.startsWith('AUXILIAR_CREDITO_AGRICOLA') ||
-                    tomoBase.startsWith('AUXILIAR_DOCUMENTOS_PRIVADOS');
+                if (tomoBase.includes('AUXILIAR')) {
+                    return {
+                        valido: false,
+                        mensaje: "Tomo inválido: no debe capturarse 'AUXILIAR'; coloca '00' en su lugar"
+                    };
+                }
 
-                if (!esAuxCompleto && tomoBase.startsWith('AUXILIAR')) {
-                    if (tomoBase.startsWith('AUXILIAR_C') && 'AUXILIAR_CREDITO_AGRICOLA'.startsWith(tomoBase)) {
-                        return { valido: false, mensaje: "Tomo incorrecto: debe escribirse 'AUXILIAR_CREDITO_AGRICOLA' completo" };
-                    }
-                    if (tomoBase.startsWith('AUXILIAR_D') && 'AUXILIAR_DOCUMENTOS_PRIVADOS'.startsWith(tomoBase)) {
-                        return { valido: false, mensaje: "Tomo incorrecto: debe escribirse 'AUXILIAR_DOCUMENTOS_PRIVADOS' completo" };
-                    }
-                    if (tomoBase.startsWith('AUXILIAR_A') && 'AUXILIAR_ACTOS_Y_CONTRATOS'.startsWith(tomoBase)) {
-                        return { valido: false, mensaje: "Tomo incorrecto: debe escribirse 'AUXILIAR_ACTOS_Y_CONTRATOS' completo" };
-                    }
-                } else if (!esAuxCompleto) {
-                    const primeraLetra = tomoBase.substring(0, 1);
-                    const posibles = CATALOGO_TOMOS.filter(p => p.startsWith(primeraLetra));
-                    if (posibles.length > 0 && !posibles.some(p => tomoBase === p)) {
-                        const parcial = posibles.find(p => p.startsWith(tomoBase));
-                        if (parcial) {
-                            return { valido: false, mensaje: `Tomo incompleto: debe escribirse '${parcial}' completo` };
-                        }
+                const primeraLetra = tomoBase.substring(0, 1);
+                const posibles = CATALOGO_TOMOS.filter(p => p.startsWith(primeraLetra));
+                if (posibles.length > 0 && !posibles.some(p => tomoBase === p)) {
+                    const parcial = posibles.find(p => p.startsWith(tomoBase));
+                    if (parcial) {
+                        return { valido: false, mensaje: `Tomo incompleto: debe escribirse '${parcial}' completo` };
                     }
                 }
             }

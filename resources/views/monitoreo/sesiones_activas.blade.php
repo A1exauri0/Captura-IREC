@@ -184,20 +184,31 @@
 
 <script>
 $(document).ready(function() {
+    let cargandoLotes = false;
+    let recargaPendiente = false;
+    let timerDebounceWs = null;
 
-    function cargarLotes() {
+    function cargarLotes(silencioso = false) {
+        if (cargandoLotes) {
+            recargaPendiente = true;
+            return;
+        }
+        cargandoLotes = true;
+
         const origen = $('#filtroOrigen').val();
         const estado = $('#filtroEstado').val();
         const delegacion_id = $('#filtroDelegacion').val();
         const user_id = $('#filtroUsuario').val();
 
-        $('#tbodyLotes').html(`
-            <tr>
-                <td colspan="10" class="text-center py-4 text-muted">
-                    <i class="mdi mdi-loading mdi-spin me-2 fs-4"></i> Cargando información de lotes...
-                </td>
-            </tr>
-        `);
+        if (!silencioso) {
+            $('#tbodyLotes').html(`
+                <tr>
+                    <td colspan="10" class="text-center py-4 text-muted">
+                        <i class="mdi mdi-loading mdi-spin me-2 fs-4"></i> Cargando información de lotes...
+                    </td>
+                </tr>
+            `);
+        }
 
         $.ajax({
             url: "{{ route('admin.analytics_sellos.reportes.obtener_lotes_trabajando') }}",
@@ -210,6 +221,7 @@ $(document).ready(function() {
                 user_id: user_id
             },
             success: function(res) {
+                const scrollAntes = window.scrollY;
                 const lotes = res.lotes || [];
                 const kpis = res.kpis || { total: 0, en_proceso: 0, completados: 0, usuarios_activos: 0 };
 
@@ -288,18 +300,38 @@ $(document).ready(function() {
                 });
 
                 $('#tbodyLotes').html(html);
+                if (silencioso) {
+                    window.scrollTo({ top: scrollAntes, behavior: 'instant' });
+                }
             },
             error: function(err) {
                 console.error("Error al obtener lotes:", err);
-                $('#tbodyLotes').html(`
-                    <tr>
-                        <td colspan="10" class="text-center py-4 text-danger font-weight-bold">
-                            <i class="mdi mdi-alert me-2 fs-4"></i> Error al cargar datos del servidor.
-                        </td>
-                    </tr>
-                `);
+                if (!silencioso) {
+                    $('#tbodyLotes').html(`
+                        <tr>
+                            <td colspan="10" class="text-center py-4 text-danger font-weight-bold">
+                                <i class="mdi mdi-alert me-2 fs-4"></i> Error al cargar datos del servidor.
+                            </td>
+                        </tr>
+                    `);
+                }
+            },
+            complete: function() {
+                cargandoLotes = false;
+                if (recargaPendiente) {
+                    recargaPendiente = false;
+                    cargarLotes(true);
+                }
             }
         });
+    }
+
+    function programarRecargaSilenciosa() {
+        if (timerDebounceWs) clearTimeout(timerDebounceWs);
+        timerDebounceWs = setTimeout(() => {
+            timerDebounceWs = null;
+            cargarLotes(true);
+        }, 450);
     }
 
     // Eliminar Lote
@@ -320,7 +352,7 @@ $(document).ready(function() {
                 success: function(res) {
                     if (res.exito) {
                         alert(res.mensaje);
-                        cargarLotes();
+                        cargarLotes(true);
                     } else {
                         alert(res.mensaje || "No se pudo eliminar el lote.");
                     }
@@ -333,8 +365,8 @@ $(document).ready(function() {
     });
 
     // Eventos
-    $('#btnRefrescar').click(cargarLotes);
-    $('#filtroOrigen, #filtroEstado, #filtroDelegacion, #filtroUsuario').change(cargarLotes);
+    $('#btnRefrescar').click(() => cargarLotes(false));
+    $('#filtroOrigen, #filtroEstado, #filtroDelegacion, #filtroUsuario').change(() => cargarLotes(false));
 
     // Suscripción en tiempo real mediante WebSockets (Laravel Echo)
     if (typeof window.Echo !== 'undefined') {
@@ -342,18 +374,18 @@ $(document).ready(function() {
             window.Echo.channel('monitoreo-lotes')
                 .listen('.lote.actualizado', function (e) {
                     console.log('⚡ Evento WebSocket recibido en monitoreo-lotes:', e);
-                    cargarLotes();
+                    programarRecargaSilenciosa();
                 });
         } catch (err) {
             console.warn('No se pudo suscribir al canal monitoreo-lotes:', err);
         }
     }
 
-    // Respaldo automático cada 15 segundos
-    setInterval(cargarLotes, 15000);
+    // Respaldo automático silencioso cada 15 segundos (sin borrar la tabla ni mover el scroll)
+    setInterval(() => cargarLotes(true), 15000);
 
     // Cargar datos iniciales
-    cargarLotes();
+    cargarLotes(false);
 });
 </script>
 @endsection

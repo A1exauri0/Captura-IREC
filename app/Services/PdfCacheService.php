@@ -902,6 +902,7 @@ class PdfCacheService
         $dir = $this->directorio();
         $maxBytes = max(256, (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480)) * 1024 * 1024;
         $ttlSec = max(1, (int) config('services.stellum_bridge.pdf_cache_ttl_h', 12)) * 3600;
+        $completedTtlSec = max(60, (int) config('services.stellum_bridge.pdf_cache_completed_ttl_min', 10) * 60);
         $ahora = time();
 
         $deleted = 0;
@@ -996,8 +997,8 @@ class PdfCacheService
                 continue;
             }
 
-            // Borrar descartados (para_trabajar=0), completados con más de 1 hora o expirados por TTL
-            if (isset($descartadosIds[$id]) || (isset($completadosIds[$id]) && $edad > 3600) || $edad > $ttlSec) {
+            // Borrar descartados (para_trabajar=0), completados tras PDF_CACHE_COMPLETED_TTL_MIN (default 10 min) o expirados por TTL
+            if (isset($descartadosIds[$id]) || (isset($completadosIds[$id]) && $edad > $completedTtlSec) || $edad > $ttlSec) {
                 if (@unlink($file)) {
                     $deleted++;
                     $freedBytes += $size;
@@ -1030,7 +1031,7 @@ class PdfCacheService
 
         $remainingFiles = count(glob($dir . DIRECTORY_SEPARATOR . '*.pdf') ?: []);
 
-        // 3. Limpiar archivos en by_hash/*.pdf huérfanos (sin ningún {id}.pdf enlazado y mayores a TTL)
+        // 3. Limpiar archivos en by_hash/*.pdf huérfanos (sin ningún {id}.pdf enlazado y mayores a 5 min)
         $hashDir = $dir . DIRECTORY_SEPARATOR . 'by_hash';
         if (is_dir($hashDir)) {
             foreach (glob($hashDir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $hFile) {
@@ -1040,8 +1041,11 @@ class PdfCacheService
                 $st = @stat($hFile);
                 $nlink = $st ? (int) ($st['nlink'] ?? 1) : 1;
                 $edadH = $ahora - (int) @filemtime($hFile);
-                if ($nlink <= 1 && $edadH > $ttlSec) {
-                    @unlink($hFile);
+                if ($nlink <= 1 && $edadH > 300) {
+                    $szH = (int) @filesize($hFile);
+                    if (@unlink($hFile)) {
+                        $freedBytes += $szH;
+                    }
                 }
             }
         }
@@ -1069,12 +1073,129 @@ class PdfCacheService
             $bytes += (int) @filesize($f);
         }
 
+        $freeDiskBytes = @disk_free_space($dir);
+        $freeDiskMb = $freeDiskBytes !== false ? round($freeDiskBytes / 1048576, 2) : null;
+
         return [
-            'dir'      => $dir,
-            'count'    => count($files),
-            'total_mb' => round($bytes / 1048576, 2),
-            'max_mb'   => (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480),
+            'dir'              => $dir,
+            'count'            => count($files),
+            'total_mb'         => round($bytes / 1048576, 2),
+            'max_mb'           => (int) config('services.stellum_bridge.pdf_cache_max_mb', 20480),
+            'free_disk_mb'     => $freeDiskMb,
+            'min_free_disk_mb' => (int) config('services.stellum_bridge.pdf_cache_min_free_disk_mb', 15360),
         ];
+    }
+
+    /**
+     * Devuelve los IDs de PDFs que actualmente están en proceso de descarga hacia el caché SSD
+     * (detectados por temporales activos < 5 min), para evitar asignarlos a capturistas a mitad de descarga.
+     *
+     * @return int[]
+     */
+    public function idsEnDescarga(): array
+    {
+        $dir = $this->directorio();
+        if (!is_dir($dir)) {
+            return [];
+        }
+
+        $ahora = time();
+        $ids = [];
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.{tmp,part*,flag}', GLOB_BRACE) ?: [] as $f) {
+            $base = basename($f);
+            if (!preg_match('/^(\d+)\.pdf\./', $base, $m)) {
+                continue;
+            }
+            $mtime = (int) @filemtime($f);
+            if ($mtime > 0 && ($ahora - $mtime) <= 300) {
+                $ids[(int) $m[1]] = true;
+            }
+        }
+
+        return array_keys($ids);
+    }
+
+    /**
+     * Evalúa si el caché SSD y el disco raíz tienen espacio suficiente para seguir precargando.
+     * Aplica doble candado: cuota máxima de caché (margenPct de max_mb) y mínimo libre físico en disco.
+     *
+     * @return array{puede:bool,razon:?string,total_mb:float,max_mb:int,limite_precarga_mb:float,free_disk_mb:?float,min_free_disk_mb:int}
+     */
+    public function tieneEspacioParaPrecarga(float $margenPct = 0.98): array
+    {
+        $stats = $this->estadisticas();
+        $maxMb = max(256, (int) $stats['max_mb']);
+        $totalMb = (float) $stats['total_mb'];
+        $limitePrecargaMb = round($maxMb * $margenPct, 2);
+        $freeDiskMb = $stats['free_disk_mb'];
+        $minFreeDiskMb = max(2048, (int) $stats['min_free_disk_mb']);
+
+        if ($totalMb >= $limitePrecargaMb) {
+            return [
+                'puede'              => false,
+                'razon'              => "cuota_llena ({$totalMb} MB / {$maxMb} MB)",
+                'total_mb'           => $totalMb,
+                'max_mb'             => $maxMb,
+                'limite_precarga_mb' => $limitePrecargaMb,
+                'free_disk_mb'       => $freeDiskMb,
+                'min_free_disk_mb'   => $minFreeDiskMb,
+            ];
+        }
+
+        if ($freeDiskMb !== null && $freeDiskMb < $minFreeDiskMb) {
+            return [
+                'puede'              => false,
+                'razon'              => "disco_bajo ({$freeDiskMb} MB libres < {$minFreeDiskMb} MB mínimos)",
+                'total_mb'           => $totalMb,
+                'max_mb'             => $maxMb,
+                'limite_precarga_mb' => $limitePrecargaMb,
+                'free_disk_mb'       => $freeDiskMb,
+                'min_free_disk_mb'   => $minFreeDiskMb,
+            ];
+        }
+
+        return [
+            'puede'              => true,
+            'razon'              => null,
+            'total_mb'           => $totalMb,
+            'max_mb'             => $maxMb,
+            'limite_precarga_mb' => $limitePrecargaMb,
+            'free_disk_mb'       => $freeDiskMb,
+            'min_free_disk_mb'   => $minFreeDiskMb,
+        ];
+    }
+
+    /**
+     * Obtiene directamente los siguientes $lote PDFs pendientes futuros (sin asignar, cacheado = 0)
+     * para precarga en caché SSD. Omite los PDFs actualmente en_captura para no duplicar descargas
+     * cuando el capturista los está leyendo directamente por VPN (y si no usa VPN, verPdf() los descarga al vuelo).
+     *
+     * @return array{ok:bool,error:?string,items:array<int,array<string,mixed>>}
+     */
+    public function obtenerSiguientesNoCacheados(int $lote = 50, string $tipo = 'sellos'): array
+    {
+        $lote = max(1, min($lote, 500));
+        $candidatos = [];
+
+        // Siguientes pendientes futuros (asignado_a IS NULL, trabajado = 0, cacheado = 0) en índice local
+        $indiceLocal = app(IndicePdfLocalService::class);
+        if ($indiceLocal->estaActivo()) {
+            $siguientes = $indiceLocal->proximosEnCola($tipo, $lote, [], [], true);
+            foreach ($siguientes as $lid => $lmeta) {
+                if (!$this->existeEnCache((int) $lid)) {
+                    $candidatos[$lid] = $lmeta;
+                }
+            }
+
+            return [
+                'ok'    => true,
+                'error' => null,
+                'items' => array_values($candidatos),
+            ];
+        }
+
+        // Fallback si el índice local no estuviera activo
+        return $this->obtenerProximosCandidatosOrdenados($lote, $tipo);
     }
 
     /**

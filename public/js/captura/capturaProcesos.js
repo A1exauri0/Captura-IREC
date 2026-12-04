@@ -215,6 +215,9 @@ const CapturaProcesos = (() => {
             if ((idx === 1 || idx === 2) && /^0\d{2,}$/.test(valorCampo)) {
                 valorCampo = String(parseInt(valorCampo, 10)).padStart(2, '0');
             }
+            if (idx === 3 && valorCampo.toUpperCase().includes('AUXILIAR')) {
+                valorCampo = '00';
+            }
             if (valorCampo !== '') {
                 inputEl.value = valorCampo;
                 if (indicesDif.includes(idx)) {
@@ -1365,9 +1368,9 @@ const CapturaProcesos = (() => {
                         notasEquivalencia.push(`Validado por diferencia de ceros (0) en el campo Libro (${segO} -> ${segC}).`);
                         continue;
                     }
-                    // Bloque 4 (Tomo): AUXILIAR -> 00
-                    if (i === 3 && segO.toUpperCase() === 'AUXILIAR' && segC === '00') {
-                        notasEquivalencia.push(`Validado por equivalencia en Tomo (AUXILIAR -> 00).`);
+                    // Bloque 4 (Tomo): AUXILIAR / AUXILIAR_* -> 00
+                    if (i === 3 && (segO.toUpperCase() === 'AUXILIAR' || segO.toUpperCase().startsWith('AUXILIAR_')) && segC === '00') {
+                        notasEquivalencia.push(`Validado por equivalencia en Tomo (${segO.toUpperCase()} -> 00).`);
                         continue;
                     }
                     // Bloque 6 (Fraccionamiento): FRACCIONAMIENTOS_Y_COLONIAS o Tomo = AUXILIAR -> catálogo por número de Libro

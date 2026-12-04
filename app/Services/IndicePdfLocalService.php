@@ -157,6 +157,8 @@ class IndicePdfLocalService
 
         if ($soloCacheados === true) {
             $q->where('cacheado', 1);
+        } elseif ($soloCacheados === false) {
+            $q->where('cacheado', 0);
         }
 
         if (!empty($fase['clave_delegacion'])) {
@@ -188,6 +190,16 @@ class IndicePdfLocalService
     ): ?array {
         $fases = $this->construirFases($delFiltro, false);
         $autoInconsistencias = 0;
+
+        // Evitar asignar PDFs que el daemon está descargando en este instante (esperar a que terminen y queden cacheado=1)
+        try {
+            $enDescarga = app(PdfCacheService::class)->idsEnDescarga();
+            if (!empty($enDescarga)) {
+                $excluirIds = array_values(array_unique(array_merge($excluirIds, $enDescarga)));
+            }
+        } catch (\Throwable $e) {
+            // Si no se puede leer el directorio de caché, continuar sin bloquear asignación
+        }
 
         $tieneColCacheado = Schema::hasColumn('indice_archivos_pdfs', 'cacheado');
         // Priorizar siempre primero los PDFs que ya están cacheados en SSD (apertura instantánea) dentro de cada fase
@@ -352,12 +364,13 @@ class IndicePdfLocalService
      * Lista en solo lectura los próximos PDFs en la misma cola exacta que consumen los capturistas
      * (usado por PdfCacheService y PdfCacheController para precargar en disco SSD en el mismo orden 1 a 1).
      */
-    public function proximosEnCola(string $tipo = 'sellos', int $limite = 60, array $hashesYaVistos = [], array $idsYaVistos = []): array
+    public function proximosEnCola(string $tipo = 'sellos', int $limite = 60, array $hashesYaVistos = [], array $idsYaVistos = [], bool $soloNoCacheados = false): array
     {
         $fases = $this->construirFases(null, true);
         $candidatos = [];
         $hashesMap = $hashesYaVistos;
         $idsMap = $idsYaVistos;
+        $filtroCacheado = $soloNoCacheados ? false : null;
 
         foreach ($fases as $fase) {
             if (count($candidatos) >= $limite) {
@@ -366,13 +379,14 @@ class IndicePdfLocalService
             $claveReq = $fase['clave_requerida'] ?? null;
 
             foreach ([0, 1] as $sinDatos) {
-                $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos);
+                $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, null, $filtroCacheado);
 
                 while ($anioActual !== null && count($candidatos) < $limite) {
                     $faltan = $limite - count($candidatos);
                     $loteLimit = min(400, max($faltan * 3, 120));
 
                     $rows = $this->consultaCola($tipo, $fase, $sinDatos, [], $anioActual)
+                        ->when($soloNoCacheados, fn ($q) => $q->where('cacheado', 0))
                         ->limit($loteLimit)
                         ->get(['id', 'nombre', 'delegacion', 'paginas', 'hash', 'ruta', 'sin_datos_nombre', 'anio_nombre']);
 
@@ -419,7 +433,7 @@ class IndicePdfLocalService
                     }
 
                     if (count($candidatos) < $limite) {
-                        $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, $anioActual);
+                        $anioActual = $this->obtenerAnioMaximoPendiente($tipo, $fase, $sinDatos, $anioActual, $filtroCacheado);
                     }
                 }
             }
