@@ -10,6 +10,7 @@ use App\Http\Controllers\TurnoController;
 use App\Http\Controllers\CatalogoController;
 use App\Http\Controllers\PeticionAutorizacionController;
 use App\Http\Controllers\AccesoController;
+use App\Http\Controllers\DocumentoReglasController;
 use App\Http\Controllers\FlujoStellumController;
 use App\Http\Controllers\MuestreoController;
 use App\Http\Controllers\InventarioEquiposController;
@@ -76,6 +77,8 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/catalogo-inconsistencias', [CapturaController::class, 'catalogoInconsistencias'])->name('catalogoInconsistencias');
             Route::post('/auditoria', [CapturaController::class, 'auditoria'])->name('auditoria');
             Route::post('/reportar-error', [ReporteErrorController::class, 'store'])->name('reportarError');
+            Route::get('/documento-reglas/{id}/ver', [DocumentoReglasController::class, 'verArchivo'])->name('documento_reglas.ver');
+            Route::post('/documento-reglas/{id}/aceptar', [DocumentoReglasController::class, 'aceptar'])->name('documento_reglas.aceptar');
         });
 
         // Peticiones de autorización enviadas desde la estación del capturista
@@ -336,6 +339,12 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/', [FlujoStellumController::class, 'asignaciones'])->name('index');
             Route::post('/', [FlujoStellumController::class, 'guardarAsignacion'])->name('guardar');
             Route::delete('/{id}', [FlujoStellumController::class, 'eliminarAsignacion'])->name('eliminar');
+        });
+
+        Route::name('admin.documento_reglas.')->prefix('documento-reglas')->group(function () {
+            Route::get('/', [DocumentoReglasController::class, 'index'])->name('index');
+            Route::post('/', [DocumentoReglasController::class, 'store'])->name('store');
+            Route::get('/{id}/ver', [DocumentoReglasController::class, 'verArchivo'])->name('ver');
         });
 
         // Redirección legacy de /admin/pcs hacia la vista unificada /admin/equipos

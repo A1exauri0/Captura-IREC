@@ -346,6 +346,19 @@ class CapturaController extends Controller
             }
         }
 
+        $documentoReglasPendiente = null;
+        if ($usuario && \Illuminate\Support\Facades\Schema::hasTable('documento_reglas')) {
+            $docVigente = \App\Models\DocumentoReglas::vigente();
+            if ($docVigente) {
+                $yaAcepto = \App\Models\DocumentoReglaAceptacion::where('documento_regla_id', $docVigente->id)
+                    ->where('user_id', $usuario->id)
+                    ->exists();
+                if (!$yaAcepto) {
+                    $documentoReglasPendiente = $docVigente;
+                }
+            }
+        }
+
         return view('operacion.estacion_captura', compact(
             'anios',
             'delegaciones',
@@ -359,7 +372,8 @@ class CapturaController extends Controller
             'servidorZonaHoraria',
             'modoOperacion',
             'reglasDigitosSellos',
-            'catalogoFraccionamientosPorId'
+            'catalogoFraccionamientosPorId',
+            'documentoReglasPendiente'
         ));
     }
 

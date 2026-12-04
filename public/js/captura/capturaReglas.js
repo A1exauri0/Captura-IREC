@@ -117,7 +117,7 @@ const CapturaReglas = (() => {
 
             const reDel = new RegExp(`^\\d{${rDel.min},${rDel.max}}$`);
             const reSecc = new RegExp(`^\\d{${rSecc.min},${rSecc.max}}$`);
-            const reLibro = new RegExp(`^\\d{${rLibro.min},${rLibro.max}}B?$`);
+            const reLibro = new RegExp(`^(\\d{${rLibro.min},${rLibro.max}}B?|\\dB)$`);
             const reVol = new RegExp(`^\\d{${rVol.min},${rVol.max}}$`);
             const reAnio = new RegExp(`^\\d{${rAnio.min},${rAnio.max}}$`);
             const reInscr = new RegExp(`^\\d{${rInscr.min},${rInscr.max}}$`);
@@ -141,7 +141,7 @@ const CapturaReglas = (() => {
 
             // Bloque 3 (Libro)
             if (!reLibro.test(partes[2])) {
-                return { valido: false, mensaje: `Bloque 3 (Libro) debe ser de ${rLibro.min === rLibro.max ? rLibro.min : (rLibro.min + ' a ' + rLibro.max)} dígitos (con B opcional al final, ej. 11B)` };
+                return { valido: false, mensaje: `Bloque 3 (Libro) debe ser de ${rLibro.min === rLibro.max ? rLibro.min : (rLibro.min + ' a ' + rLibro.max)} dígitos (o 1 a ${rLibro.max} dígitos con B al final, ej. 5B o 11B)` };
             }
             if (/^0\d{2,}B?$/.test(partes[2])) {
                 return { valido: false, mensaje: 'Bloque 3 (Libro) no puede tener ceros extra a la izquierda (ej. use 01 en lugar de 001)' };

@@ -162,6 +162,12 @@
                                         "active_routes": ["admin.asignaciones.*"]
                                     },
                                     {
+                                        "label": "Documento de Reglas",
+                                        "icon": "fa-solid fa-file-contract",
+                                        "route": "admin.documento_reglas.index",
+                                        "active_routes": ["admin.documento_reglas.*"]
+                                    },
+                                    {
                                         "label": "Equipos y Números de PC",
                                         "icon": "fa-solid fa-laptop",
                                         "route": "admin.equipos.index",

@@ -175,6 +175,41 @@ class MuestreoController extends Controller
         }
         $muestreosGenerados = $queryGenerados->get();
 
+        // Sincronizar conteo real de revisados y errores desde archivos_muestreos (excluyendo error_valido = false)
+        if ($muestreosGenerados->isNotEmpty()) {
+            $controlIds = $muestreosGenerados->pluck('id')->all();
+            $statsReales = DB::table('archivos_muestreos')
+                ->whereIn('control_muestreo_id', $controlIds)
+                ->selectRaw("
+                    control_muestreo_id,
+                    SUM(CASE WHEN estado = 'completado' THEN 1 ELSE 0 END) as revisados_real,
+                    SUM(CASE WHEN estado = 'completado' AND es_correcto = 0 AND (error_valido IS NULL OR error_valido = 1) THEN 1 ELSE 0 END) as errores_real
+                ")
+                ->groupBy('control_muestreo_id')
+                ->get()
+                ->keyBy('control_muestreo_id');
+
+            foreach ($muestreosGenerados as $mg) {
+                $st = $statsReales->get($mg->id);
+                $revReal = (int) ($st->revisados_real ?? 0);
+                $errReal = (int) ($st->errores_real ?? 0);
+                $alcanzoMax = ($mg->errores_permitidos > 0) ? ($errReal >= $mg->errores_permitidos) : ($errReal > 0);
+                $estReal = 'en_proceso';
+                if ($alcanzoMax) {
+                    $estReal = 'rechazado';
+                } elseif ($mg->muestra > 0 && $revReal >= $mg->muestra) {
+                    $estReal = 'aprobado';
+                }
+
+                if ((int) $mg->revisados !== $revReal || (int) $mg->errores_detectados !== $errReal || $mg->estado !== $estReal) {
+                    $mg->revisados = $revReal;
+                    $mg->errores_detectados = $errReal;
+                    $mg->estado = $estReal;
+                    $mg->save();
+                }
+            }
+        }
+
         // Conteo de muestreos ya generados por (fecha_laboral, turno) — se permite generar más de uno por lote de turno
         $conteoGeneradosPorLlave = [];
         foreach (ControlMuestreo::select('fecha_laboral', 'turno')->get() as $mg) {
@@ -494,10 +529,39 @@ class MuestreoController extends Controller
             : null;
         $item->save();
 
+        // Recalcular errores_detectados y estado del ControlMuestreo al marcar error como válido o erróneo
+        $ctrl = $item->controlMuestreo;
+        if ($ctrl) {
+            $revisados = ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
+                ->where('estado', 'completado')
+                ->count();
+            $errores = ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
+                ->where('estado', 'completado')
+                ->where('es_correcto', false)
+                ->where(function ($q) {
+                    $q->whereNull('error_valido')->orWhere('error_valido', true);
+                })
+                ->count();
+            $alcanzoMax = ($ctrl->errores_permitidos > 0) ? ($errores >= $ctrl->errores_permitidos) : ($errores > 0);
+            $nuevoEstado = 'en_proceso';
+            if ($alcanzoMax) {
+                $nuevoEstado = 'rechazado';
+            } elseif ($ctrl->muestra > 0 && $revisados >= $ctrl->muestra) {
+                $nuevoEstado = 'aprobado';
+            }
+            $ctrl->update([
+                'revisados'          => $revisados,
+                'errores_detectados' => $errores,
+                'estado'             => $nuevoEstado,
+            ]);
+        }
+
         return response()->json([
-            'ok'           => true,
-            'id'           => $item->id,
-            'error_valido' => $item->error_valido,
+            'ok'                 => true,
+            'id'                 => $item->id,
+            'error_valido'       => $item->error_valido,
+            'errores_detectados' => $ctrl ? (int) $ctrl->errores_detectados : null,
+            'estado_control'     => $ctrl ? $ctrl->estado : null,
         ]);
     }
 
@@ -921,6 +985,9 @@ class MuestreoController extends Controller
                 $errores = ArchivoMuestreo::where('control_muestreo_id', $ctrl->id)
                     ->where('estado', 'completado')
                     ->where('es_correcto', false)
+                    ->where(function ($q) {
+                        $q->whereNull('error_valido')->orWhere('error_valido', true);
+                    })
                     ->count();
 
                 $alcanzoMaxErrores = ($ctrl->errores_permitidos > 0)
@@ -1126,6 +1193,9 @@ class MuestreoController extends Controller
             $errores = ArchivoMuestreo::where('control_muestreo_id', $control->id)
                 ->where('estado', 'completado')
                 ->where('es_correcto', false)
+                ->where(function ($q) {
+                    $q->whereNull('error_valido')->orWhere('error_valido', true);
+                })
                 ->count();
 
             $alcanzoMaxErrores = ($control->errores_permitidos > 0)
