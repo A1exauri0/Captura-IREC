@@ -54,7 +54,9 @@ class RestringirCapturistaMiddleware
                 || $request->is('admin/sellos/avance')
                 || $request->is('admin/sellos/productividad')
                 || $request->is('admin/sellos/dashboard')
+                || $request->is('admin/sellos/descargar-excel')
                 || $request->is('admin/sellos/descargar-excel*')
+                || $request->is('admin/registros/descargar-excel-general')
                 || ($request->isMethod('GET') && (
                     $request->is('admin/muestreo')
                     || $request->is('admin/muestreo/excel-todos')
