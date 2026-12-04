@@ -143,6 +143,7 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/avance', [AuditoriaSellosController::class, 'index_capturas'])->name('index');
             Route::get('/productividad', [AuditoriaSellosController::class, 'index_reportes_capturas'])->name('usuarios');
             Route::get('/bitacora', [AuditoriaSellosController::class, 'detalles_renombre'])->name('detalles_renombre');
+            Route::get('/bitacora-usuario', [AuditoriaSellosController::class, 'detalles_renombre_usuario'])->name('detalles_renombre_usuario');
             Route::post('/dashboard', [AuditoriaSellosController::class, 'dashboard_sellos'])->name('dashboard_sellos');
             Route::post('/descargar-excel', [AuditoriaSellosController::class, 'descargar_excel'])->name('descargar_excel');
             Route::post('/descargar-excel-resumen', [AuditoriaSellosController::class, 'descargar_excel_resumen'])->name('descargar_excel_resumen');
@@ -313,6 +314,10 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/', [FlujoStellumController::class, 'inconsistencias'])->name('index');
             Route::get('/{tipo}/{id}/ver-pdf', [FlujoStellumController::class, 'verPdfInconsistencia'])->name('ver_pdf');
             Route::post('/{tipo}/{id}', [FlujoStellumController::class, 'actualizarInconsistencia'])->name('actualizar');
+        });
+
+        Route::name('admin.libros.')->prefix('libros')->group(function () {
+            Route::get('/', [FlujoStellumController::class, 'libros'])->name('index');
         });
 
         Route::name('admin.colisiones.')->prefix('colisiones')->group(function () {

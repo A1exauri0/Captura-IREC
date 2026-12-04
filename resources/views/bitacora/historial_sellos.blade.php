@@ -134,7 +134,8 @@
                                 <option value="inconsistencia" {{ ($accionFiltro ?? '') == 'inconsistencia' ? 'selected' : '' }}>Inconsistencia</option>
                                 <option value="rotacion" {{ ($accionFiltro ?? '') == 'rotacion' ? 'selected' : '' }}>Rotación de Páginas</option>
                                 <option value="eliminado" {{ ($accionFiltro ?? '') == 'eliminado' ? 'selected' : '' }}>Eliminado</option>
-                        <option value="no_considerado" {{ ($accionFiltro ?? '') == 'no_considerado' ? 'selected' : '' }}>No Considerado</option>
+                                <option value="no_considerado" {{ ($accionFiltro ?? '') == 'no_considerado' ? 'selected' : '' }}>No Considerado</option>
+                                <option value="mover_libro" {{ ($accionFiltro ?? '') == 'mover_libro' ? 'selected' : '' }}>Mover a Libros</option>
                             </select>
                         </div>
 
@@ -191,7 +192,7 @@
         <div class="col-lg-12">
             <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap" style="gap: 12px;">
                 <h5 class="m-0 font-weight-bold" style="color: #475569;">
-                    Registros Totales Encontrados: {{ count($registrosArr) }}
+                    Registros Totales Encontrados: {{ number_format($totalRegistrosEncontrados ?? 0) }}
                 </h5>
                 <button type="button" id="btnRegresarSeleccionados" class="btn font-weight-bold px-4 py-2" style="display: none; background-color: #8b5cf6; border-color: #8b5cf6; color: white; border-radius: 8px; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 6px -1px rgba(139, 92, 246, 0.3); transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
                     <i class="mdi mdi-undo-variant" style="font-size: 1.15rem;"></i>
@@ -199,7 +200,7 @@
                 </button>
             </div>
 
-            @forelse($agrupados as $fecha => $usuariosDeFecha)
+            @forelse($agrupadosResumen as $fecha => $gruposDeFecha)
                 @php
                     $fechaFormateada = \Carbon\Carbon::parse($fecha)->format('d/m/Y');
                 @endphp
@@ -208,9 +209,9 @@
                         <h6 class="m-0 font-weight-bold" style="color: #034d6d; font-size: 1.05rem;">
                             <i class="mdi mdi-calendar-range mr-2"></i>Día Laboral: {{ $fechaFormateada }}
                         </h6>
-                        @if(isset($registrosPaginados) && $registrosPaginados && count($registrosArr) > 0)
+                        @if(!empty($turnoPaginaActual))
                             @php
-                                $tActual = $registrosArr[0]->Turno ?: 'Matutino';
+                                $tActual = $turnoPaginaActual;
                                 $badgeStyle = '';
                                 if (stripos($tActual, 'vespertino') !== false) {
                                     $badgeStyle = 'background-color: #d97706; color: white;';
@@ -227,13 +228,15 @@
                     </div>
                     <div class="card-body p-3">
                         <div class="accordion" id="accordion_{{ Str::slug($fecha) }}">
-                            @foreach($usuariosDeFecha as $userName => $registrosUsuario)
+                            @foreach($gruposDeFecha as $gIdx => $grupo)
                                 @php
-                                    $primerReg = $registrosUsuario->first();
-                                    $turno = $primerReg->Turno ?: 'Matutino';
-                                    $cant = count($registrosUsuario);
-                                    $accordionId = "collapse_" . Str::slug($fecha . '_' . $userName);
-                                    $headingId = "heading_" . Str::slug($fecha . '_' . $userName);
+                                    $userName = $grupo->NombreCompleto ?: 'Desconocido';
+                                    $turno = $grupo->Turno ?: ($grupo->TurnoGrupo ?: 'Matutino');
+                                    $turnoGrupo = $grupo->TurnoGrupo ?: 'Matutino';
+                                    $cant = (int) ($grupo->TotalRegistros ?? 0);
+                                    $uid = (int) ($grupo->UserId ?? 0);
+                                    $accordionId = 'collapse_' . Str::slug($fecha . '_' . $uid . '_' . $turnoGrupo . '_' . $gIdx);
+                                    $headingId = 'heading_' . Str::slug($fecha . '_' . $uid . '_' . $turnoGrupo . '_' . $gIdx);
                                 @endphp
                                 <div class="card border mb-2" style="border-radius: 8px; overflow: hidden;">
                                     <div class="card-header p-0" id="{{ $headingId }}" style="background-color: #ffffff !important;">
@@ -254,13 +257,21 @@
                                                 </span>
                                             </span>
                                             <span style="color: #64748b; font-size: 0.9rem;">
-                                                <strong>{{ $cant }}</strong> registros
+                                                <strong>{{ number_format($cant) }}</strong> registros
                                                 <i class="mdi mdi-chevron-down ml-2"></i>
                                             </span>
                                         </button>
                                     </div>
-                                    <div id="{{ $accordionId }}" class="collapse" aria-labelledby="{{ $headingId }}" data-parent="#accordion_{{ Str::slug($fecha) }}">
-                                        <div class="card-body p-0" style="max-height: 400px; overflow-y: auto;">
+                                    <div id="{{ $accordionId }}"
+                                        class="collapse collapse-bitacora-usuario"
+                                        aria-labelledby="{{ $headingId }}"
+                                        data-parent="#accordion_{{ Str::slug($fecha) }}"
+                                        data-fecha="{{ $fecha }}"
+                                        data-turno-grupo="{{ $turnoGrupo }}"
+                                        data-user-id="{{ $uid }}"
+                                        data-loaded="0"
+                                        data-page="0">
+                                        <div class="card-body p-0" style="max-height: 450px; overflow-y: auto;">
                                             <table class="table table-striped table-hover mb-0" style="width: 100%;">
                                                 <thead>
                                                     <tr style="background-color: #f8fafc; color: #475569; font-weight: 700; border-bottom: 2px solid #e2e8f0; font-size: 0.9rem;">
@@ -274,115 +285,19 @@
                                                         <th class="py-3 px-4 text-right" style="width: 6%;">Fecha y Hora</th>
                                                     </tr>
                                                 </thead>
-                                                <tbody>
-                                                    @foreach($registrosUsuario as $reg)
-                                                        <tr style="font-size: 0.9rem;">
-                                                            <td class="py-3 px-3 text-center" style="width: 4%;">
-                                                                @if(!empty($reg->Ruta))
-                                                                    <input type="checkbox" class="chk-registro" data-id="{{ $reg->Id }}" style="transform: scale(1.25); cursor: pointer;">
-                                                                @endif
-                                                            </td>
-                                                            <td class="py-3 px-4" style="width: 36%; word-break: break-all; white-space: normal; color: #4b5563;">
-                                                                {{ $reg->ArchivoOriginal }}
-                                                            </td>
-                                                            <td class="py-3 px-4 font-weight-semibold" style="width: 36%; word-break: break-all; white-space: normal; color: #111827;">
-                                                                {{ $reg->ArchivoNuevo }}
-                                                            </td>
-                                                            <td class="py-3 px-3" style="width: 10%;">
-                                                                @php
-                                                                    $accionLower = strtolower($reg->Accion);
-                                                                    $badgeBg = '#f1f5f9'; // Gris suave por defecto
-                                                                    $badgeColor = '#475569';
-                                                                    $accionTexto = ucwords(strtolower($reg->Accion));
-                                                                    
-                                                                    if (strpos($accionLower, 'no_considerado') !== false || strpos($accionLower, 'no considerado') !== false) {
-                                                                        $badgeBg = '#e2e8f0'; // Gris pizarra suave
-                                                                        $badgeColor = '#334155'; // Gris pizarra oscuro
-                                                                        $accionTexto = 'No Considerado';
-                                                                    } elseif (strpos($accionLower, 'eliminad') !== false || strpos($accionLower, 'eliminar') !== false) {
-                                                                        $badgeBg = '#ffe4e6'; // Rosa/Rojo pastel
-                                                                        $badgeColor = '#be123c'; // Rojo oscuro
-                                                                    } elseif (strpos($accionLower, 'inconsistencia') !== false) {
-                                                                        $badgeBg = '#fef9c3'; // Amarillo pastel
-                                                                        $badgeColor = '#a16207'; // Amarillo oscuro
-                                                                    } elseif (strpos($accionLower, 'rotar') !== false || strpos($accionLower, 'rotac') !== false) {
-                                                                        $badgeBg = '#ede9fe'; // Violeta pastel
-                                                                        $badgeColor = '#7c3aed'; // Violeta
-                                                                        $accionTexto = 'Rotación de Páginas';
-                                                                    } elseif (strpos($accionLower, 'renombrar') !== false || strpos($accionLower, 'renombrado') !== false || strpos($accionLower, 'renombre') !== false) {
-                                                                        $badgeBg = '#ffedd5'; // Naranja pastel
-                                                                        $badgeColor = '#ea580c'; // Naranja
-                                                                    } elseif (strpos($accionLower, 'validado') !== false || strpos($accionLower, 'validar') !== false || strpos($accionLower, 'valida') !== false) {
-                                                                        $badgeBg = '#dcfce7'; // Verde pastel
-                                                                        $badgeColor = '#16a34a'; // Verde
-                                                                    } elseif (strpos($accionLower, 'duplicado') !== false || strpos($accionLower, 'duplicada') !== false || strpos($accionLower, 'duplica') !== false) {
-                                                                        $badgeBg = '#e0f2fe'; // Celeste pastel
-                                                                        $badgeColor = '#0369a1'; // Celeste
-                                                                    }
-                                                                    $estadoRotPdf = !empty($reg->IndicePdfId) ? ($rotacionesPorPdfId[(int) $reg->IndicePdfId] ?? null) : null;
-                                                                @endphp
-                                                                <span class="badge text-xs p-1" style="font-weight: 600; background-color: {{ $badgeBg }}; color: {{ $badgeColor }};">
-                                                                    {{ $accionTexto }}
-                                                                </span>
-                                                                @if(strpos($accionLower, 'inconsistencia') !== false || !empty($reg->InconsistenciaCodigo))
-                                                                    <button type="button"
-                                                                        class="btn btn-xs btn-outline-warning mt-1 d-inline-flex align-items-center btn-ver-motivo-inconsistencia"
-                                                                        style="font-size: 0.7rem; padding: 2px 6px; color: #92400e; border-color: #f59e0b; background-color: #fffbeb; gap: 3px;"
-                                                                        title="Ver motivo de la inconsistencia"
-                                                                        data-archivo="{{ $reg->ArchivoOriginal }}"
-                                                                        data-codigo="{{ $reg->InconsistenciaCodigo ?? '' }}"
-                                                                        data-motivo="{{ $reg->InconsistenciaMotivo ?? '' }}"
-                                                                        data-estado="{{ $reg->InconsistenciaEstado ?? 'pendiente' }}"
-                                                                        data-comentario="{{ $reg->InconsistenciaComentario ?? '' }}"
-                                                                        data-detalles="{{ $reg->Detalles ?? '' }}"
-                                                                        data-accion-correctiva="{{ $reg->InconsistenciaAccion ?? '' }}">
-                                                                        <i class="mdi mdi-alert-circle-outline"></i> Ver motivo
-                                                                    </button>
-                                                                @endif
-                                                                @if($estadoRotPdf)
-                                                                    <span class="badge text-xs p-1 mt-1 d-inline-block" style="font-weight: 600; background-color: #ede9fe; color: #6d28d9;">
-                                                                        Rotación: {{ $estadoRotPdf }}
-                                                                    </span>
-                                                                @endif
-                                                            </td>
-                                                            <td class="py-3 px-3 text-center" style="width: 8%;">
-                                                                @if(!empty($reg->Ruta) || !empty($reg->IndicePdfId))
-                                                                    <div class="d-flex align-items-center justify-content-center" style="gap: 8px;">
-                                                                        <a href="{{ route('admin.analytics_sellos.reportes.ver_pdf', $reg->Id) }}" target="_blank" class="text-danger" title="Ver PDF" style="font-size: 1.45rem; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.2)'" onmouseout="this.style.transform='scale(1)'">
-                                                                            <i class="mdi mdi-file-pdf-box"></i>
-                                                                        </a>
-                                                                        <button type="button" class="btn btn-link text-primary p-0 btn-editar-renombre" 
-                                                                            title="Editar Renombre" 
-                                                                            data-id="{{ $reg->Id }}"
-                                                                            data-ruta-pdf="{{ route('admin.analytics_sellos.reportes.ver_pdf', $reg->Id) }}"
-                                                                            data-archivo-nuevo="{{ $reg->ArchivoNuevo }}"
-                                                                            data-tipo-sello="{{ $reg->TipoSello }}"
-                                                                            style="font-size: 1.25rem; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.2s;" 
-                                                                            onmouseover="this.style.transform='scale(1.2)'" 
-                                                                            onmouseout="this.style.transform='scale(1)'">
-                                                                            <i class="mdi mdi-pencil"></i>
-                                                                        </button>
-                                                                        <button type="button" class="btn btn-link text-warning p-0 btn-regresar-pdf" 
-                                                                             title="Regresar PDF a origen" 
-                                                                             data-id="{{ $reg->Id }}"
-                                                                             data-archivo-original="{{ $reg->ArchivoOriginal }}"
-                                                                             style="font-size: 1.25rem; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.2s; color: #8b5cf6 !important;" 
-                                                                             onmouseover="this.style.transform='scale(1.2)'" 
-                                                                             onmouseout="this.style.transform='scale(1)'">
-                                                                             <i class="mdi mdi-undo-variant"></i>
-                                                                         </button>
-                                                                    </div>
-                                                                @else
-                                                                    <span class="text-muted" style="font-size: 0.8rem;">Sin Ruta</span>
-                                                                @endif
-                                                            </td>
-                                                            <td class="py-3 px-4 text-right text-secondary" style="width: 6%;">
-                                                                {{ \Carbon\Carbon::parse($reg->FechaHora)->format('H:i:s d/m/Y') }}
-                                                            </td>
-                                                        </tr>
-                                                    @endforeach
+                                                <tbody class="tbody-bitacora-usuario">
+                                                    <tr>
+                                                        <td colspan="6" class="text-center py-4 text-muted">
+                                                            <i class="mdi mdi-loading mdi-spin mr-1"></i> Haz clic para cargar registros...
+                                                        </td>
+                                                    </tr>
                                                 </tbody>
                                             </table>
+                                            <div class="pie-cargar-mas text-center py-2 bg-light border-top" style="display: none;">
+                                                <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold btn-cargar-mas-usuario">
+                                                    <i class="mdi mdi-chevron-double-down mr-1"></i> Cargar más registros
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -859,6 +774,178 @@
                     alert(`Código: ${d.codigo || 'N/A'}\nMotivo: ${d.motivo || 'No especificado'}\nComentario: ${d.comentario || d.detalles || 'Sin comentario'}`);
                 }
             });
+
+            // --- CARGA DIFERIDA (LAZY LOADING) POR USUARIO AL EXPANDIR ACORDEÓN ---
+            const escHtml = (s) => String(s ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+
+            function renderFilaRegistroBitacora(reg) {
+                const accionLower = String(reg.accion || '').toLowerCase();
+                let badgeBg = '#f1f5f9';
+                let badgeColor = '#475569';
+                let accionTexto = reg.accion || '';
+
+                if (accionLower.includes('no_considerado') || accionLower.includes('no considerado')) {
+                    badgeBg = '#e2e8f0'; badgeColor = '#334155'; accionTexto = 'No Considerado';
+                } else if (accionLower.includes('mover_libro') || accionLower.includes('mover a libro')) {
+                    badgeBg = '#e0e7ff'; badgeColor = '#4338ca'; accionTexto = 'Mover a Libros';
+                } else if (accionLower.includes('eliminad') || accionLower.includes('eliminar')) {
+                    badgeBg = '#ffe4e6'; badgeColor = '#be123c';
+                } else if (accionLower.includes('inconsistencia')) {
+                    badgeBg = '#fef9c3'; badgeColor = '#a16207';
+                } else if (accionLower.includes('rotar') || accionLower.includes('rotac')) {
+                    badgeBg = '#ede9fe'; badgeColor = '#7c3aed'; accionTexto = 'Rotación de Páginas';
+                } else if (accionLower.includes('renombrar') || accionLower.includes('renombrado') || accionLower.includes('renombre')) {
+                    badgeBg = '#ffedd5'; badgeColor = '#ea580c';
+                } else if (accionLower.includes('validado') || accionLower.includes('validar') || accionLower.includes('valida')) {
+                    badgeBg = '#dcfce7'; badgeColor = '#16a34a';
+                } else if (accionLower.includes('duplicado') || accionLower.includes('duplicada') || accionLower.includes('duplica')) {
+                    badgeBg = '#e0f2fe'; badgeColor = '#0369a1';
+                }
+
+                const chkHtml = reg.ruta
+                    ? `<input type="checkbox" class="chk-registro" data-id="${reg.id}" style="transform: scale(1.25); cursor: pointer;">`
+                    : '';
+
+                const btnMotivoHtml = (accionLower.includes('inconsistencia') || reg.inconsistencia_codigo)
+                    ? `<button type="button"
+                            class="btn btn-xs btn-outline-warning mt-1 d-inline-flex align-items-center btn-ver-motivo-inconsistencia"
+                            style="font-size: 0.7rem; padding: 2px 6px; color: #92400e; border-color: #f59e0b; background-color: #fffbeb; gap: 3px;"
+                            title="Ver motivo de la inconsistencia"
+                            data-archivo="${escHtml(reg.archivo_original)}"
+                            data-codigo="${escHtml(reg.inconsistencia_codigo)}"
+                            data-motivo="${escHtml(reg.inconsistencia_motivo)}"
+                            data-estado="${escHtml(reg.inconsistencia_estado || 'pendiente')}"
+                            data-comentario="${escHtml(reg.inconsistencia_comentario)}"
+                            data-detalles="${escHtml(reg.detalles)}"
+                            data-accion-correctiva="${escHtml(reg.inconsistencia_accion)}">
+                            <i class="mdi mdi-alert-circle-outline"></i> Ver motivo
+                       </button>`
+                    : '';
+
+                const badgeRotHtml = reg.estado_rotacion
+                    ? `<span class="badge text-xs p-1 mt-1 d-inline-block" style="font-weight: 600; background-color: #ede9fe; color: #6d28d9;">Rotación: ${escHtml(reg.estado_rotacion)}</span>`
+                    : '';
+
+                const pdfAccionesHtml = (reg.ruta || reg.indice_pdf_id)
+                    ? `<div class="d-flex align-items-center justify-content-center" style="gap: 8px;">
+                            <a href="${escHtml(reg.url_pdf)}" target="_blank" class="text-danger" title="Ver PDF" style="font-size: 1.45rem; display: inline-flex; align-items: center; justify-content: center;">
+                                <i class="mdi mdi-file-pdf-box"></i>
+                            </a>
+                            <button type="button" class="btn btn-link text-primary p-0 btn-editar-renombre"
+                                title="Editar Renombre"
+                                data-id="${reg.id}"
+                                data-ruta-pdf="${escHtml(reg.url_pdf)}"
+                                data-archivo-nuevo="${escHtml(reg.archivo_nuevo)}"
+                                data-tipo-sello="${escHtml(reg.tipo_sello)}"
+                                style="font-size: 1.25rem; display: inline-flex; align-items: center; justify-content: center;">
+                                <i class="mdi mdi-pencil"></i>
+                            </button>
+                            <button type="button" class="btn btn-link text-warning p-0 btn-regresar-pdf"
+                                title="Regresar PDF a origen"
+                                data-id="${reg.id}"
+                                data-archivo-original="${escHtml(reg.archivo_original)}"
+                                style="font-size: 1.25rem; display: inline-flex; align-items: center; justify-content: center; color: #8b5cf6 !important;">
+                                <i class="mdi mdi-undo-variant"></i>
+                            </button>
+                       </div>`
+                    : `<span class="text-muted" style="font-size: 0.8rem;">Sin Ruta</span>`;
+
+                return `<tr style="font-size: 0.9rem;">
+                    <td class="py-3 px-3 text-center" style="width: 4%;">${chkHtml}</td>
+                    <td class="py-3 px-4" style="width: 36%; word-break: break-all; white-space: normal; color: #4b5563;">${escHtml(reg.archivo_original)}</td>
+                    <td class="py-3 px-4 font-weight-semibold" style="width: 36%; word-break: break-all; white-space: normal; color: #111827;">${escHtml(reg.archivo_nuevo)}</td>
+                    <td class="py-3 px-3" style="width: 10%;">
+                        <span class="badge text-xs p-1" style="font-weight: 600; background-color: ${badgeBg}; color: ${badgeColor};">${escHtml(accionTexto)}</span>
+                        ${btnMotivoHtml}
+                        ${badgeRotHtml}
+                    </td>
+                    <td class="py-3 px-3 text-center" style="width: 8%;">${pdfAccionesHtml}</td>
+                    <td class="py-3 px-4 text-right text-secondary" style="width: 6%;">${escHtml(reg.fecha_hora)}</td>
+                </tr>`;
+            }
+
+            function cargarRegistrosUsuario($panel, page) {
+                const tbody = $panel.find('.tbody-bitacora-usuario');
+                const pie = $panel.find('.pie-cargar-mas');
+                const btnMas = $panel.find('.btn-cargar-mas-usuario');
+
+                if (page === 1) {
+                    tbody.html('<tr><td colspan="6" class="text-center py-4 text-muted"><i class="mdi mdi-loading mdi-spin mr-1"></i> Cargando registros...</td></tr>');
+                } else {
+                    btnMas.prop('disabled', true).html('<i class="mdi mdi-loading mdi-spin mr-1"></i> Cargando...');
+                }
+
+                const urlParams = new URLSearchParams(window.location.search);
+                $.getJSON('{{ route("admin.analytics_sellos.reportes.detalles_renombre_usuario") }}', {
+                    fecha: $panel.data('fecha'),
+                    turno_grupo: $panel.data('turno-grupo'),
+                    user_id: $panel.data('user-id'),
+                    tipo_sello: tipoSelloInput ? tipoSelloInput.value : '',
+                    accion: accionSelectInput ? accionSelectInput.value : '',
+                    search: buscadorInput ? buscadorInput.value.trim() : '',
+                    ver_admin: urlParams.get('ver_admin') || '',
+                    page: page,
+                    per_page: 100
+                }).done(function (res) {
+                    if (!res || !res.ok) {
+                        if (page === 1) {
+                            tbody.html('<tr><td colspan="6" class="text-center py-4 text-danger">No se pudieron cargar los registros.</td></tr>');
+                        }
+                        return;
+                    }
+
+                    const filasHtml = (res.items || []).map(renderFilaRegistroBitacora).join('');
+                    if (page === 1) {
+                        tbody.html(filasHtml || '<tr><td colspan="6" class="text-center py-4 text-muted">Sin registros.</td></tr>');
+                    } else {
+                        tbody.append(filasHtml);
+                    }
+
+                    $panel.data('loaded', 1);
+                    $panel.data('page', res.current_page);
+
+                    if (res.has_more) {
+                        const cargados = tbody.find('tr').length;
+                        const faltantes = Math.max(0, (res.total || 0) - cargados);
+                        btnMas.prop('disabled', false).html(`<i class="mdi mdi-chevron-double-down mr-1"></i> Cargar más registros (faltan ${faltantes})`);
+                        pie.show();
+                    } else {
+                        pie.hide();
+                    }
+                }).fail(function () {
+                    if (page === 1) {
+                        tbody.html('<tr><td colspan="6" class="text-center py-4 text-danger">Error de conexión al cargar registros.</td></tr>');
+                    } else {
+                        btnMas.prop('disabled', false).html('<i class="mdi mdi-chevron-double-down mr-1"></i> Reintentar cargar más');
+                    }
+                });
+            }
+
+            $(document).on('show.bs.collapse', '.collapse-bitacora-usuario', function () {
+                const $panel = $(this);
+                if (Number($panel.data('loaded')) === 0) {
+                    cargarRegistrosUsuario($panel, 1);
+                }
+            });
+
+            $(document).on('click', '.btn-cargar-mas-usuario', function () {
+                const $panel = $(this).closest('.collapse-bitacora-usuario');
+                const nextPage = (Number($panel.data('page')) || 1) + 1;
+                cargarRegistrosUsuario($panel, nextPage);
+            });
+
+            // Si hay búsqueda activa y pocos grupos, abrir automáticamente el primero para ver el resultado inmediato
+            if (buscadorInput && buscadorInput.value.trim() !== '') {
+                const $paneles = $('.collapse-bitacora-usuario');
+                if ($paneles.length > 0 && $paneles.length <= 3) {
+                    $paneles.first().collapse('show');
+                }
+            }
         });
     </script>
 @endsection

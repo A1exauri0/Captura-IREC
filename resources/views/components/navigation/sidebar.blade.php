@@ -55,6 +55,7 @@
                                             { "label": "Rotaciones de Páginas", "icon": "fa-solid fa-rotate", "route": "admin.rotaciones.index" },
                                             { "label": "Revisión Hojas Dobladas", "icon": "fa-solid fa-file-pen", "route": "admin.hojas_dobladas.index" },
                                             { "label": "Inconsistencias", "icon": "fa-solid fa-triangle-exclamation", "route": "admin.inconsistencias.index" },
+                                            { "label": "Libros", "icon": "fa-solid fa-book", "route": "admin.libros.index" },
                                             { "label": "Archivos por revisar", "icon": "fa-solid fa-code-compare", "route": "admin.colisiones.index" },
                                             { "label": "Aprobación de Renombres", "icon": "fa-solid fa-check-double", "route": "admin.aprobacion.index" }
                                         ]

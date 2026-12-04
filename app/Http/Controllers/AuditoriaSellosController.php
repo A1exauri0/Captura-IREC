@@ -1939,98 +1939,9 @@ class AuditoriaSellosController extends Controller
         $writer->save('php://output');
         exit;
     }
-    public function detalles_renombre(Request $request)
+    private function fechaLaboralSqlBitacora(): string
     {
-        $inicio = $request->inicio ?: date('Y-m-01');
-        $fin = $request->fin ?: date('Y-m-t');
-        $tipoSello = $request->tipo_sello;
-        $accionFiltro = $request->accion;
-        $userId = $request->user_id;
-        $search = $request->search;
-        $verAdmin = $request->ver_admin == '1';
-
-        $aplicarFiltroAcciones = function ($builder) use ($accionFiltro) {
-            if (!empty($accionFiltro)) {
-                $builder->where(function ($sub) use ($accionFiltro) {
-                    switch ($accionFiltro) {
-                        case 'renombrado':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%']);
-                            break;
-                        case 'validado':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%']);
-                            break;
-                        case 'duplicado':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%']);
-                            break;
-                        case 'inconsistencia':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%inconsistencia%']);
-                            break;
-                        case 'rotacion':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%']);
-                            break;
-                        case 'eliminado':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%']);
-                            break;
-                        case 'no_considerado':
-                            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%no_considerado%'])
-                                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no considerado%']);
-                            break;
-                    }
-                });
-                return;
-            }
-
-            $builder->where(function ($sub) {
-                $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%inconsistencia%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no_considerado%'])
-                    ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no considerado%']);
-            });
-        };
-
-        // Obtener usuarios capturadores distintos con acciones registradas
-        $usuariosQuery = DB::table('auditoria_sellos as ac')
-            ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
-            ->select('u.id', 'u.name', 'u.user')
-            ->whereNotNull('ac.user_id');
-        $aplicarFiltroAcciones($usuariosQuery);
-
-        if (!$verAdmin) {
-            $usuariosQuery->where(function ($q) {
-                $q->where('ac.user_id', '<>', 1)
-                    ->where(function ($sub) {
-                        $sub->whereNull('u.id')
-                            ->orWhere(function ($s2) {
-                                $s2->where('u.id', '<>', 1)
-                                    ->whereRaw("LOWER(u.user) NOT IN ('admin', 'administrador')")
-                                    ->where('u.name', 'not like', '%Administrador%');
-                            });
-                    });
-            });
-        }
-
-        $usuarios = $usuariosQuery->distinct()
-            ->orderBy('u.name', 'asc')
-            ->get();
-
-        // Consulta SQL para obtener la fecha laboral considerando cortes de fin de semana y turnos de día
-        $fechaLaboralSql = "CASE 
+        return "CASE 
             WHEN (ac.turno IS NOT NULL AND (
                 LOWER(ac.turno) LIKE '%matutino%' OR 
                 LOWER(ac.turno) LIKE '%vespertino%' OR 
@@ -2044,10 +1955,283 @@ class AuditoriaSellosController extends Controller
             WHEN HOUR(ac.fecha_hora) < 9 THEN DATE(DATE_SUB(ac.fecha_hora, INTERVAL 1 DAY))
             ELSE DATE(ac.fecha_hora)
         END";
+    }
+
+    private function aplicarFiltroAccionesBitacora($builder, ?string $accionFiltro): void
+    {
+        if (!empty($accionFiltro)) {
+            $builder->where(function ($sub) use ($accionFiltro) {
+                switch ($accionFiltro) {
+                    case 'renombrado':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%']);
+                        break;
+                    case 'validado':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%']);
+                        break;
+                    case 'duplicado':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%']);
+                        break;
+                    case 'inconsistencia':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%inconsistencia%']);
+                        break;
+                    case 'rotacion':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%']);
+                        break;
+                    case 'eliminado':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%']);
+                        break;
+                    case 'no_considerado':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%no_considerado%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no considerado%']);
+                        break;
+                    case 'mover_libro':
+                        $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%mover_libro%'])
+                            ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%mover a libro%']);
+                        break;
+                }
+            });
+            return;
+        }
+
+        $builder->where(function ($sub) {
+            $sub->whereRaw('LOWER(ac.accion) LIKE ?', ['%renombrar%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%renombrado%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validado%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%validar%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicado%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicada%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%duplicar%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%inconsistencia%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotar%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%rotac%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminado%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%eliminar%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no_considerado%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%no considerado%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%mover_libro%'])
+                ->orWhereRaw('LOWER(ac.accion) LIKE ?', ['%mover a libro%']);
+        });
+    }
+
+    private function aplicarFiltroNoAdminBitacora($builder, bool $verAdmin): void
+    {
+        if ($verAdmin) {
+            return;
+        }
+        $builder->where(function ($q) {
+            $q->whereNull('ac.user_id')
+                ->orWhere(function ($sub) {
+                    $sub->where('ac.user_id', '<>', 1)
+                        ->where('u.id', '<>', 1)
+                        ->whereRaw("LOWER(u.user) NOT IN ('admin', 'administrador')")
+                        ->where('u.name', 'not like', '%Administrador%');
+                });
+        });
+    }
+
+    private function aplicarFiltroTurnoGrupoBitacora($builder, string $turnoGrupo): void
+    {
+        if ($turnoGrupo === 'Nocturno') {
+            $builder->whereRaw("LOWER(ac.turno) LIKE '%nocturno%'");
+        } elseif ($turnoGrupo === 'Vespertino') {
+            $builder->whereRaw("LOWER(ac.turno) LIKE '%vespertino%'");
+        } elseif ($turnoGrupo === 'Mixto') {
+            $builder->whereRaw("LOWER(ac.turno) LIKE '%mixto%'");
+        } elseif ($turnoGrupo === 'Matutino') {
+            $builder->where(function ($q) {
+                $q->whereRaw("LOWER(ac.turno) LIKE '%matutino%'")
+                    ->orWhereNull('ac.turno')
+                    ->orWhereRaw("LOWER(ac.turno) NOT LIKE '%nocturno%' AND LOWER(ac.turno) NOT LIKE '%vespertino%' AND LOWER(ac.turno) NOT LIKE '%mixto%'");
+            });
+        }
+    }
+
+    public function detalles_renombre(Request $request)
+    {
+        $inicio = $request->inicio ?: date('Y-m-01');
+        $fin = $request->fin ?: date('Y-m-t');
+        $tipoSello = $request->tipo_sello;
+        $accionFiltro = $request->accion;
+        $userId = $request->user_id;
+        $search = trim((string) ($request->search ?? ''));
+        $verAdmin = $request->ver_admin == '1';
+
+        // Lista rápida de usuarios desde tabla users (evita full-table scan sobre auditoria_sellos)
+        $usuariosQuery = DB::table('users')
+            ->select('id', 'name', 'user')
+            ->whereNotNull('name');
+        if (!$verAdmin) {
+            $usuariosQuery->where('id', '<>', 1)
+                ->whereRaw("LOWER(COALESCE(user, '')) NOT IN ('admin', 'administrador')")
+                ->where('name', 'not like', '%Administrador%');
+        }
+        $usuarios = $usuariosQuery->orderBy('name', 'asc')->get();
+
+        $fechaLaboralSql = $this->fechaLaboralSqlBitacora();
+        $normalizarTurnoSql = "CASE
+            WHEN LOWER(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) LIKE '%nocturno%' THEN 'Nocturno'
+            WHEN LOWER(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) LIKE '%vespertino%' THEN 'Vespertino'
+            WHEN LOWER(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) LIKE '%mixto%' THEN 'Mixto'
+            ELSE 'Matutino'
+        END";
+        $prioTurnoSql = "CASE
+            WHEN LOWER(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) LIKE '%nocturno%' THEN 1
+            WHEN LOWER(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) LIKE '%vespertino%' THEN 2
+            WHEN LOWER(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) LIKE '%mixto%' THEN 3
+            ELSE 4
+        END";
+
+        $aplicarFiltrosBase = function ($q) use ($verAdmin, $accionFiltro, $userId, $search, $inicio, $fin, $tipoSello, $fechaLaboralSql) {
+            $this->aplicarFiltroNoAdminBitacora($q, $verAdmin);
+            $this->aplicarFiltroAccionesBitacora($q, $accionFiltro);
+
+            if ($userId) {
+                $q->where('ac.user_id', $userId);
+            }
+            if ($search !== '') {
+                $term = '%' . strtolower($search) . '%';
+                $q->where(function ($sub) use ($term) {
+                    $sub->whereRaw('LOWER(ac.archivo_original) LIKE ?', [$term])
+                        ->orWhereRaw('LOWER(ac.archivo_nuevo) LIKE ?', [$term]);
+                });
+            }
+            if ($search === '' && $inicio && $fin) {
+                // Acotar primero por rango indexable de fecha_hora (±1 día) antes de evaluar FechaLaboral
+                $minFh = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($inicio)));
+                $maxFh = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fin)));
+                $q->whereBetween('ac.fecha_hora', [$minFh, $maxFh])
+                    ->whereRaw("({$fechaLaboralSql}) >= ?", [$inicio])
+                    ->whereRaw("({$fechaLaboralSql}) <= ?", [$fin]);
+            }
+            if ($tipoSello) {
+                $q->where('ac.tipo_sello', $tipoSello);
+            }
+        };
+
+        $diferenciaDias = 999;
+        if ($inicio && $fin) {
+            $diferenciaDias = round((strtotime($fin) - strtotime($inicio)) / 86400);
+        }
+
+        $registrosPaginados = null;
+        $turnoPaginaActual = null;
+        $fechaFiltroExacta = null;
+        $turnoGrupoExacto = null;
+
+        if ($diferenciaDias > 3 && $search === '') {
+            $queryFechas = DB::table('auditoria_sellos as ac')
+                ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
+                ->select(
+                    DB::raw("DISTINCT ({$fechaLaboralSql}) as FechaLaboral"),
+                    DB::raw("({$normalizarTurnoSql}) as TurnoGrupo"),
+                    DB::raw("({$prioTurnoSql}) as PrioTurno")
+                );
+            $aplicarFiltrosBase($queryFechas);
+
+            $fechasPaginadas = DB::query()
+                ->fromSub($queryFechas, 'fechas_turnos')
+                ->orderBy('FechaLaboral', 'desc')
+                ->orderBy('PrioTurno', 'asc')
+                ->paginate(1)
+                ->appends(request()->query());
+
+            $itemActual = collect($fechasPaginadas->items())->first();
+            $registrosPaginados = $fechasPaginadas;
+
+            if ($itemActual) {
+                $fechaFiltroExacta = $itemActual->FechaLaboral;
+                $turnoGrupoExacto = $itemActual->TurnoGrupo;
+                $turnoPaginaActual = $itemActual->TurnoGrupo;
+            }
+        }
+
+        // Resumen agrupado por FechaLaboral + Usuario + Turno (sin cargar miles de filas al DOM inicial)
+        $gruposResumen = collect();
+        if ($diferenciaDias <= 3 || $search !== '' || $fechaFiltroExacta !== null) {
+            $resumenQuery = DB::table('auditoria_sellos as ac')
+                ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
+                ->select(
+                    DB::raw("({$fechaLaboralSql}) as FechaLaboral"),
+                    DB::raw("COALESCE(ac.user_id, 0) as UserId"),
+                    DB::raw("COALESCE(u.name, u.user, 'Desconocido') as NombreCompleto"),
+                    DB::raw("({$normalizarTurnoSql}) as TurnoGrupo"),
+                    DB::raw("MAX(COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino')) as Turno"),
+                    DB::raw("COUNT(*) as TotalRegistros")
+                );
+            $aplicarFiltrosBase($resumenQuery);
+
+            if ($fechaFiltroExacta !== null) {
+                $minDia = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($fechaFiltroExacta)));
+                $maxDia = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fechaFiltroExacta)));
+                $resumenQuery->whereBetween('ac.fecha_hora', [$minDia, $maxDia])
+                    ->whereRaw("({$fechaLaboralSql}) = ?", [$fechaFiltroExacta]);
+                if ($turnoGrupoExacto) {
+                    $this->aplicarFiltroTurnoGrupoBitacora($resumenQuery, $turnoGrupoExacto);
+                }
+            }
+
+            $gruposResumen = $resumenQuery
+                ->groupBy(
+                    DB::raw("({$fechaLaboralSql})"),
+                    DB::raw("COALESCE(ac.user_id, 0)"),
+                    DB::raw("COALESCE(u.name, u.user, 'Desconocido')"),
+                    DB::raw("({$normalizarTurnoSql})")
+                )
+                ->orderBy('FechaLaboral', 'desc')
+                ->orderBy('NombreCompleto', 'asc')
+                ->get();
+        }
+
+        $totalRegistrosEncontrados = (int) $gruposResumen->sum('TotalRegistros');
+        $agrupadosResumen = $gruposResumen->groupBy('FechaLaboral')->sortKeysDesc();
+
+        return view('bitacora.historial_sellos', compact(
+            'agrupadosResumen',
+            'totalRegistrosEncontrados',
+            'turnoPaginaActual',
+            'inicio',
+            'fin',
+            'tipoSello',
+            'accionFiltro',
+            'usuarios',
+            'userId',
+            'search',
+            'registrosPaginados',
+            'verAdmin'
+        ));
+    }
+
+    /**
+     * Carga paginada vía AJAX de los registros de un usuario para una Fecha Laboral y Turno en la Bitácora.
+     * Evita renderizar miles de filas DOM al abrir la vista principal.
+     */
+    public function detalles_renombre_usuario(Request $request)
+    {
+        $fecha = trim((string) $request->query('fecha', ''));
+        $turnoGrupo = trim((string) $request->query('turno_grupo', ''));
+        $userId = (int) $request->query('user_id', 0);
+        $tipoSello = $request->query('tipo_sello');
+        $accionFiltro = $request->query('accion');
+        $search = trim((string) ($request->query('search', '')));
+        $verAdmin = $request->query('ver_admin') == '1';
+        $perPage = min(200, max(25, (int) $request->query('per_page', 100)));
+
+        if ($fecha === '') {
+            return response()->json(['ok' => false, 'mensaje' => 'Fecha requerida.'], 422);
+        }
+
+        $fechaLaboralSql = $this->fechaLaboralSqlBitacora();
+        $minDia = date('Y-m-d 00:00:00', strtotime('-1 day', strtotime($fecha)));
+        $maxDia = date('Y-m-d 23:59:59', strtotime('+1 day', strtotime($fecha)));
 
         $query = DB::table('auditoria_sellos as ac')
             ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
-            ->leftJoin('delegaciones as d', 'd.id', '=', 'ac.delegacion_id')
             ->leftJoin('catalogo_inconsistencias as ci', 'ci.codigo', '=', 'ac.inconsistencia_codigo')
             ->select(
                 'ac.id as Id',
@@ -2055,9 +2239,6 @@ class AuditoriaSellosController extends Controller
                 'ac.ruta as Ruta',
                 'ac.ruta_origen as RutaOrigen',
                 'ac.fecha_hora as FechaHora',
-                'u.user as Usuario',
-                'u.name as NombreCompleto',
-                DB::raw("COALESCE(NULLIF(ac.turno, ''), NULLIF(u.turno, ''), 'Matutino') as Turno"),
                 'ac.accion as Accion',
                 'ac.archivo_original as ArchivoOriginal',
                 'ac.archivo_nuevo as ArchivoNuevo',
@@ -2067,237 +2248,85 @@ class AuditoriaSellosController extends Controller
                 'ac.inconsistencia_comentario as InconsistenciaComentario',
                 'ac.detalles as Detalles',
                 'ci.motivo_rechazo as InconsistenciaMotivo',
-                'ci.accion_correctiva as InconsistenciaAccion',
-                DB::raw("{$fechaLaboralSql} as FechaLaboral")
-            );
+                'ci.accion_correctiva as InconsistenciaAccion'
+            )
+            ->whereBetween('ac.fecha_hora', [$minDia, $maxDia])
+            ->whereRaw("({$fechaLaboralSql}) = ?", [$fecha]);
 
-        // Excluir administradores salvo que se active ver_admin
-        if (!$verAdmin) {
-            $query->where(function ($q) {
-                $q->whereNull('ac.user_id')
-                    ->orWhere(function ($sub) {
-                        $sub->where('ac.user_id', '<>', 1)
-                            ->where('u.id', '<>', 1)
-                            ->whereRaw("LOWER(u.user) NOT IN ('admin', 'administrador')")
-                            ->where('u.name', 'not like', '%Administrador%');
-                    });
-            });
-        }
-
-        // Filtrar acciones (renombrado, validado, duplicado, inconsistencia, rotación de páginas y eliminado)
-        $aplicarFiltroAcciones($query);
-
-        // Filtrado por usuario
-        if ($userId) {
+        if ($userId > 0) {
             $query->where('ac.user_id', $userId);
+        } else {
+            $query->whereNull('ac.user_id');
         }
 
-        // Filtrado por búsqueda de archivos
-        if (!empty($search)) {
-            $query->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(ac.archivo_original) LIKE ?', ['%' . strtolower($search) . '%'])
-                    ->orWhereRaw('LOWER(ac.archivo_nuevo) LIKE ?', ['%' . strtolower($search) . '%']);
-            });
-        }
+        $this->aplicarFiltroNoAdminBitacora($query, $verAdmin);
+        $this->aplicarFiltroAccionesBitacora($query, $accionFiltro);
 
-        // Filtrado por fecha laboral (SQL exacto)
-        if (empty($search) && $inicio && $fin) {
-            $query->whereRaw("({$fechaLaboralSql}) >= ?", [$inicio])
-                ->whereRaw("({$fechaLaboralSql}) <= ?", [$fin]);
+        if ($turnoGrupo !== '') {
+            $this->aplicarFiltroTurnoGrupoBitacora($query, $turnoGrupo);
         }
-
-        // Filtrado por tipo de sello
         if ($tipoSello) {
             $query->where('ac.tipo_sello', $tipoSello);
         }
-
-        $diferenciaDias = 999;
-        if ($inicio && $fin) {
-            $diffSeconds = strtotime($fin) - strtotime($inicio);
-            $diferenciaDias = round($diffSeconds / 86400);
+        if ($search !== '') {
+            $term = '%' . strtolower($search) . '%';
+            $query->where(function ($sub) use ($term) {
+                $sub->whereRaw('LOWER(ac.archivo_original) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(ac.archivo_nuevo) LIKE ?', [$term]);
+            });
         }
 
-        // Si el rango de fechas es corto (3 días o menos), no paginamos para mostrar todos los registros y turnos completos.
-        // Si el rango es mayor (como la vista por defecto de todo el mes), paginamos por días laborales para evitar fragmentación.
-        if ($diferenciaDias <= 3) {
-            $registrosDb = $query->orderBy('ac.fecha_hora', 'desc')->get();
-            $registrosPaginados = null;
-        } else {
-            // Construir la consulta de fechas y turnos de forma limpia para evitar arrastre de bindings
-            $normalizarTurnoSql = "CASE
-                WHEN LOWER(ac.turno) LIKE '%nocturno%' THEN 'Nocturno'
-                WHEN LOWER(ac.turno) LIKE '%vespertino%' THEN 'Vespertino'
-                WHEN LOWER(ac.turno) LIKE '%mixto%' THEN 'Mixto'
-                ELSE 'Matutino'
-            END";
+        $paginado = $query->orderBy('ac.fecha_hora', 'desc')->paginate($perPage);
+        $items = $paginado->items();
 
-            $prioTurnoSql = "CASE
-                WHEN LOWER(ac.turno) LIKE '%nocturno%' THEN 1
-                WHEN LOWER(ac.turno) LIKE '%vespertino%' THEN 2
-                WHEN LOWER(ac.turno) LIKE '%mixto%' THEN 3
-                ELSE 4
-            END";
-
-            $queryFechas = DB::table('auditoria_sellos as ac')
-                ->leftJoin('users as u', 'u.id', '=', 'ac.user_id')
-                ->select(
-                    DB::raw("DISTINCT {$fechaLaboralSql} as FechaLaboral"),
-                    DB::raw("({$normalizarTurnoSql}) as TurnoGrupo"),
-                    DB::raw("({$prioTurnoSql}) as PrioTurno")
-                );
-
-            // Excluir administradores salvo que se active ver_admin
-            if (!$verAdmin) {
-                $queryFechas->where(function ($q) {
-                    $q->whereNull('ac.user_id')
-                        ->orWhere(function ($sub) {
-                            $sub->where('ac.user_id', '<>', 1)
-                                ->where('u.id', '<>', 1)
-                                ->whereRaw("LOWER(u.user) NOT IN ('admin', 'administrador')")
-                                ->where('u.name', 'not like', '%Administrador%');
-                        });
-                });
-            }
-
-            // Filtrar acciones (renombrado, validado, duplicado, inconsistencia, rotación de páginas y eliminado)
-            $aplicarFiltroAcciones($queryFechas);
-
-            // Filtrado por usuario
-            if ($userId) {
-                $queryFechas->where('ac.user_id', $userId);
-            }
-
-            // Filtrado por búsqueda de archivos
-            if (!empty($search)) {
-                $queryFechas->where(function ($q) use ($search) {
-                    $q->whereRaw('LOWER(ac.archivo_original) LIKE ?', ['%' . strtolower($search) . '%'])
-                        ->orWhereRaw('LOWER(ac.archivo_nuevo) LIKE ?', ['%' . strtolower($search) . '%']);
-                });
-            }
-
-            // Filtrado por fecha laboral (SQL exacto)
-            if (empty($search) && $inicio && $fin) {
-                $queryFechas->whereRaw("({$fechaLaboralSql}) >= ?", [$inicio])
-                    ->whereRaw("({$fechaLaboralSql}) <= ?", [$fin]);
-            }
-
-            // Filtrado por tipo de sello
-            if ($tipoSello) {
-                $queryFechas->where('ac.tipo_sello', $tipoSello);
-            }
-
-            // Ordenar sobre subconsulta para compatibilidad con MySQL 8 (ONLY_FULL_GROUP_BY + DISTINCT) y conteo exacto de páginas
-            $fechasPaginadas = DB::query()
-                ->fromSub($queryFechas, 'fechas_turnos')
-                ->orderBy('FechaLaboral', 'desc')
-                ->orderBy('PrioTurno', 'asc')
-                ->paginate(1)
-                ->appends(request()->query());
-            $itemActual = collect($fechasPaginadas->items())->first();
-
-            if ($itemActual) {
-                $fecha = $itemActual->FechaLaboral;
-                $turnoGrupo = $itemActual->TurnoGrupo;
-
-                // Filtrar el query detallado por la fecha de la página actual y su turno correspondiente
-                $query->whereRaw("({$fechaLaboralSql}) = ?", [$fecha]);
-
-                if ($turnoGrupo === 'Nocturno') {
-                    $query->whereRaw("LOWER(ac.turno) LIKE '%nocturno%'");
-                } elseif ($turnoGrupo === 'Vespertino') {
-                    $query->whereRaw("LOWER(ac.turno) LIKE '%vespertino%'");
-                } elseif ($turnoGrupo === 'Mixto') {
-                    $query->whereRaw("LOWER(ac.turno) LIKE '%mixto%'");
-                } else {
-                    $query->where(function ($q) {
-                        $q->whereRaw("LOWER(ac.turno) LIKE '%matutino%'")
-                            ->orWhereNull('ac.turno')
-                            ->orWhereRaw("LOWER(ac.turno) NOT LIKE '%nocturno%' AND LOWER(ac.turno) NOT LIKE '%vespertino%' AND LOWER(ac.turno) NOT LIKE '%mixto%'");
-                    });
-                }
-
-                $registrosDb = $query->orderBy('ac.fecha_hora', 'desc')->get();
-            } else {
-                $registrosDb = collect();
-            }
-
-            $registrosPaginados = $fechasPaginadas;
-        }
-
-        $registrosArr = $registrosDb->values()->all();
-
-        // Ordenar registros usando la propiedad precalculada (Nocturno -> Vespertino -> Matutino)
-        usort($registrosArr, function ($a, $b) {
-            if ($a->FechaLaboral !== $b->FechaLaboral) {
-                return strcmp($b->FechaLaboral, $a->FechaLaboral);
-            }
-
-            $obtenerPrioTurno = function ($t) {
-                $t = trim(strtolower($t));
-                if (strpos($t, 'nocturno') !== false) {
-                    return 1;
-                }
-                if (strpos($t, 'vespertino') !== false) {
-                    return 2;
-                }
-                if (strpos($t, 'mixto') !== false) {
-                    return 3;
-                }
-                if (strpos($t, 'matutino') !== false) {
-                    return 4;
-                }
-                return 5;
-            };
-
-            $prioA = $obtenerPrioTurno($a->Turno);
-            $prioB = $obtenerPrioTurno($b->Turno);
-            if ($prioA !== $prioB) {
-                return $prioA <=> $prioB;
-            }
-
-            $nombreA = $a->NombreCompleto ?? ($a->Usuario ?? '');
-            $nombreB = $b->NombreCompleto ?? ($b->Usuario ?? '');
-            $compUsuario = strcasecmp($nombreA, $nombreB);
-            if ($compUsuario !== 0) {
-                return $compUsuario;
-            }
-
-            // Ordenar por hora descendente (del mas reciente al mas antiguo)
-            return strcmp($b->FechaHora, $a->FechaHora);
-        });
-
-        // Consultar si los PDFs listados tienen solicitudes de rotación asociadas
         $rotacionesPorPdfId = [];
-        if (Schema::hasTable('solicitudes_rotacion') && !empty($registrosArr)) {
-            $pdfIds = array_values(array_unique(array_filter(array_map(fn($r) => (int) ($r->IndicePdfId ?? 0), $registrosArr))));
+        if (Schema::hasTable('solicitudes_rotacion') && !empty($items)) {
+            $pdfIds = array_values(array_unique(array_filter(array_map(fn($r) => (int) ($r->IndicePdfId ?? 0), $items))));
             if (!empty($pdfIds)) {
                 $sols = DB::table('solicitudes_rotacion')
                     ->whereIn('indice_pdf_id', $pdfIds)
                     ->where('estado', '!=', 'rechazada')
-                    ->select('indice_pdf_id', 'estado', 'pagina', 'grados')
+                    ->select('indice_pdf_id', 'estado')
                     ->get();
                 foreach ($sols as $s) {
                     $pid = (int) $s->indice_pdf_id;
-                    if (!isset($rotacionesPorPdfId[$pid])) {
+                    if (!isset($rotacionesPorPdfId[$pid]) || $s->estado === 'pendiente') {
                         $rotacionesPorPdfId[$pid] = $s->estado;
-                    } elseif ($s->estado === 'pendiente') {
-                        $rotacionesPorPdfId[$pid] = 'pendiente';
                     }
                 }
             }
         }
 
-        // Agrupar usando la propiedad precalculada
-        $agrupados = collect($registrosArr)->groupBy([
-            function ($item) {
-                return $item->FechaLaboral;
-            },
-            function ($item) {
-                return $item->NombreCompleto ?? ($item->Usuario ?? 'Desconocido');
-            }
-        ])->sortKeysDesc();
+        $data = array_map(function ($r) use ($rotacionesPorPdfId) {
+            $pid = (int) ($r->IndicePdfId ?? 0);
+            return [
+                'id'                      => (int) $r->Id,
+                'indice_pdf_id'           => $pid ?: null,
+                'ruta'                    => $r->Ruta ?? '',
+                'archivo_original'        => $r->ArchivoOriginal ?? '',
+                'archivo_nuevo'           => $r->ArchivoNuevo ?? '',
+                'accion'                  => $r->Accion ?? '',
+                'tipo_sello'              => $r->TipoSello ?? '',
+                'inconsistencia_codigo'   => $r->InconsistenciaCodigo ?? '',
+                'inconsistencia_estado'   => $r->InconsistenciaEstado ?? 'pendiente',
+                'inconsistencia_comentario' => $r->InconsistenciaComentario ?? '',
+                'detalles'                => $r->Detalles ?? '',
+                'inconsistencia_motivo'   => $r->InconsistenciaMotivo ?? '',
+                'inconsistencia_accion'   => $r->InconsistenciaAccion ?? '',
+                'estado_rotacion'         => $pid > 0 ? ($rotacionesPorPdfId[$pid] ?? null) : null,
+                'url_pdf'                 => route('admin.analytics_sellos.reportes.ver_pdf', $r->Id),
+                'fecha_hora'              => $r->FechaHora ? \Carbon\Carbon::parse($r->FechaHora)->format('H:i:s d/m/Y') : '',
+            ];
+        }, $items);
 
-        return view('bitacora.historial_sellos', compact('agrupados', 'registrosArr', 'inicio', 'fin', 'tipoSello', 'accionFiltro', 'usuarios', 'userId', 'search', 'registrosPaginados', 'verAdmin', 'rotacionesPorPdfId'));
+        return response()->json([
+            'ok'           => true,
+            'items'        => $data,
+            'current_page' => $paginado->currentPage(),
+            'last_page'    => $paginado->lastPage(),
+            'total'        => $paginado->total(),
+            'has_more'     => $paginado->hasMorePages(),
+        ]);
     }
 
     public function ver_pdf($id)

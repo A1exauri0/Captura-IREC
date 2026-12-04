@@ -567,4 +567,93 @@ class FlujoStellumController extends Controller
         AsignacionCapturaUsuario::findOrFail($id)->delete();
         return back()->with('success', 'Asignación eliminada correctamente.');
     }
+
+    // =========================================================================
+    // 5. VISTA DE SUPERVISIÓN: ARCHIVOS ENVIADOS A LIBROS (mover_libro)
+    // =========================================================================
+
+    public function libros(Request $request)
+    {
+        $delegacionId = $request->query('delegacion_id');
+        $userId       = $request->query('user_id');
+        $inicio       = $request->query('inicio');
+        $fin          = $request->query('fin');
+        $buscar       = trim((string) $request->query('buscar', ''));
+
+        $filtroLibros = function ($q) {
+            $q->whereRaw("LOWER(COALESCE(a.accion, '')) LIKE ?", ['%mover_libro%'])
+              ->orWhereRaw("LOWER(COALESCE(a.accion, '')) LIKE ?", ['%mover a libro%']);
+        };
+
+        $query = DB::table('auditoria_sellos as a')
+            ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
+            ->leftJoin('delegaciones as d', 'd.id', '=', 'a.delegacion_id')
+            ->select(
+                'a.id',
+                'a.indice_pdf_id',
+                'a.user_id',
+                'a.delegacion_id',
+                'a.lote',
+                'a.accion',
+                'a.archivo_original',
+                'a.archivo_nuevo',
+                'a.ruta',
+                'a.ruta_origen',
+                'a.paginas',
+                'a.turno',
+                'a.fecha_hora',
+                'a.detalles',
+                'u.name as usuario_nombre',
+                'u.user as usuario_login',
+                'd.nombre as delegacion_nombre',
+                'd.clave as delegacion_clave'
+            )
+            ->where($filtroLibros)
+            ->orderByDesc('a.id');
+
+        if (!empty($delegacionId)) {
+            $query->where('a.delegacion_id', (int) $delegacionId);
+        }
+        if (!empty($userId)) {
+            $query->where('a.user_id', (int) $userId);
+        }
+        if (!empty($inicio)) {
+            $query->where('a.fecha_hora', '>=', $inicio . ' 00:00:00');
+        }
+        if (!empty($fin)) {
+            $query->where('a.fecha_hora', '<=', $fin . ' 23:59:59');
+        }
+        if ($buscar !== '') {
+            $term = '%' . mb_strtolower($buscar) . '%';
+            $query->where(function ($sub) use ($term) {
+                $sub->whereRaw('LOWER(COALESCE(a.archivo_original, "")) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(a.archivo_nuevo, "")) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(a.lote, "")) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(a.ruta_origen, "")) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(u.name, "")) LIKE ?', [$term]);
+            });
+        }
+
+        $registros = $query->paginate(50)->withQueryString();
+
+        $resumen = DB::table('auditoria_sellos as a')
+            ->where($filtroLibros)
+            ->selectRaw('COUNT(*) as total_pdfs, COALESCE(SUM(a.paginas), 0) as total_paginas, SUM(CASE WHEN DATE(a.fecha_hora) = ? THEN 1 ELSE 0 END) as hoy', [now()->toDateString()])
+            ->first();
+
+        $delegaciones = Delegaciones::orderBy('nombre')->get(['id', 'clave', 'nombre']);
+        $usuarios = User::orderBy('name')->get(['id', 'name', 'user']);
+
+        return view('monitoreo.revision_libros', compact(
+            'registros',
+            'resumen',
+            'delegaciones',
+            'usuarios',
+            'delegacionId',
+            'userId',
+            'inicio',
+            'fin',
+            'buscar'
+        ));
+    }
 }
