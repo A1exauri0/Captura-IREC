@@ -100,8 +100,50 @@ class DocumentoReglasController extends Controller
         return response()->file($rutaAbs, [
             'Content-Type'        => 'application/pdf',
             'Content-Disposition' => 'inline; filename="' . addslashes($doc->nombre_original ?: "reglas_v{$doc->version}.pdf") . '"',
-            'Cache-Control'       => 'private, max-age=300',
+            'Cache-Control'       => 'no-store, no-cache, must-revalidate, max-age=0',
+            'Pragma'              => 'no-cache',
+            'Expires'             => '0',
         ]);
+    }
+
+    /**
+     * Devuelve metadatos del documento de reglas vigente actual (sin caché) para consulta desde captura.
+     */
+    public function vigenteJson()
+    {
+        $doc = DocumentoReglas::vigente();
+
+        if (!$doc) {
+            return response()->json([
+                'ok'      => false,
+                'mensaje' => 'Aún no hay un documento de reglas vigente cargado en el sistema.',
+            ], 404)->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        }
+
+        return response()->json([
+            'ok'        => true,
+            'documento' => [
+                'id'            => $doc->id,
+                'titulo'        => $doc->titulo,
+                'version'       => $doc->version,
+                'notas_version' => $doc->notas_version,
+                'url_pdf'       => route('admin.captura.documento_reglas.ver_vigente') . '?v=' . $doc->version . '&t=' . time(),
+            ],
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    }
+
+    /**
+     * Sirve siempre el PDF de la versión vigente actual (sin caché del navegador).
+     */
+    public function verVigente()
+    {
+        $doc = DocumentoReglas::vigente();
+
+        if (!$doc) {
+            abort(404, 'No hay un documento de reglas vigente.');
+        }
+
+        return $this->verArchivo($doc->id);
     }
 
     /**

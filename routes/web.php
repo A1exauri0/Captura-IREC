@@ -77,6 +77,8 @@ Route::middleware(['auth', 'bloquear.solo_asistencia'])->group(function () {
             Route::get('/catalogo-inconsistencias', [CapturaController::class, 'catalogoInconsistencias'])->name('catalogoInconsistencias');
             Route::post('/auditoria', [CapturaController::class, 'auditoria'])->name('auditoria');
             Route::post('/reportar-error', [ReporteErrorController::class, 'store'])->name('reportarError');
+            Route::get('/documento-reglas/vigente', [DocumentoReglasController::class, 'vigenteJson'])->name('documento_reglas.vigente');
+            Route::get('/documento-reglas/vigente/ver', [DocumentoReglasController::class, 'verVigente'])->name('documento_reglas.ver_vigente');
             Route::get('/documento-reglas/{id}/ver', [DocumentoReglasController::class, 'verArchivo'])->name('documento_reglas.ver');
             Route::post('/documento-reglas/{id}/aceptar', [DocumentoReglasController::class, 'aceptar'])->name('documento_reglas.aceptar');
         });

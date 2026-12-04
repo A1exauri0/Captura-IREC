@@ -142,6 +142,12 @@
                         class="ml-1 px-2.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
                         <i class="fa-solid fa-bug"></i> Informar error
                     </button>
+
+                    <button id="btnVerDocumentoReglas" type="button"
+                        title="Consultar documento de reglas de captura vigente"
+                        class="ml-1 px-2.5 py-0.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded text-[11px] shadow-sm flex items-center gap-1 transition">
+                        <i class="fa-solid fa-eye"></i> Reglas
+                    </button>
                 </div>
 
                 <!-- Reloj grande del Servidor (arriba a la derecha) -->
@@ -3676,6 +3682,141 @@
             })();
         </script>
     @endif
+
+    <!-- Modal Consulta en Vivo del Documento de Reglas Vigente (siempre toma la última versión sin caché) -->
+    <div id="modalConsultarDocumentoReglas"
+        class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-3"
+        style="z-index: 9998;">
+        <div class="bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-2xl shadow-2xl border border-sky-500/40"
+            style="width: 96%; max-width: 980px; height: 90vh; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;">
+            <div class="px-5 py-3.5 flex items-center justify-between gap-3 shrink-0"
+                style="background: linear-gradient(135deg, #075985, #0284c7); color: #ffffff;">
+                <div class="flex items-center gap-3 min-w-0">
+                    <i class="fa-solid fa-eye text-xl shrink-0" style="color: #ffffff;"></i>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h3 id="lblTituloConsultaReglas" class="font-bold text-base leading-tight truncate" style="color: #ffffff; margin: 0;">Documento de Reglas</h3>
+                            <span id="badgeVersionConsultaReglas" class="hidden" style="padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; background-color: #fbbf24; color: #0f172a;"></span>
+                        </div>
+                        <p style="font-size: 12px; color: #e0f2fe; margin: 2px 0 0 0;">Consulta de la versión más reciente vigente (sin perder tu PDF actual).</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <a id="linkAbrirConsultaReglas" href="#" target="_blank" class="hidden"
+                        style="padding: 6px 12px; border-radius: 8px; background-color: rgba(255,255,255,0.18); color: #ffffff; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap;">
+                        <i class="fa-solid fa-up-right-from-square mr-1"></i>Abrir aparte
+                    </a>
+                    <button type="button" id="btnCerrarConsultaReglas"
+                        style="width: 32px; height: 32px; border-radius: 8px; background-color: rgba(255,255,255,0.18); color: #ffffff; font-size: 16px; font-weight: 700; border: none; cursor: pointer;"
+                        title="Cerrar (Esc)">
+                        &times;
+                    </button>
+                </div>
+            </div>
+
+            <div id="boxNotasConsultaReglas" class="hidden px-5 py-2.5 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 shrink-0"></div>
+
+            <div id="estadoConsultaReglas" class="flex-1 flex items-center justify-center bg-slate-700 text-slate-100 text-sm gap-2">
+                <i class="fa-solid fa-spinner fa-spin text-sky-400"></i>
+                <span>Consultando versión más reciente...</span>
+            </div>
+
+            <iframe id="iframeConsultaReglas" src="about:blank" class="hidden flex-1 w-full border-none bg-slate-800"></iframe>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const btnAbrir = document.getElementById('btnVerDocumentoReglas');
+            const modal = document.getElementById('modalConsultarDocumentoReglas');
+            const btnCerrar = document.getElementById('btnCerrarConsultaReglas');
+            const lblTitulo = document.getElementById('lblTituloConsultaReglas');
+            const badgeVer = document.getElementById('badgeVersionConsultaReglas');
+            const boxNotas = document.getElementById('boxNotasConsultaReglas');
+            const linkAbrir = document.getElementById('linkAbrirConsultaReglas');
+            const estadoBox = document.getElementById('estadoConsultaReglas');
+            const iframe = document.getElementById('iframeConsultaReglas');
+            if (!btnAbrir || !modal) return;
+
+            const cerrarModal = () => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+                if (iframe) {
+                    iframe.src = 'about:blank';
+                    iframe.classList.add('hidden');
+                }
+            };
+
+            btnAbrir.addEventListener('click', async () => {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+                if (lblTitulo) lblTitulo.textContent = 'Documento de Reglas';
+                if (badgeVer) badgeVer.classList.add('hidden');
+                if (boxNotas) {
+                    boxNotas.classList.add('hidden');
+                    boxNotas.textContent = '';
+                }
+                if (linkAbrir) linkAbrir.classList.add('hidden');
+                if (iframe) {
+                    iframe.src = 'about:blank';
+                    iframe.classList.add('hidden');
+                }
+                if (estadoBox) {
+                    estadoBox.classList.remove('hidden');
+                    estadoBox.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-sky-400"></i><span>Consultando versión más reciente...</span>';
+                }
+
+                try {
+                    const urlMeta = "{{ route('admin.captura.documento_reglas.vigente') }}" + '?t=' + Date.now();
+                    const resp = await fetch(urlMeta, {
+                        credentials: 'same-origin',
+                        cache: 'no-store',
+                        headers: { 'Accept': 'application/json' },
+                    });
+                    const data = await resp.json();
+                    if (!resp.ok || !data.ok || !data.documento) {
+                        throw new Error(data.mensaje || 'No hay un documento de reglas vigente disponible.');
+                    }
+
+                    const doc = data.documento;
+                    const pdfUrl = doc.url_pdf + (doc.url_pdf.includes('?') ? '&' : '?') + 'r=' + Date.now();
+
+                    if (lblTitulo) lblTitulo.textContent = doc.titulo || 'Documento de Reglas';
+                    if (badgeVer) {
+                        badgeVer.textContent = `Versión v${doc.version}`;
+                        badgeVer.classList.remove('hidden');
+                    }
+                    if (boxNotas && doc.notas_version) {
+                        boxNotas.innerHTML = `<strong><i class="fa-solid fa-bullhorn mr-1"></i>Cambios en v${doc.version}:</strong> ` +
+                            String(doc.notas_version).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+                        boxNotas.classList.remove('hidden');
+                    }
+                    if (linkAbrir) {
+                        linkAbrir.href = pdfUrl;
+                        linkAbrir.classList.remove('hidden');
+                    }
+                    if (iframe) {
+                        iframe.src = pdfUrl;
+                        iframe.classList.remove('hidden');
+                    }
+                    if (estadoBox) estadoBox.classList.add('hidden');
+                } catch (err) {
+                    if (estadoBox) {
+                        estadoBox.classList.remove('hidden');
+                        estadoBox.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i><span>${String(err.message || 'No se pudo cargar el documento de reglas.').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))}</span>`;
+                    }
+                }
+            });
+
+            btnCerrar?.addEventListener('click', cerrarModal);
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) cerrarModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && !modal.classList.contains('hidden')) cerrarModal();
+            });
+        })();
+    </script>
 
     <form id="logout-form" action="{{ route('logout') }}" method="POST" class="hidden">
         @csrf

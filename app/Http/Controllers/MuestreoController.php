@@ -144,18 +144,17 @@ class MuestreoController extends Controller
      */
     /**
      * Determina si el usuario en sesión debe ver únicamente los lotes de su turno asignado.
-     * Solo superadmin, administrador y Estadísticas pueden ver todos los turnos.
+     * Todas las cuentas con acceso al módulo de muestreo pueden ver los muestreos de todos los turnos.
      */
     private function obtenerRestriccionTurnoUsuario(): array
     {
         $usuario = Auth::user();
-        $verTodos = $usuario && $usuario->hasAnyRole(['superadmin', 'administrador', 'Estadísticas']);
         $turnoUsuario = $usuario
             ? self::normalizarTurno($usuario->turnoRelacion?->nombre ?? $usuario->turno ?? 'Matutino')
             : 'Matutino';
 
         return [
-            'restringir' => !$verTodos,
+            'restringir' => false,
             'turno'      => $turnoUsuario,
         ];
     }
@@ -678,7 +677,7 @@ class MuestreoController extends Controller
 
         $userId = (int) $usuario->id;
         $turnoUsuario = self::normalizarTurno($usuario->turnoRelacion?->nombre ?? $usuario->turno ?? 'Matutino');
-        $restringirPorTurno = !$usuario->hasAnyRole(['superadmin', 'administrador']);
+        $restringirPorTurno = false;
 
         // Liberar archivos tomados que lleven más de 30 minutos inactivos para que otro validador pueda tomarlos
         ArchivoMuestreo::where('estado', 'en_captura')
