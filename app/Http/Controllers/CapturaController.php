@@ -2158,7 +2158,8 @@ class CapturaController extends Controller
             $codigoInconsistencia = strtoupper(trim((string) $request->input('inconsistencia_codigo', 'R01')));
             $catInc = CatalogoInconsistencia::where('codigo', $codigoInconsistencia)->first();
             $estadoInconsistencia = 'pendiente';
-            $comentarioInconsistencia = trim((string) $request->input('inconsistencia_comentario', ''));
+            $comentarioRaw = trim((string) $request->input('inconsistencia_comentario', ''));
+            $comentarioInconsistencia = $comentarioRaw !== '' ? $comentarioRaw : null;
             if ($catInc) {
                 $detallesBase = trim("{$catInc->codigo}: {$catInc->motivo_rechazo} | Acción: {$catInc->accion_correctiva}" . ($comentarioInconsistencia ? " | Nota: {$comentarioInconsistencia}" : ''));
             }
